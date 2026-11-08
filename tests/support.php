@@ -166,7 +166,8 @@ function start_server(): array
     fclose($sock);
     $root = dirname(__DIR__) . '/public';
     $env = array_merge(getenv(), ['DB_NAME' => getenv('DB_NAME')]);
-    $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $root, "$root/index.php"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $root, "$root/index.php"], [1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']], $pipes, null, $env);
     for ($i = 0; $i < 50; $i++) {
         if ($c = @fsockopen('127.0.0.1', $port)) {
             fclose($c);
