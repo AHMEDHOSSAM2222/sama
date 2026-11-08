@@ -1,0 +1,54 @@
+<?= render('attendance/_tabs', ['active' => 'daily']) ?>
+<?php
+$chips = ['' => 'All', 'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'pending' => 'Not yet', 'weekend' => 'Weekend', 'holiday' => 'Holiday'];
+$total = array_sum($counts);
+?>
+<form class="toolbar" method="get" action="<?= e(url('/attendance')) ?>">
+  <a class="btn btn-sm" href="<?= e(url('/attendance', ['date' => add_days($date, -1)] + $filters)) ?>">‹</a>
+  <input type="date" name="date" value="<?= e($date) ?>" data-autosubmit>
+  <a class="btn btn-sm" href="<?= e(url('/attendance', ['date' => add_days($date, 1)] + $filters)) ?>">›</a>
+  <select name="department_id" data-autosubmit>
+    <option value=""><?= e(__('All departments')) ?></option>
+    <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($filters['department_id'], $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
+  </select>
+  <input type="hidden" name="status" value="<?= e($filters['status']) ?>">
+  <span class="spacer"></span>
+  <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
+  <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'csv'] + $filters)) ?>"><?= icon('download') ?> CSV</a>
+</form>
+
+<div class="chips" style="margin-bottom:14px">
+  <?php foreach ($chips as $key => $label): $n = $key === '' ? $total : ($counts[$key] ?? 0); if ($key !== '' && !$n) continue; ?>
+    <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
+  <?php endforeach; ?>
+</div>
+
+<div class="card">
+  <?php if (!$rows): ?>
+    <div class="empty-state"><?= e(__('No records.')) ?></div>
+  <?php else: ?>
+  <div class="table-wrap"><table>
+    <thead><tr>
+      <th><?= e(__('Employee')) ?></th><th><?= e(__('Shift')) ?></th><th><?= e(__('Check in')) ?></th><th><?= e(__('Check out')) ?></th>
+      <th class="right"><?= e(__('Worked')) ?></th><th class="right"><?= e(__('Late')) ?></th><th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(__('Overtime')) ?></th><th><?= e(__('Status')) ?></th>
+    </tr></thead>
+    <tbody>
+    <?php foreach ($rows as $r): $d = $r['day']; $emp = $r['employee']; ?>
+      <tr>
+        <td><a href="<?= e(url('/attendance/employee/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a><br><small class="muted"><?= e($emp['code']) ?><?= $emp['department'] ? ' · ' . e($emp['department']) : '' ?></small></td>
+        <td class="nowrap"><?= e($emp['shift']['label']) ?></td>
+        <td class="num"><?= e(fmt_time($d['in'])) ?></td>
+        <td class="num"><?= $d['open'] ? '<span class="badge badge-info">' . e(__('At work')) . '</span>' : ($d['incomplete'] ? '<span class="badge badge-late">' . e(__('Missing')) . '</span>' : e(fmt_time($d['out']))) ?></td>
+        <td class="right num"><?= e(fmt_minutes($d['worked'])) ?></td>
+        <td class="right num"><?= $d['late'] ? '<span style="color:var(--warn)">' . e(fmt_minutes($d['late'])) . '</span>' : '—' ?></td>
+        <td class="right num"><?= e(fmt_minutes($d['early'])) ?></td>
+        <td class="right num"><?= e(fmt_minutes($d['overtime'])) ?></td>
+        <td><?= status_badge($d['status']) ?><?php if ($d['leave'] && $d['status'] === 'leave'): ?> <small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?><?php if ($d['holiday']): ?> <small class="muted"><?= e($d['holiday']) ?></small><?php endif; ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+</div>
+
+<?= render('attendance/_punch_dialog', ['employees' => $employees, 'date' => $date]) ?>

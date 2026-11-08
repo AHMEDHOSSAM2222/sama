@@ -1,0 +1,102 @@
+<?php
+use App\Core\Auth;
+use App\Core\Lang;
+use App\Core\Settings;
+
+$u = Auth::user();
+$staff = Auth::isStaff();
+$current = '/' . trim(substr(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), strlen(App\Core\App::basePath())), '/');
+$nav = static function (string $href, string $label, string $icon, bool $exact = false) use ($current): string {
+    $active = $exact ? $current === $href : ($current === $href || str_starts_with($current, rtrim($href, '/') . '/'));
+    return '<a href="' . e(url($href)) . '" class="nav-link' . ($active ? ' active' : '') . '">' . icon($icon) . '<span>' . e(__($label)) . '</span></a>';
+};
+$initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
+?>
+<!doctype html>
+<html lang="<?= e(Lang::current()) ?>" dir="<?= e(Lang::dir()) ?>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="<?= e(csrf_token()) ?>">
+<meta name="base-url" content="<?= e(rtrim(url('/'), '/')) ?>">
+<title><?= e($title ?? '') ?> · <?= e(Settings::get('company_name')) ?></title>
+<link rel="icon" href="data:image/svg+xml,<?= rawurlencode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round"><path d="M12 11a2 2 0 0 0-2 2c0 3-.5 5.5-1.5 7.5M14 13c0 3.5-.4 6-1.2 8M6.5 7.5A7 7 0 0 1 19 12c0 1.5-.1 3-.3 4.5M8.5 4.2A9 9 0 0 1 21 12"/></svg>') ?>">
+<link rel="stylesheet" href="<?= asset('css/app.css') ?>">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="<?= e(url('/')) ?>">
+      <span class="brand-mark"><?= icon('fingerprint') ?></span>
+      <span class="brand-name"><?= e(Settings::get('company_name')) ?></span>
+    </a>
+    <nav class="nav">
+      <?php if ($staff): ?>
+        <?= $nav('/', 'Dashboard', 'dashboard', true) ?>
+        <?= $nav('/employees', 'Employees', 'users') ?>
+        <?= $nav('/attendance', 'Attendance', 'clock') ?>
+        <?= $nav('/leaves', 'Leaves', 'leave') ?>
+        <?= $nav('/payroll', 'Payroll', 'money') ?>
+        <?= $nav('/devices', 'Fingerprint terminals', 'device') ?>
+        <div class="nav-section"><?= e(__('Organization')) ?></div>
+        <?= $nav('/departments', 'Departments', 'building') ?>
+        <?= $nav('/shifts', 'Shifts', 'clock') ?>
+        <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
+        <?= $nav('/leave-types', 'Leave types', 'leave') ?>
+        <?php if (Auth::is('admin')): ?>
+          <?= $nav('/users', 'Users', 'user') ?>
+          <?= $nav('/settings', 'Settings', 'settings') ?>
+        <?php endif; ?>
+      <?php endif; ?>
+      <?php if ($u && $u['employee_id']): ?>
+        <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
+        <?= $nav('/me', 'My day', 'fingerprint', true) ?>
+        <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
+        <?= $nav('/me/leaves', 'My leaves', 'leave') ?>
+        <?= $nav('/me/payslips', 'My payslips', 'money') ?>
+        <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
+      <?php endif; ?>
+    </nav>
+  </aside>
+  <div class="sidebar-backdrop" data-toggle-sidebar></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="icon-btn menu-toggle" data-toggle-sidebar aria-label="Menu"><?= icon('menu') ?></button>
+      <h1 class="page-title"><?= e($title ?? '') ?></h1>
+      <div class="topbar-actions">
+        <?php if (Lang::current() === 'ar'): ?>
+          <a class="lang-switch" href="<?= e(url('/lang/en')) ?>"><?= icon('globe') ?> English</a>
+        <?php else: ?>
+          <a class="lang-switch" href="<?= e(url('/lang/ar')) ?>" lang="ar"><?= icon('globe') ?> العربية</a>
+        <?php endif; ?>
+        <?php if ($u): ?>
+        <details class="user-menu">
+          <summary><span class="avatar"><?= e($initials) ?></span><span class="user-name"><?= e($u['username']) ?></span></summary>
+          <div class="menu">
+            <div class="menu-head"><?= e(full_name($u) ?: $u['username']) ?><small><?= e(__(ucfirst($u['role']))) ?></small></div>
+            <a href="<?= e(url('/account')) ?>"><?= icon('user') ?> <?= e(__('My account')) ?></a>
+            <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?>
+              <button type="submit"><?= icon('logout') ?> <?= e(__('Sign out')) ?></button>
+            </form>
+          </div>
+        </details>
+        <?php endif; ?>
+      </div>
+    </header>
+
+    <main class="content">
+      <?php foreach (take_flashes() as $f): ?>
+        <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
+      <?php endforeach; ?>
+      <?= $content ?>
+    </main>
+  </div>
+</div>
+<?= js_i18n_tag() ?>
+<script src="<?= asset('js/app.js') ?>" defer></script>
+<?php foreach (push_script() as $s): ?>
+<script src="<?= asset($s) ?>" defer></script>
+<?php endforeach; ?>
+</body>
+</html>

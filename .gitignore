@@ -1,0 +1,6 @@
+/config/config.php
+/vendor/
+.env
+*.log
+.DS_Store
+.phpunit.result.cache

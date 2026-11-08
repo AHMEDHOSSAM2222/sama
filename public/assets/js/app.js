@@ -1,0 +1,105 @@
+/* Sama HR — small progressive-enhancement helpers (no framework). */
+(function () {
+  'use strict';
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const T = (key) => (window.I18N && window.I18N[key]) || key;
+
+  // Sidebar on small screens
+  $$('[data-toggle-sidebar]').forEach((el) =>
+    el.addEventListener('click', () => document.body.classList.toggle('sidebar-open'))
+  );
+
+  // Close user menu when clicking elsewhere
+  document.addEventListener('click', (e) => {
+    $$('details.user-menu[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); });
+  });
+
+  // Confirm before submitting dangerous forms
+  document.addEventListener('submit', (e) => {
+    const msg = e.target.getAttribute('data-confirm');
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+
+  // Auto-submit filter forms
+  $$('[data-autosubmit]').forEach((el) =>
+    el.addEventListener('change', () => (el.form || el.closest('form')).requestSubmit())
+  );
+
+  // Dialogs: <button data-open="dialogId" data-action="/url" data-values='{"name":"x"}'>
+  $$('[data-open]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const dlg = document.getElementById(btn.getAttribute('data-open'));
+      if (!dlg) return;
+      const form = $('form', dlg);
+      if (form) {
+        if (btn.dataset.action) form.action = btn.dataset.action;
+        if (!btn.dataset.values) form.reset();
+        const values = btn.dataset.values ? JSON.parse(btn.dataset.values) : {};
+        Object.entries(values).forEach(([name, value]) => {
+          const fields = $$(`[name="${name}"], [name="${name}[]"]`, form);
+          fields.forEach((f) => {
+            if (f.type === 'checkbox') {
+              f.checked = Array.isArray(value) ? value.map(String).includes(f.value) : !!Number(value) || value === true;
+            } else {
+              f.value = value ?? '';
+            }
+          });
+        });
+        const title = $('[data-dialog-title]', dlg);
+        if (title && btn.dataset.title) title.textContent = btn.dataset.title;
+      }
+      dlg.showModal();
+    })
+  );
+  $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
+
+  // Live clock in the company time zone, corrected for the browser's clock drift.
+  $$('[data-clock]').forEach((el) => {
+    const tz = el.dataset.tz || undefined;
+    const drift = el.dataset.now ? Number(el.dataset.now) - Date.now() : 0;
+    const lang = document.documentElement.lang === 'ar' ? 'ar-EG' : 'en-GB';
+    const timeFmt = new Intl.DateTimeFormat(lang, { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    const dateFmt = new Intl.DateTimeFormat(lang, { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const dateEl = el.dataset.dateTarget ? document.getElementById(el.dataset.dateTarget) : null;
+    const tick = () => {
+      const d = new Date(Date.now() + drift);
+      el.textContent = timeFmt.format(d);
+      if (dateEl) dateEl.textContent = dateFmt.format(d);
+    };
+    tick();
+    setInterval(tick, 1000);
+  });
+
+  // Dashboard live punch feed
+  const feed = $('[data-live-feed]');
+  if (feed) {
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let last = feed.dataset.first || '';
+    const refresh = async () => {
+      try {
+        const res = await fetch(feed.dataset.liveFeed, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const first = data.punches[0] ? data.punches[0].date + data.punches[0].time + data.punches[0].name : '';
+        if (first !== last) {
+          feed.innerHTML = data.punches.length
+            ? data.punches.map((p, i) => `<li class="${i === 0 && last ? 'flash' : ''}"><span class="time">${esc(p.time)}</span>
+                <span class="who"><b>${esc(p.name)}</b><small>${esc(p.source)}${p.device ? ' · ' + esc(p.device) : ''}</small></span>
+                <small class="muted">${esc(p.date)}</small></li>`).join('')
+            : `<li class="muted">${esc(T('No punches yet'))}</li>`;
+          last = first;
+        }
+        data.devices.forEach((d) => {
+          const badge = document.querySelector(`[data-device-status="${d.id}"]`);
+          if (badge) {
+            badge.className = 'badge ' + (d.online ? 'badge-online' : 'badge-offline');
+            badge.innerHTML = `<span class="dot"></span> ${esc(T(d.online ? 'Online' : 'Offline'))}`;
+          }
+        });
+      } catch (_) { /* offline — try again next tick */ }
+    };
+    setInterval(refresh, 15000);
+  }
+})();

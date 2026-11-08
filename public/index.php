@@ -1,0 +1,70 @@
+<?php
+declare(strict_types=1);
+
+// PHP built-in server: let it serve real files (css/js/images) directly.
+if (PHP_SAPI === 'cli-server') {
+    $file = __DIR__ . parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    if (is_file($file) && !str_ends_with($file, '.php')) {
+        return false;
+    }
+}
+
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+use App\Core\App;
+use App\Core\HttpException;
+use App\Core\Settings;
+
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+$base = App::basePath();
+if ($base !== '' && str_starts_with($path, $base)) {
+    $path = substr($path, strlen($base)) ?: '/';
+}
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$isDevice = str_starts_with($path, '/iclock/');
+
+try {
+    Settings::applyTimezone();
+
+    if (!$isDevice) {
+        session_name('sama_hr');
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path'     => $base === '' ? '/' : $base . '/',
+            'httponly' => true,
+            'secure'   => App::isHttps(),
+            'samesite' => 'Lax',
+        ]);
+        session_start();
+        header('X-Frame-Options: DENY');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: same-origin');
+        if ($method === 'POST') {
+            verify_csrf();
+        }
+    }
+
+    $router = require BASE_PATH . '/app/routes.php';
+    $router->dispatch($method, $path);
+} catch (HttpException $e) {
+    http_response_code($e->status);
+    if ($isDevice) {
+        echo $e->getMessage();
+    } elseif (is_json_request()) {
+        json_response(['error' => $e->getMessage()], $e->status);
+    } else {
+        view('error', ['status' => $e->status, 'message' => $e->getMessage()], \App\Core\Auth::user() ? 'layout' : 'layout_guest');
+    }
+} catch (Throwable $e) {
+    error_log((string) $e);
+    http_response_code(500);
+    $message = App::config('debug') ? $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() : 'Something went wrong.';
+    if ($isDevice) {
+        echo 'ERROR';
+    } elseif (is_json_request()) {
+        json_response(['error' => $message], 500);
+    } else {
+        echo '<!doctype html><meta charset="utf-8"><title>Error</title><body style="font-family:system-ui;padding:40px">'
+            . '<h1>500 — Server error</h1><p>' . e($message) . '</p>';
+    }
+}

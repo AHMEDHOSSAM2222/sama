@@ -1,0 +1,60 @@
+<?php $chk = static fn (string $k) => checked(($s[$k] ?? '0') === '1'); ?>
+<form method="post" action="<?= e(url('/settings')) ?>">
+  <?= csrf_field() ?>
+  <div class="grid grid-2">
+    <div class="stack">
+      <div class="card"><div class="card-header"><h2><?= e(__('Company')) ?></h2></div>
+        <div class="card-body form-grid">
+          <div class="field full"><label><?= e(__('Company name')) ?></label><input type="text" name="company_name" value="<?= e($s['company_name']) ?>" maxlength="120"></div>
+          <div class="field"><label><?= e(__('Time zone')) ?></label>
+            <select name="timezone"><?php foreach (DateTimeZone::listIdentifiers() as $tz): ?><option<?= selected($s['timezone'], $tz) ?>><?= e($tz) ?></option><?php endforeach; ?></select></div>
+          <div class="field"><label><?= e(__('Currency')) ?></label><input type="text" name="currency" value="<?= e($s['currency']) ?>" maxlength="10"></div>
+          <div class="field full"><label><?= e(__('Default shift')) ?></label>
+            <select name="default_shift_id"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?></option><?php endforeach; ?></select></div>
+        </div></div>
+
+      <div class="card"><div class="card-header"><h2><?= e(__('Payroll rules')) ?></h2></div>
+        <div class="card-body form-grid">
+          <div class="field"><label><?= e(__('Day divisor')) ?> <span class="hint"><?= e(__('daily rate = salary ÷ this')) ?></span></label><input type="number" name="day_divisor" value="<?= e($s['day_divisor']) ?>" min="1" max="31" step="1"></div>
+          <div class="field"><label><?= e(__('Overtime rate')) ?> <span class="hint"><?= e(__('× hourly rate')) ?></span></label><input type="number" name="overtime_rate" value="<?= e($s['overtime_rate']) ?>" min="0" max="10" step="0.05"></div>
+          <div class="field"><label><?= e(__('Minimum overtime per day (min)')) ?></label><input type="number" name="overtime_min_minutes" value="<?= e($s['overtime_min_minutes']) ?>" min="0" max="600"></div>
+          <div class="field"><label><?= e(__('Lateness deduction rate')) ?> <span class="hint"><?= e(__('× minute rate, 0 = off')) ?></span></label><input type="number" name="late_deduction_rate" value="<?= e($s['late_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
+          <div class="field"><label><?= e(__('Absence deduction rate')) ?> <span class="hint"><?= e(__('× daily rate, 0 = off')) ?></span></label><input type="number" name="absence_deduction_rate" value="<?= e($s['absence_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
+        </div></div>
+    </div>
+
+    <div class="stack">
+      <div class="card"><div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprint')) ?></h2></div>
+        <div class="card-body stack" style="gap:12px">
+          <?php if (!$secure): ?><div class="alert alert-warn" style="margin:0"><?= e(__('Browser fingerprint needs HTTPS. It works on http://localhost for testing, but other devices must open the site over https://.')) ?></div><?php endif; ?>
+          <label class="check"><input type="checkbox" name="allow_self_punch" value="1"<?= $chk('allow_self_punch') ?>> <span><?= e(__('Allow employees to punch with their own phone / laptop fingerprint')) ?></span></label>
+          <div class="field"><label><?= e(__('Only allow punching from these networks')) ?> <span class="hint"><?= e(__('IPs or ranges, e.g. 192.168.1.0/24 — empty = anywhere')) ?></span></label>
+            <input type="text" name="punch_allowed_ips" value="<?= e($s['punch_allowed_ips']) ?>" placeholder="192.168.1.0/24"></div>
+          <div class="field"><label><?= e(__('Minimum minutes between two punches')) ?></label><input type="number" name="min_punch_interval" value="<?= e($s['min_punch_interval']) ?>" min="0" max="120"></div>
+          <div class="field"><label><?= e(__('Allowed authenticators')) ?></label>
+            <select name="webauthn_attachment">
+              <option value="platform"<?= selected($s['webauthn_attachment'], 'platform') ?>><?= e(__('Built-in sensor only (Touch ID, Windows Hello, Android)')) ?></option>
+              <option value="any"<?= selected($s['webauthn_attachment'], 'any') ?>><?= e(__('Also USB fingerprint keys and other phones')) ?></option>
+            </select></div>
+        </div></div>
+
+      <div class="card"><div class="card-header"><h2><?= icon('device') ?> <?= e(__('Fingerprint terminals')) ?></h2></div>
+        <div class="card-body stack" style="gap:12px">
+          <label class="check"><input type="checkbox" name="auto_register_devices" value="1"<?= $chk('auto_register_devices') ?>> <span><?= e(__('Show unknown terminals as "pending approval"')) ?></span></label>
+          <label class="check"><input type="checkbox" name="auto_sync_devices" value="1"<?= $chk('auto_sync_devices') ?>> <span><?= e(__('Send new / changed employees to terminals automatically')) ?></span></label>
+          <label class="check"><input type="checkbox" name="sync_fingerprints" value="1"<?= $chk('sync_fingerprints') ?>> <span><?= e(__('Copy fingerprints enrolled on one terminal to all other terminals')) ?></span></label>
+          <label class="check"><input type="checkbox" name="device_use_punch_state" value="1"<?= $chk('device_use_punch_state') ?>> <span><?= e(__('Record the in/out key pressed on the terminal (calculation always uses first in / last out)')) ?></span></label>
+        </div></div>
+    </div>
+  </div>
+  <div class="form-actions"><button class="btn btn-primary"><?= e(__('Save settings')) ?></button></div>
+</form>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-header"><h2><?= e(__('Fingerprint kiosk')) ?></h2>
+    <form method="post" action="<?= e(url('/settings/kiosk-key')) ?>" data-confirm="<?= e(__('Create a new link? Kiosks using the old link stop working.')) ?>"><?= csrf_field() ?><button class="btn btn-sm"><?= e(__('New link')) ?></button></form></div>
+  <div class="card-body">
+    <p style="margin-top:0"><?= e(__('Open this link once on the tablet or laptop at the entrance. Then enrol each employee on it (Employee → "Enrol on this device") and they can punch by touching the fingerprint sensor.')) ?></p>
+    <input type="text" readonly value="<?= e($kioskUrl) ?>" onclick="this.select()" class="mono">
+  </div>
+</div>

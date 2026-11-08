@@ -1,0 +1,175 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Fills the database with demo data: departments, shifts, employees, a terminal,
+ * six weeks of fingerprint punches, leaves and a payroll run.
+ *
+ *   php database/seed.php           (only when there are no employees yet)
+ *   php database/seed.php --force   (wipes employees / attendance / payroll first)
+ *
+ * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123
+ */
+
+if (PHP_SAPI !== 'cli') {
+    exit("Run from the command line.\n");
+}
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+use App\Core\DB;
+use App\Core\Settings;
+use App\Services\Installer;
+use App\Services\PayrollService;
+
+$force = in_array('--force', $argv, true);
+
+Installer::createSchema();
+Installer::seedDefaults('Sama HR', '5,6');
+Settings::flush();
+Settings::applyTimezone();
+
+if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
+    if (!$force) {
+        exit("Employees already exist. Use --force to wipe them and reseed.\n");
+    }
+    DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
+    foreach (['payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments'] as $t) {
+        DB::pdo()->exec("TRUNCATE TABLE `$t`");
+    }
+    DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
+    DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 1');
+}
+
+mt_srand(2026);
+$now = now();
+
+if ((int) DB::val('SELECT COUNT(*) FROM users') === 0) {
+    Installer::createAdmin('admin', 'admin123');
+    echo "Admin: admin / admin123\n";
+}
+
+// Departments
+$dept = [];
+foreach (['Engineering', 'Human Resources', 'Sales', 'Operations', 'Finance'] as $name) {
+    $dept[$name] = DB::insert('departments', ['name' => $name]);
+}
+
+// Shifts
+$general = (int) Settings::get('default_shift_id');
+$early = DB::insert('shifts', ['name' => 'Early', 'start_time' => '07:00:00', 'end_time' => '15:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
+$night = DB::insert('shifts', ['name' => 'Night', 'start_time' => '22:00:00', 'end_time' => '06:00:00', 'grace_minutes' => 15, 'weekend_days' => '5,6']);
+
+// Employees
+$people = [
+    ['E001', 'Ahmed', 'Hassan', 'Engineering', 'Software Engineer', 24000, 2000, $general],
+    ['E002', 'Mona', 'Adel', 'Human Resources', 'HR Manager', 26000, 2500, $general],
+    ['E003', 'Omar', 'Khaled', 'Engineering', 'Team Lead', 32000, 3000, $general],
+    ['E004', 'Sara', 'Mahmoud', 'Sales', 'Sales Executive', 15000, 1500, $general],
+    ['E005', 'Youssef', 'Ali', 'Operations', 'Warehouse Supervisor', 13000, 1000, $early],
+    ['E006', 'Nour', 'Ibrahim', 'Finance', 'Accountant', 18000, 1200, $general],
+    ['E007', 'Karim', 'Mostafa', 'Operations', 'Security Officer', 9000, 800, $night],
+    ['E008', 'Laila', 'Samir', 'Sales', 'Account Manager', 20000, 1500, $general],
+    ['E009', 'Hany', 'Fathy', 'Operations', 'Driver', 8500, 700, $early],
+    ['E010', 'Dina', 'Tarek', 'Engineering', 'QA Engineer', 19000, 1500, $general],
+    ['E011', 'Mahmoud', 'Saeed', 'Finance', 'Finance Manager', 30000, 3000, $general],
+    ['E012', 'Rana', 'Ashraf', 'Human Resources', 'Recruiter', 14000, 1000, $general],
+];
+$emps = [];
+foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $shift]) {
+    $id = DB::insert('employees', [
+        'code' => $code, 'first_name' => $first, 'last_name' => $last,
+        'email' => strtolower($first) . '.' . strtolower($last) . '@example.com',
+        'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
+        'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
+        'hire_date' => $i === 11 ? add_days(today(), -20) : add_days(today(), -mt_rand(200, 1500)),
+        'base_salary' => $salary, 'allowances' => $allow, 'device_pin' => (string) ($i + 1),
+    ]);
+    $emps[] = ['id' => $id, 'pin' => (string) ($i + 1), 'shift' => $shift] + compact('first');
+}
+
+DB::insert('users', ['username' => 'hr', 'password_hash' => password_hash('hr123456', PASSWORD_DEFAULT), 'role' => 'hr', 'employee_id' => $emps[1]['id']]);
+DB::insert('users', ['username' => 'ahmed', 'password_hash' => password_hash('ahmed123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[0]['id']]);
+
+// Holidays (sample — adjust to the official calendar)
+$year = (int) date('Y');
+foreach ([
+    "$year-01-07" => 'Coptic Christmas', "$year-01-25" => 'Revolution Day', "$year-04-25" => 'Sinai Liberation Day',
+    "$year-05-01" => 'Labour Day', "$year-06-30" => 'June 30 Revolution', "$year-07-23" => 'Revolution Day (July 23)',
+    "$year-10-06" => 'Armed Forces Day',
+] as $date => $name) {
+    DB::insert('holidays', ['holiday_date' => $date, 'name' => $name]);
+}
+
+// Terminal
+$device = DB::insert('devices', [
+    'serial_number' => 'DEMO0001', 'name' => 'Main entrance', 'location' => 'Head office', 'approved' => 1,
+    'firmware' => 'Ver 6.60 (demo)', 'push_version' => '2.4.1', 'last_seen_at' => $now, 'last_ip' => '192.168.1.201',
+    'user_count' => count($emps), 'fp_count' => count($emps), 'log_count' => 0,
+]);
+
+// Leaves
+$types = array_column(DB::all('SELECT id, name FROM leave_types'), 'id', 'name');
+$leaves = [
+    [$emps[3]['id'], $types['Annual leave'], -18, -16, 'approved', 'Family trip'],
+    [$emps[5]['id'], $types['Sick leave'], -9, -9, 'approved', 'Flu'],
+    [$emps[8]['id'], $types['Unpaid leave'], -25, -24, 'approved', 'Personal'],
+    [$emps[0]['id'], $types['Annual leave'], 10, 12, 'pending', 'Vacation'],
+    [$emps[7]['id'], $types['Casual leave'], 3, 3, 'pending', 'Errand'],
+];
+$leaveDays = [];
+foreach ($leaves as [$emp, $type, $from, $to, $status, $reason]) {
+    $s = add_days(today(), $from);
+    $e = add_days(today(), $to);
+    $days = App\Services\LeaveService::workingDays($emp, $s, $e) ?: 1;
+    DB::insert('leave_requests', ['employee_id' => $emp, 'leave_type_id' => $type, 'start_date' => $s, 'end_date' => $e, 'days' => $days, 'reason' => $reason, 'status' => $status, 'reviewed_at' => $status === 'approved' ? $now : null]);
+    if ($status === 'approved') {
+        foreach (date_range($s, $e) as $d) {
+            $leaveDays[$emp][$d] = true;
+        }
+    }
+}
+
+// Punches for the last 45 days
+$shifts = [];
+foreach (DB::all('SELECT * FROM shifts') as $s) {
+    $shifts[(int) $s['id']] = App\Services\AttendanceEngine::shiftInfo($s);
+}
+$holidays = array_flip(array_column(DB::all('SELECT holiday_date FROM holidays'), 'holiday_date'));
+$stmt = DB::pdo()->prepare("INSERT IGNORE INTO attendance_logs (employee_id, device_pin, punch_time, punch_type, source, verify_mode, device_id) VALUES (?, ?, ?, 'auto', ?, ?, ?)");
+$nowTs = wall_ts($now);
+$count = 0;
+foreach ($emps as $k => $e) {
+    $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$e['id']]);
+    $sh = $shifts[$e['shift']];
+    for ($back = 45; $back >= 0; $back--) {
+        $date = add_days(today(), -$back);
+        $dow = (int) gmdate('w', wall_ts("$date 00:00:00"));
+        if ($date < $hire || in_array($dow, $sh['weekend'], true) || isset($holidays[$date]) || isset($leaveDays[$e['id']][$date])) {
+            continue;
+        }
+        if (mt_rand(1, 100) <= 6) {
+            continue; // absent
+        }
+        $start = wall_ts("$date 00:00:00") + $sh['start'] * 60;
+        $end = wall_ts("$date 00:00:00") + $sh['end'] * 60;
+        $in = $start + (mt_rand(1, 100) <= 18 ? mt_rand(16, 70) : mt_rand(-25, 12)) * 60 + mt_rand(0, 59);
+        $out = $end + (mt_rand(1, 100) <= 25 ? mt_rand(30, 150) : mt_rand(-20, 20)) * 60 + mt_rand(0, 59);
+        $source = $k === 0 && mt_rand(0, 1) ? 'webauthn' : 'device';
+        foreach ([$in, $out] as $ts) {
+            if ($ts > $nowTs) {
+                continue;
+            }
+            $stmt->execute([$e['id'], $source === 'device' ? $e['pin'] : null, wall_date($ts), $source, 'fingerprint', $source === 'device' ? $device : null]);
+            $count++;
+        }
+    }
+}
+DB::update('devices', ['log_count' => $count], 'id = ?', [$device]);
+
+// Payroll for last month (finalized) so employees can see a payslip
+$lastMonth = gmdate('Y-m', strtotime('first day of last month'));
+$runId = PayrollService::generate($lastMonth, null);
+DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now], 'id = ?', [$runId]);
+
+echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
+echo "Logins: hr / hr123456 (HR), ahmed / ahmed123 (employee)\n";

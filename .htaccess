@@ -1,0 +1,7 @@
+# Used when the project folder itself is the web root (e.g. XAMPP htdocs/sama).
+# Everything is served from /public; app code, config and views are never reachable.
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>

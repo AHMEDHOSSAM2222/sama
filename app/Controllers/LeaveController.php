@@ -1,0 +1,140 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\Auth;
+use App\Core\DB;
+use App\Services\LeaveService;
+
+final class LeaveController
+{
+    public function index(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $status = (string) input('status', 'pending');
+        $where = '1=1';
+        $params = [];
+        if (in_array($status, ['pending', 'approved', 'rejected', 'cancelled'], true)) {
+            $where = 'lr.status = ?';
+            $params[] = $status;
+        }
+        view('leaves/index', [
+            'title' => __('Leave requests'),
+            'status' => $status,
+            'requests' => DB::all(
+                "SELECT lr.*, e.code, e.first_name, e.last_name, lt.name AS type_name, lt.color, lt.paid, u.username AS reviewer
+                   FROM leave_requests lr
+                   JOIN employees e ON e.id = lr.employee_id
+                   JOIN leave_types lt ON lt.id = lr.leave_type_id
+                   LEFT JOIN users u ON u.id = lr.reviewed_by
+                  WHERE $where ORDER BY lr.start_date DESC LIMIT 500",
+                $params
+            ),
+            'counts' => array_column(DB::all('SELECT status, COUNT(*) AS n FROM leave_requests GROUP BY status'), 'n', 'status'),
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
+            'types' => DB::all('SELECT * FROM leave_types ORDER BY name'),
+        ]);
+    }
+
+    public function store(): void
+    {
+        $user = Auth::requireRole('admin', 'hr');
+        try {
+            LeaveService::create(
+                (int) input_int('employee_id'),
+                (int) input_int('leave_type_id'),
+                (string) input('start_date'),
+                (string) input('end_date'),
+                (string) input('reason', ''),
+                input('approve') ? 'approved' : 'pending',
+                (int) $user['id']
+            );
+            flash('success', __('Leave request saved.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        back('/leaves');
+    }
+
+    public function approve(string $id): void
+    {
+        $this->review((int) $id, 'approved');
+    }
+
+    public function reject(string $id): void
+    {
+        $this->review((int) $id, 'rejected');
+    }
+
+    private function review(int $id, string $status): never
+    {
+        $user = Auth::requireRole('admin', 'hr');
+        $n = DB::update('leave_requests', [
+            'status' => $status,
+            'reviewed_by' => $user['id'],
+            'reviewed_at' => now(),
+            'review_note' => mb_substr((string) input('note', ''), 0, 255) ?: null,
+        ], "id = ? AND status = 'pending'", [$id]);
+        flash($n ? 'success' : 'error', $n ? __('Request :status.', [':status' => __($status)]) : __('This request was already reviewed.'));
+        back('/leaves');
+    }
+
+    public function balances(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $year = (int) (input_int('year') ?? date('Y'));
+        $types = DB::all('SELECT * FROM leave_types ORDER BY name');
+        $rows = [];
+        foreach (DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name") as $e) {
+            $rows[] = ['employee' => $e, 'balances' => LeaveService::balances((int) $e['id'], $year)];
+        }
+        view('leaves/balances', ['title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows]);
+    }
+
+    public function types(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        view('leaves/types', [
+            'title' => __('Leave types'),
+            'types' => DB::all('SELECT lt.*, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used FROM leave_types lt ORDER BY name'),
+        ]);
+    }
+
+    public function saveType(?string $id = null): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $name = (string) input('name', '');
+        $days = (string) input('days_per_year', '');
+        $color = (string) input('color', '#2563eb');
+        if ($name === '' || ($days !== '' && (!is_numeric($days) || (float) $days < 0))) {
+            flash('error', __('Enter a name and a valid number of days (or leave days empty for unlimited).'));
+            redirect('/leave-types');
+        }
+        $data = [
+            'name' => mb_substr($name, 0, 80),
+            'days_per_year' => $days === '' ? null : $days,
+            'paid' => input('paid') ? 1 : 0,
+            'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $color) ? $color : '#2563eb',
+        ];
+        try {
+            $id ? DB::update('leave_types', $data, 'id = ?', [(int) $id]) : DB::insert('leave_types', $data);
+            flash('success', __('Leave type saved.'));
+        } catch (\PDOException) {
+            flash('error', __('A leave type with this name already exists.'));
+        }
+        redirect('/leave-types');
+    }
+
+    public function deleteType(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        if (DB::val('SELECT COUNT(*) FROM leave_requests WHERE leave_type_id = ?', [(int) $id])) {
+            flash('error', __('This leave type is used by leave requests and cannot be deleted.'));
+        } else {
+            DB::run('DELETE FROM leave_types WHERE id = ?', [(int) $id]);
+            flash('success', __('Leave type deleted.'));
+        }
+        redirect('/leave-types');
+    }
+}

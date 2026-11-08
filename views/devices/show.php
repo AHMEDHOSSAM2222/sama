@@ -1,0 +1,79 @@
+<?php use App\Services\DeviceService; $online = DeviceService::isOnline($device['last_seen_at']); ?>
+<div class="toolbar">
+  <a class="btn btn-ghost" href="<?= e(url('/devices')) ?>">← <?= e(__('Fingerprint terminals')) ?></a>
+  <?php if (!$device['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
+  <?php else: ?><span class="badge <?= $online ? 'badge-online' : 'badge-offline' ?>"><span class="dot"></span> <?= e(__($online ? 'Online' : 'Offline')) ?></span><?php endif; ?>
+  <span class="spacer"></span>
+  <?php if (!$device['approved']): ?>
+    <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= e(__('Approve')) ?></button></form>
+  <?php endif; ?>
+  <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this terminal? Its punches are kept.')) ?>"><?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Remove')) ?></button></form>
+</div>
+
+<div class="grid grid-sidebar">
+  <div class="stack">
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Command queue')) ?></h2>
+        <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="clear_pending"><button class="btn btn-sm"><?= e(__('Clear pending')) ?></button></form></div>
+      <div class="table-wrap"><table class="table-compact">
+        <thead><tr><th>#</th><th><?= e(__('Command')) ?></th><th><?= e(__('Status')) ?></th><th><?= e(__('Created')) ?></th></tr></thead>
+        <tbody>
+        <?php if (!$commands): ?><tr><td colspan="4" class="muted"><?= e(__('No commands.')) ?></td></tr><?php endif; ?>
+        <?php foreach ($commands as $c): ?>
+          <tr><td class="num"><?= (int) $c['id'] ?></td>
+            <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= e(mb_substr($c['command'], 0, 300)) ?>"><?= e(mb_substr(str_replace("\t", ' ', $c['command']), 0, 90)) ?></td>
+            <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e($c['return_code']) . ')</small>' : '' ?></td>
+            <td><small><?= e($c['created_at']) ?></small></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Latest punches')) ?></h2></div>
+      <div class="table-wrap"><table class="table-compact">
+        <tbody>
+        <?php if (!$punches): ?><tr><td class="muted"><?= e(__('No punches yet')) ?></td></tr><?php endif; ?>
+        <?php foreach ($punches as $p): ?>
+          <tr><td class="num nowrap"><?= e(substr($p['punch_time'], 0, 16)) ?></td>
+            <td><?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<span class="badge badge-late">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</span>' ?></td>
+            <td><?= e(__(ucfirst((string) $p['verify_mode']))) ?></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <form class="card" method="post" action="<?= e(url('/devices/' . $device['id'])) ?>">
+      <?= csrf_field() ?>
+      <div class="card-header"><h2><?= e(__('Details')) ?></h2></div>
+      <div class="card-body stack" style="gap:10px">
+        <div class="field"><label><?= e(__('Name')) ?></label><input type="text" name="name" value="<?= e($device['name']) ?>" required></div>
+        <div class="field"><label><?= e(__('Location')) ?></label><input type="text" name="location" value="<?= e($device['location']) ?>"></div>
+        <dl class="dl">
+          <dt><?= e(__('Serial number')) ?></dt><dd class="mono"><?= e($device['serial_number']) ?></dd>
+          <dt><?= e(__('Firmware')) ?></dt><dd><?= e($device['firmware'] ?? '—') ?></dd>
+          <dt><?= e(__('Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
+          <dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd>
+          <dt><?= e(__('Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
+          <dt><?= e(__('Users / fingerprints / logs')) ?></dt><dd><?= e($device['user_count'] ?? '—') ?> / <?= e($device['fp_count'] ?? '—') ?> / <?= e($device['log_count'] ?? '—') ?></dd>
+        </dl>
+        <button class="btn btn-primary"><?= e(__('Save')) ?></button>
+      </div>
+    </form>
+    <?php if ($device['approved']): ?>
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Actions')) ?></h2></div>
+      <div class="card-body stack" style="gap:8px">
+        <?php $cmd = static fn (string $action, string $label, string $confirm = '') => '<form method="post" action="' . e(url('/devices/' . $device['id'] . '/command')) . '"' . ($confirm ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="' . $action . '"><button class="btn" style="width:100%">' . e($label) . '</button></form>'; ?>
+        <?= $cmd('sync', __('Upload all employees & fingerprints')) ?>
+        <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>" class="row"><?= csrf_field() ?><input type="hidden" name="action" value="pull">
+          <input type="date" name="from" value="<?= e(add_days(today(), -30)) ?>" style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
+        <?= $cmd('info', __('Refresh device info')) ?>
+        <?= $cmd('reboot', __('Reboot terminal'), __('Reboot the terminal now?')) ?>
+        <?= $cmd('clear_log', __('Clear punches stored on terminal'), __('Delete all punches stored in the terminal memory? Make sure they were uploaded first.')) ?>
+      </div>
+    </div>
+    <?php endif; ?>
+  </div>
+</div>

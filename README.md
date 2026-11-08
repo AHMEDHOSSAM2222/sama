@@ -1,0 +1,207 @@
+# Sama HR — HR system with fingerprint attendance
+
+A complete HR system written in **plain PHP 8 + MySQL**, with no framework and no Composer.
+It runs on XAMPP, shared hosting or any Linux server. The interface is in English and Arabic (RTL).
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Fingerprint terminals** | ZKTeco and compatible devices connect directly using the **ADMS / Cloud Server (push) protocol**. Punches arrive in real time. You can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other terminal. Employees are uploaded to terminals automatically. Remote commands: reboot, re-download punches, clear log, device info |
+| **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
+| **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
+| **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, public holidays, manual punches and CSV export |
+| **Employees** | Profiles, departments, shifts, salary and allowances, device PIN, RFID card, login accounts |
+| **Leaves** | Leave types with yearly balances (paid or unpaid), requests and approvals. Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
+| **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
+| **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave |
+| **Roles** | `admin` (everything), `hr` (everything except settings and users), `employee` (self-service) |
+
+## Requirements
+
+* PHP **8.1+** with `pdo_mysql`, `openssl` and `mbstring` (all are on by default in XAMPP)
+* MySQL 5.7+ or MariaDB 10.3+
+* Apache with `mod_rewrite`, or Nginx, or PHP's built-in server for testing
+
+## Installation
+
+### Option A: XAMPP (Windows)
+
+1. Copy the project folder to `C:\xampp\htdocs\sama`.
+2. Copy `config/config.example.php` to `config/config.php`. The defaults (`root`, empty password, database `sama_hr`) match XAMPP.
+3. Start Apache and MySQL, then open **http://localhost/sama**.
+4. The setup page creates the database and tables and your admin account.
+
+> Fingerprint **terminals** need the app at the web root, because they call `/iclock/...` directly.
+> For terminals, add a virtual host or a second port whose DocumentRoot is the `public` folder (see below).
+
+### Option B: Apache or Nginx server
+
+Point the web root to the **`public/`** folder.
+
+```apache
+<VirtualHost *:80>
+    ServerName hr.example.com
+    DocumentRoot /var/www/sama/public
+    <Directory /var/www/sama/public>
+        AllowOverride All
+        Require all granted
+    </Directory>
+</VirtualHost>
+```
+
+```nginx
+server {
+    listen 80;
+    server_name hr.example.com;
+    root /var/www/sama/public;
+    index index.php;
+    location / { try_files $uri /index.php?$query_string; }
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+}
+```
+
+Then either open the site and use the setup page, or run the installer from the command line:
+
+```bash
+php database/install.php --admin=admin --password='a-strong-password' --company="My Company"
+```
+
+### Option C: quick try with demo data
+
+```bash
+cp config/config.example.php config/config.php
+```
+
+Edit `config/config.php` with your database credentials, then:
+
+```bash
+php database/seed.php
+```
+
+```bash
+php -S localhost:8000 -t public public/index.php
+```
+
+Open http://localhost:8000. Demo logins:
+
+* `admin` / `admin123`
+* `hr` / `hr123456`
+* `ahmed` / `ahmed123` (employee)
+
+The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.
+
+Configuration can also come from environment variables: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `APP_URL`, `TRUST_PROXY`, `APP_DEBUG`.
+
+## Fingerprint option 1: ZKTeco terminals (ADMS push)
+
+Works with ZKTeco devices that have **"Cloud Server Setting" / ADMS**. Examples: K40, K50, MB360, MB460, SpeedFace, ProFace X, uFace, iClock.
+Many rebranded devices use the same firmware.
+
+1. On the terminal, open **Menu → Comm. → Cloud Server Setting**:
+   * **Server address**: the server's LAN IP or domain (not `localhost`)
+   * **Server port**: the web port (80, or the port of your virtual host)
+   * **Enable domain name**: ON only if you typed a domain
+   * **HTTPS**: OFF unless the server has a valid certificate
+   * **Proxy**: OFF
+2. Within a minute the terminal appears on **Fingerprint terminals** as *Pending approval*. Click **Approve**.
+   All active employees are then uploaded to it, using their **Device PIN** as the user ID.
+   You can also add a terminal ahead of time by its serial number.
+3. Enrol fingerprints. Either:
+   * enrol on the terminal itself as usual, using the same user ID as the employee's Device PIN, or
+   * on the employee page, choose **Enrol on terminal**, pick a finger and click **Start enrolment**. The terminal then asks for the finger 3 times.
+4. Fingerprint templates uploaded by one terminal are copied to all your other terminals. Employees enrol once and can punch anywhere.
+
+Punches from PINs that don't match an employee are kept as *Unknown PIN*. They are linked automatically when you give an employee that Device PIN.
+If a terminal was offline, it uploads its stored punches when it reconnects. Duplicates are ignored.
+
+**No terminal yet?** This simulator speaks the same protocol:
+
+```bash
+php scripts/simulate-device.php --url=http://localhost:8000 --sn=SIM0001 --punch=1,2
+```
+
+Approve `SIM0001` in the web page and run the command again. Add `--loop` to keep polling for commands. When it receives a remote enrolment, it answers with a fake template.
+
+## Fingerprint option 2: phone, laptop or kiosk (WebAuthn)
+
+* An employee opens **My fingerprint → Register fingerprint on this device**, then uses the big fingerprint button on **My day** to check in and out.
+* For a **kiosk**, open the kiosk link from **Settings** once on a tablet or laptop with a fingerprint sensor.
+  Then, on that same device, open each employee's page as HR and click **Enrol on this device (kiosk)**.
+  After that, employees just tap and touch the sensor. If several people are enrolled on the device, the browser shows a list of names to choose from first.
+* The fingerprint **never leaves the device**. The device checks it and signs a one-time challenge, and the server checks the signature with the stored public key.
+  The server rejects a punch unless the device reports that it verified the user (*user verification required*).
+* **HTTPS is required** (plain `http://localhost` also works for testing). Set `APP_URL` in `config/config.php` to the exact public address.
+* Limitation: WebAuthn lets the *device* decide how to verify the user. Most phones and laptops use the fingerprint, but some fall back to face unlock or the device PIN.
+  If you need strictly fingerprint-only punching, use the terminals (option 1).
+
+Settings let you turn off personal-device punching, limit it to office IP ranges (for example `192.168.1.0/24`), and set the minimum time between two punches.
+
+## How attendance is calculated
+
+* Each employee day is a 24-hour window starting **4 hours before the shift start**. A night shift such as 22:00–06:00 therefore stays on one day.
+* **First punch = check-in, last punch = check-out**, whatever key was pressed on the terminal. Single punches are flagged as *missing check-out*.
+* **Late**: arriving later than the grace period counts every minute from the shift start. **Early leave**: leaving before the shift ends.
+* **Overtime**: minutes after the shift end (only when at least the minimum set in Settings). On weekends and holidays, all worked time counts as overtime.
+* With no punches, a day is a weekend, holiday, leave or absence.
+
+## Payroll formulas
+
+```
+daily rate   = base salary ÷ day divisor (30)
+minute rate  = daily rate ÷ shift length in minutes
+gross        = base (pro-rated for new hires) + allowances + overtime minutes × minute rate × overtime rate (1.5) + bonus
+deductions   = absent days × daily rate × absence rate (1)
+             + (late + early-leave minutes) × minute rate × lateness rate (1)
+             + unpaid-leave days × daily rate
+             + other deductions (loans, insurance, tax… entered manually)
+net          = gross − deductions
+```
+
+All the multipliers can be changed in **Settings**. Recalculating a draft payroll keeps your manual bonuses and deductions.
+Once finalized, a payroll is locked and employees can see their payslips.
+
+## Tests
+
+The test suite needs no Composer. It wipes and uses a separate database whose name must contain `test`:
+
+```bash
+mysql -u root -e "CREATE DATABASE sama_hr_test"
+```
+
+```bash
+DB_NAME=sama_hr_test php tests/run.php
+```
+
+It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
+It also covers every attendance rule, leave balances and overlaps, payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+
+## Security notes
+
+* Change the admin password after installing, and serve the site over HTTPS.
+* Only **approved** terminals can upload punches. Disable auto-registration in Settings if you prefer to add terminals by serial number only.
+* All forms are protected against CSRF, passwords use `password_hash`, and logins are rate-limited (5 failures per 15 minutes).
+* Fingerprint **templates** uploaded by terminals are stored in the database so they can be copied to your other terminals.
+  They are biometric data: restrict database access and backups accordingly, or turn off "Copy fingerprints…" in Settings.
+* Browser fingerprints store only a public key. No biometric data reaches the server.
+
+## Project structure
+
+```
+app/
+  Core/          App, DB (PDO), Router, Auth, Settings, Lang
+  Controllers/   one controller per area (+ IclockController for terminals)
+  Services/      AttendanceEngine, PayrollService, LeaveService, DeviceService, WebAuthn, Cbor, Installer
+  helpers.php    view/url/csrf/date helpers
+  routes.php
+views/           PHP templates
+lang/ar.php      Arabic translation
+public/          web root: index.php, assets, .htaccess
+database/        schema.sql, install.php, seed.php
+scripts/         simulate-device.php (ZKTeco simulator)
+tests/           run.php (test suite)
+```

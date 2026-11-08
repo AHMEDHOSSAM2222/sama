@@ -1,0 +1,77 @@
+<?php
+use App\Core\Auth;
+
+$v = static fn (string $k) => e($emp[$k] ?? '');
+$err = static fn (string $k) => isset($errors[$k]) ? '<span class="error-text">' . e($errors[$k]) . '</span>' : '';
+$cls = static fn (string $k) => 'field' . (isset($errors[$k]) ? ' has-error' : '');
+$isNew = !isset($emp['id']);
+?>
+<form method="post" action="<?= e(url($isNew ? '/employees' : '/employees/' . $emp['id'])) ?>" class="card">
+  <?= csrf_field() ?>
+  <div class="card-body">
+    <?php if ($errors): ?><div class="alert alert-error"><?= e(__('Please fix the highlighted fields.')) ?></div><?php endif; ?>
+
+    <fieldset>
+      <legend><?= e(__('Personal details')) ?></legend>
+      <div class="form-grid">
+        <div class="<?= $cls('code') ?>"><label><?= e(__('Employee code')) ?> *</label><input type="text" name="code" value="<?= $v('code') ?>" required maxlength="30"><?= $err('code') ?></div>
+        <div class="<?= $cls('first_name') ?>"><label><?= e(__('First name')) ?> *</label><input type="text" name="first_name" value="<?= $v('first_name') ?>" required maxlength="80"><?= $err('first_name') ?></div>
+        <div class="field"><label><?= e(__('Last name')) ?></label><input type="text" name="last_name" value="<?= $v('last_name') ?>" maxlength="80"></div>
+        <div class="<?= $cls('email') ?>"><label><?= e(__('Email')) ?></label><input type="email" name="email" value="<?= $v('email') ?>" maxlength="160"><?= $err('email') ?></div>
+        <div class="field"><label><?= e(__('Phone')) ?></label><input type="tel" name="phone" value="<?= $v('phone') ?>" maxlength="40"></div>
+        <div class="field"><label><?= e(__('National ID')) ?></label><input type="text" name="national_id" value="<?= $v('national_id') ?>" maxlength="40"></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend><?= e(__('Job')) ?></legend>
+      <div class="form-grid">
+        <div class="field"><label><?= e(__('Job title')) ?></label><input type="text" name="job_title" value="<?= $v('job_title') ?>" maxlength="120"></div>
+        <div class="<?= $cls('department_id') ?>"><label><?= e(__('Department')) ?></label>
+          <select name="department_id"><option value="">—</option>
+            <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
+          </select><?= $err('department_id') ?></div>
+        <div class="<?= $cls('shift_id') ?>"><label><?= e(__('Shift')) ?></label>
+          <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
+            <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
+          </select><?= $err('shift_id') ?></div>
+        <div class="<?= $cls('hire_date') ?>"><label><?= e(__('Hire date')) ?></label><input type="date" name="hire_date" value="<?= $v('hire_date') ?>"><?= $err('hire_date') ?></div>
+        <div class="<?= $cls('base_salary') ?>"><label><?= e(__('Monthly base salary')) ?></label><input type="number" name="base_salary" step="0.01" min="0" value="<?= $v('base_salary') ?>"><?= $err('base_salary') ?></div>
+        <div class="<?= $cls('allowances') ?>"><label><?= e(__('Monthly allowances')) ?></label><input type="number" name="allowances" step="0.01" min="0" value="<?= $v('allowances') ?>"><?= $err('allowances') ?></div>
+        <div class="field"><label><?= e(__('Status')) ?></label>
+          <select name="status"><option value="active"<?= selected($emp['status'] ?? 'active', 'active') ?>><?= e(__('Active')) ?></option><option value="inactive"<?= selected($emp['status'] ?? '', 'inactive') ?>><?= e(__('Inactive')) ?></option></select></div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend><?= e(__('Fingerprint terminal')) ?></legend>
+      <div class="form-grid">
+        <div class="<?= $cls('device_pin') ?>"><label><?= e(__('Device PIN / user ID')) ?> <span class="hint"><?= e(__('The ID this person has on the fingerprint terminals. Leave empty to use the system ID.')) ?></span></label>
+          <input type="text" name="device_pin" value="<?= $v('device_pin') ?>" maxlength="24" pattern="[A-Za-z0-9]+"><?= $err('device_pin') ?></div>
+        <div class="field"><label><?= e(__('Card number')) ?> <span class="hint"><?= e(__('Optional RFID card')) ?></span></label><input type="text" name="card_number" value="<?= $v('card_number') ?>" maxlength="40"></div>
+      </div>
+    </fieldset>
+
+    <?php if ($isNew): ?>
+    <fieldset>
+      <legend><?= e(__('Login account (optional)')) ?></legend>
+      <div class="form-grid">
+        <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off"><?= $err('username') ?></div>
+        <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
+        <div class="field"><label><?= e(__('Role')) ?></label>
+          <select name="role">
+            <option value="employee"><?= e(__('Employee')) ?></option>
+            <option value="hr"<?= selected($emp['role'] ?? '', 'hr') ?>><?= e(__('Hr')) ?></option>
+            <?php if (Auth::is('admin')): ?><option value="admin"<?= selected($emp['role'] ?? '', 'admin') ?>><?= e(__('Admin')) ?></option><?php endif; ?>
+          </select></div>
+      </div>
+      <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?></p>
+    </fieldset>
+    <?php endif; ?>
+
+    <div class="form-actions">
+      <a class="btn btn-ghost" href="<?= e(url($isNew ? '/employees' : '/employees/' . $emp['id'])) ?>"><?= e(__('Cancel')) ?></a>
+      <button class="btn btn-primary" type="submit"><?= e(__('Save')) ?></button>
+    </div>
+  </div>
+</form>

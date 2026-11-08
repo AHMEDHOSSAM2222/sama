@@ -1,0 +1,53 @@
+<?php
+[$y, $m] = array_map('intval', explode('-', $month));
+$prev = gmdate('Y-m', gmmktime(0, 0, 0, $m - 1, 1, $y));
+$next = gmdate('Y-m', gmmktime(0, 0, 0, $m + 1, 1, $y));
+$firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
+?>
+<div class="toolbar">
+  <?php if ($backUrl): ?><a class="btn btn-ghost" href="<?= e($backUrl) ?>">← <?= e(full_name($emp)) ?></a><?php endif; ?>
+  <a class="btn btn-sm" href="<?= e(url($monthUrl, ['month' => $prev])) ?>">‹</a>
+  <form method="get" action="<?= e(url($monthUrl)) ?>"><input type="month" name="month" value="<?= e($month) ?>" data-autosubmit></form>
+  <a class="btn btn-sm" href="<?= e(url($monthUrl, ['month' => $next])) ?>">›</a>
+  <span class="muted"><?= e(__('Shift')) ?>: <?= e($emp['shift']['name']) ?> (<?= e($emp['shift']['label']) ?>)</span>
+</div>
+
+<div class="stats">
+  <div class="stat"><div class="stat-label"><?= e(__('Working days')) ?></div><div class="stat-value"><?= $total['scheduled'] ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--ok)"></span><?= e(__('Present')) ?></div><div class="stat-value"><?= $total['present'] ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--warn)"></span><?= e(__('Late days')) ?></div><div class="stat-value"><?= $total['late_days'] ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Absent')) ?></div><div class="stat-value"><?= $total['absent'] ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--info)"></span><?= e(__('Leave')) ?></div><div class="stat-value"><?= $total['paid_leave'] + $total['unpaid_leave'] ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['worked'])) ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(__('Overtime')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['overtime'])) ?></div></div>
+</div>
+
+<div class="card card-body" style="margin-bottom:16px">
+  <div class="calendar">
+    <?php for ($i = 0; $i < 7; $i++): ?><div class="cal-head"><?= e(day_name($i)) ?></div><?php endfor; ?>
+    <?php for ($i = 0; $i < $firstDow; $i++): ?><div class="cal-day empty"></div><?php endfor; ?>
+    <?php foreach ($days as $date => $d): ?>
+      <div class="cal-day<?= $date === today() ? ' today' : '' ?><?= $d['offday'] ? ' off' : '' ?>">
+        <div class="row" style="justify-content:space-between"><span class="d"><?= (int) substr($date, 8) ?></span><?= in_array($d['status'], ['upcoming', 'not_hired'], true) ? '' : status_badge($d['status']) ?></div>
+        <?php if ($d['in']): ?><span class="t"><?= e(fmt_time($d['in'])) ?> → <?= e($d['out'] ? fmt_time($d['out']) : ($d['open'] ? '…' : '?')) ?></span><?php endif; ?>
+        <?php if ($d['late']): ?><small style="color:var(--warn)"><?= e(__('Late')) ?> <?= e(fmt_minutes($d['late'])) ?></small><?php endif; ?>
+        <?php if ($d['overtime']): ?><small style="color:var(--ok)">OT <?= e(fmt_minutes($d['overtime'])) ?></small><?php endif; ?>
+        <?php if ($d['holiday']): ?><small class="muted"><?= e($d['holiday']) ?></small><?php elseif ($d['leave'] && !$d['punches']): ?><small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
+      </div>
+    <?php endforeach; ?>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2><?= e(__('All punches')) ?></h2></div>
+  <div class="table-wrap"><table class="table-compact">
+    <thead><tr><th><?= e(__('Date')) ?></th><th><?= e(__('Punches')) ?></th></tr></thead>
+    <tbody>
+    <?php $any = false; foreach ($punches as $date => $list): if ($date < $month . '-01' || $date > $month . '-31') continue; $any = true; ?>
+      <tr><td class="nowrap"><?= e(day_name((int) gmdate('w', wall_ts($date . ' 00:00:00')))) ?> <?= e($date) ?></td>
+        <td><?php foreach ($list as $p): ?><span class="badge" title="<?= e(source_label($p['source'])) ?><?= $p['device_name'] ? ' · ' . e($p['device_name']) : '' ?>"><?= e(fmt_time($p['punch_time'])) ?></span> <?php endforeach; ?></td></tr>
+    <?php endforeach; ?>
+    <?php if (!$any): ?><tr><td colspan="2" class="muted"><?= e(__('No punches in this period.')) ?></td></tr><?php endif; ?>
+    </tbody>
+  </table></div>
+</div>

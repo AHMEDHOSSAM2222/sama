@@ -1,0 +1,46 @@
+<div class="grid grid-sidebar">
+  <div class="stack">
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th><?= e(__('Type')) ?></th><th class="right"><?= e(__('Entitled')) ?></th><th class="right"><?= e(__('Used')) ?></th><th class="right"><?= e(__('Pending')) ?></th><th class="right"><?= e(__('Remaining')) ?></th></tr></thead>
+        <tbody>
+        <?php foreach ($balances as $b): ?>
+          <tr><td><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></td>
+            <td class="right num"><?= $b['entitled'] === null ? '∞' : e((float) $b['entitled']) ?></td><td class="right num"><?= e((float) $b['used']) ?></td>
+            <td class="right num"><?= e((float) $b['pending']) ?></td><td class="right num"><b><?= $b['remaining'] === null ? '∞' : e((float) $b['remaining']) ?></b></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('My requests')) ?></h2></div>
+      <?php if (!$requests): ?><div class="card-body muted"><?= e(__('No leave requests.')) ?></div><?php else: ?>
+      <div class="table-wrap"><table>
+        <thead><tr><th><?= e(__('Type')) ?></th><th><?= e(__('Dates')) ?></th><th class="right"><?= e(__('Days')) ?></th><th><?= e(__('Status')) ?></th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($requests as $r): ?>
+          <tr><td><span class="dot" style="color:<?= e($r['color']) ?>"></span> <?= e($r['type_name']) ?></td>
+            <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></td>
+            <td class="right num"><?= e((float) $r['days']) ?></td>
+            <td><?= status_badge($r['status']) ?><?= $r['review_note'] ? '<br><small class="muted">' . e($r['review_note']) . '</small>' : '' ?></td>
+            <td class="actions"><?php if ($r['status'] === 'pending'): ?><form method="post" action="<?= e(url('/me/leaves/' . $r['id'] . '/cancel')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Cancel')) ?></button></form><?php endif; ?></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table></div>
+      <?php endif; ?>
+    </div>
+  </div>
+  <form class="card" method="post" action="<?= e(url('/me/leaves')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-header"><h2><?= e(__('Request leave')) ?></h2></div>
+    <div class="card-body stack" style="gap:10px">
+      <div class="field"><label><?= e(__('Leave type')) ?></label><select name="leave_type_id" required><?php foreach ($types as $t): ?><option value="<?= (int) $t['id'] ?>"><?= e($t['name']) ?></option><?php endforeach; ?></select></div>
+      <div class="field"><label><?= e(__('From')) ?></label><input type="date" name="start_date" value="<?= e(today()) ?>" required></div>
+      <div class="field"><label><?= e(__('To')) ?></label><input type="date" name="end_date" value="<?= e(today()) ?>" required></div>
+      <div class="field"><label><?= e(__('Reason')) ?></label><textarea name="reason" maxlength="500"></textarea></div>
+      <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
+      <p class="hint" style="margin:0"><?= e(__('Weekends and public holidays are not counted.')) ?></p>
+    </div>
+  </form>
+</div>

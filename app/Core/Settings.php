@@ -1,0 +1,91 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Core;
+
+final class Settings
+{
+    public const DEFAULTS = [
+        'company_name'           => 'Sama HR',
+        'timezone'               => 'Africa/Cairo',
+        'currency'               => 'EGP',
+        'default_shift_id'       => '',
+        // Payroll
+        'day_divisor'            => '30',   // daily rate = monthly salary / divisor
+        'overtime_rate'          => '1.5',  // overtime minute = minute rate × this
+        'overtime_min_minutes'   => '30',   // overtime below this many minutes per day is ignored
+        'late_deduction_rate'    => '1',    // late / early-leave minute deduction multiplier
+        'absence_deduction_rate' => '1',    // absent day deduction multiplier
+        // Browser fingerprint punching
+        'allow_self_punch'       => '1',
+        'punch_allowed_ips'      => '',     // e.g. "192.168.1.0/24, 10.0.0.5" — empty = anywhere
+        'min_punch_interval'     => '1',    // minutes between two punches of the same employee
+        'webauthn_attachment'    => 'platform', // platform = built-in sensor only, any = also USB keys / phones
+        'kiosk_key'              => '',
+        // Fingerprint terminals
+        'auto_register_devices'  => '1',    // unknown terminals appear as "pending approval"
+        'auto_sync_devices'      => '1',    // push employee changes to terminals automatically
+        'sync_fingerprints'      => '1',    // copy fingerprints enrolled on one terminal to the others
+        'device_use_punch_state' => '0',    // trust the in/out key pressed on the terminal
+    ];
+
+    /** @var array<string,string>|null */
+    private static ?array $cache = null;
+
+    public static function all(): array
+    {
+        if (self::$cache === null) {
+            try {
+                $rows = DB::all('SELECT `key`, `value` FROM settings');
+            } catch (\PDOException) {
+                return self::DEFAULTS; // not installed yet
+            }
+            self::$cache = self::DEFAULTS;
+            foreach ($rows as $row) {
+                self::$cache[$row['key']] = $row['value'];
+            }
+        }
+        return self::$cache;
+    }
+
+    public static function get(string $key, ?string $default = null): ?string
+    {
+        return self::all()[$key] ?? $default;
+    }
+
+    public static function int(string $key): int
+    {
+        return (int) self::get($key, '0');
+    }
+
+    public static function float(string $key): float
+    {
+        return (float) self::get($key, '0');
+    }
+
+    public static function bool(string $key): bool
+    {
+        return self::get($key, '0') === '1';
+    }
+
+    public static function set(string $key, string $value): void
+    {
+        DB::run('INSERT INTO settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)', [$key, $value]);
+        if (self::$cache !== null) {
+            self::$cache[$key] = $value;
+        }
+    }
+
+    public static function flush(): void
+    {
+        self::$cache = null;
+    }
+
+    public static function applyTimezone(): void
+    {
+        $tz = self::get('timezone', 'Africa/Cairo');
+        if (!@date_default_timezone_set($tz)) {
+            date_default_timezone_set('UTC');
+        }
+    }
+}

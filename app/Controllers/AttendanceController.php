@@ -1,0 +1,190 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\Auth;
+use App\Core\DB;
+use App\Services\AttendanceEngine;
+
+final class AttendanceController
+{
+    public function daily(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $date = valid_date(input('date')) ? input('date') : today();
+        $dept = input_int('department_id');
+        $status = (string) input('status', '');
+
+        $rows = [];
+        foreach (AttendanceEngine::compute($date, $date, ['department_id' => $dept]) as $row) {
+            $rows[] = ['employee' => $row['employee'], 'day' => $row['days'][$date]];
+        }
+        $counts = array_count_values(array_map(static fn ($r) => $r['day']['status'], $rows));
+        if ($status !== '') {
+            $rows = array_values(array_filter($rows, static fn ($r) => $r['day']['status'] === $status));
+        }
+        if (input('export') === 'csv') {
+            csv_download("attendance-$date.csv",
+                ['Code', 'Employee', 'Department', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
+                array_map(static fn ($r) => [
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['shift']['label'],
+                    $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
+                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
+                ], $rows));
+        }
+        view('attendance/daily', [
+            'title' => __('Attendance'),
+            'date' => $date,
+            'rows' => $rows,
+            'counts' => $counts,
+            'filters' => ['department_id' => $dept, 'status' => $status],
+            'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
+        ]);
+    }
+
+    public function logs(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $from = valid_date(input('from')) ? input('from') : add_days(today(), -6);
+        $to = valid_date(input('to')) ? input('to') : today();
+        $emp = input_int('employee_id');
+        $source = (string) input('source', '');
+        $unmatched = input('unmatched') === '1';
+
+        $where = ['a.punch_time >= ?', 'a.punch_time < ?'];
+        $params = [$from . ' 00:00:00', add_days($to, 1) . ' 00:00:00'];
+        if ($emp) {
+            $where[] = 'a.employee_id = ?';
+            $params[] = $emp;
+        }
+        if (in_array($source, ['device', 'webauthn', 'kiosk', 'manual'], true)) {
+            $where[] = 'a.source = ?';
+            $params[] = $source;
+        }
+        if ($unmatched) {
+            $where[] = 'a.employee_id IS NULL';
+        }
+        $logs = DB::all(
+            'SELECT a.*, e.code, e.first_name, e.last_name, d.name AS device_name, u.username AS created_by_name
+               FROM attendance_logs a
+               LEFT JOIN employees e ON e.id = a.employee_id
+               LEFT JOIN devices d ON d.id = a.device_id
+               LEFT JOIN users u ON u.id = a.created_by
+              WHERE ' . implode(' AND ', $where) . '
+              ORDER BY a.punch_time DESC, a.id DESC LIMIT 2000',
+            $params
+        );
+        if (input('export') === 'csv') {
+            csv_download("punches-$from-$to.csv", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
+                array_map(static fn ($l) => [$l['punch_time'], $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
+        }
+        view('attendance/logs', [
+            'title' => __('Punch log'),
+            'logs' => $logs,
+            'filters' => compact('from', 'to', 'source') + ['employee_id' => $emp, 'unmatched' => $unmatched],
+            'employees' => DB::all('SELECT id, code, first_name, last_name FROM employees ORDER BY first_name'),
+        ]);
+    }
+
+    public function storeLog(): void
+    {
+        $user = Auth::requireRole('admin', 'hr');
+        $emp = DB::one('SELECT id FROM employees WHERE id = ?', [input_int('employee_id')]);
+        $date = (string) input('date', '');
+        $time = (string) input('time', '');
+        $type = (string) input('punch_type', 'auto');
+        if (!$emp || !valid_date($date) || !preg_match('/^\d{2}:\d{2}$/', $time)) {
+            flash('error', __('Choose an employee, a date and a time.'));
+            back('/attendance/logs');
+        }
+        DB::insert('attendance_logs', [
+            'employee_id' => $emp['id'],
+            'punch_time'  => $date . ' ' . $time . ':00',
+            'punch_type'  => in_array($type, ['auto', 'in', 'out'], true) ? $type : 'auto',
+            'source'      => 'manual',
+            'verify_mode' => 'manual',
+            'note'        => mb_substr((string) input('note', ''), 0, 255) ?: null,
+            'created_by'  => $user['id'],
+        ]);
+        flash('success', __('Punch added.'));
+        back('/attendance/logs');
+    }
+
+    public function deleteLog(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        DB::run('DELETE FROM attendance_logs WHERE id = ?', [(int) $id]);
+        flash('success', __('Punch deleted.'));
+        back('/attendance/logs');
+    }
+
+    public function monthly(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $month = valid_month(input('month')) ? input('month') : date('Y-m');
+        $dept = input_int('department_id');
+        [$from, $to] = month_bounds($month);
+        $rows = [];
+        foreach (AttendanceEngine::compute($from, $to, ['department_id' => $dept]) as $row) {
+            $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
+        }
+        if (input('export') === 'csv') {
+            csv_download("attendance-$month.csv",
+                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
+                array_map(static fn ($r) => [
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'],
+                    $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
+                    $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
+                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
+                ], $rows));
+        }
+        view('attendance/monthly', [
+            'title' => __('Monthly attendance'),
+            'month' => $month,
+            'dates' => date_range($from, $to),
+            'rows' => $rows,
+            'filters' => ['department_id' => $dept],
+            'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
+        ]);
+    }
+
+    public function employee(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $month = valid_month(input('month')) ? input('month') : date('Y-m');
+        [$from, $to] = month_bounds($month);
+        $data = AttendanceEngine::compute($from, $to, ['employee_id' => (int) $id]);
+        if (!$data) {
+            abort(404, __('Employee not found.'));
+        }
+        $row = reset($data);
+        view('attendance/employee', [
+            'title' => full_name($row['employee']),
+            'month' => $month,
+            'emp' => $row['employee'],
+            'days' => $row['days'],
+            'total' => AttendanceEngine::summarize($row['days']),
+            'punches' => $this->punchesByDay((int) $id, $from, $to),
+            'backUrl' => url('/employees/' . (int) $id),
+            'monthUrl' => '/attendance/employee/' . (int) $id,
+        ]);
+    }
+
+    /** @return array<string,list<array>> punches grouped by calendar date */
+    public static function punchesByDay(int $employeeId, string $from, string $to): array
+    {
+        $out = [];
+        $rows = DB::all(
+            'SELECT a.punch_time, a.punch_type, a.source, a.verify_mode, d.name AS device_name FROM attendance_logs a
+               LEFT JOIN devices d ON d.id = a.device_id
+              WHERE a.employee_id = ? AND a.punch_time >= ? AND a.punch_time < ? ORDER BY a.punch_time',
+            [$employeeId, add_days($from, -1) . ' 00:00:00', add_days($to, 2) . ' 00:00:00']
+        );
+        foreach ($rows as $r) {
+            $out[substr($r['punch_time'], 0, 10)][] = $r;
+        }
+        return $out;
+    }
+}

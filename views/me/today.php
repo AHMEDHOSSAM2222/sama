@@ -1,0 +1,70 @@
+<?php
+use App\Core\Settings;
+push_script('js/fingerprint.js');
+$next = count($punches) % 2 === 0 ? 'in' : 'out';
+$canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'active';
+?>
+<div class="grid grid-sidebar">
+  <div class="stack">
+    <div class="card punch-card">
+      <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(date('H:i:s')) ?></div>
+      <div class="clock-date" id="clock-date"><?= e(fmt_date(today())) ?></div>
+      <button type="button" class="fp-button<?= $next === 'out' ? ' out' : '' ?>" data-fp-punch <?= $canPunch ? '' : 'disabled' ?> aria-label="<?= e(__('Punch with fingerprint')) ?>"><?= icon('fingerprint') ?></button>
+      <div class="punch-label"><?= e($next === 'in' ? __('Touch to check in') : __('Touch to check out')) ?></div>
+      <div class="punch-result" data-fp-result></div>
+      <?php if (!$selfPunch): ?>
+        <p class="muted"><?= e(__('Punching from personal devices is disabled. Please use a fingerprint terminal.')) ?></p>
+      <?php elseif (!$ipAllowed): ?>
+        <p class="muted"><?= e(__('You can only punch from the office network.')) ?></p>
+      <?php elseif (!$passkeys): ?>
+        <p><a class="btn btn-primary" href="<?= e(url('/me/fingerprint')) ?>"><?= icon('plus') ?> <?= e(__('Register your fingerprint first')) ?></a></p>
+      <?php endif; ?>
+      <div class="alert alert-warn hidden" data-fp-unsupported style="margin:12px 0 0"><?= e(__('Fingerprint needs HTTPS (or localhost).')) ?></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Today')) ?></h2><?= status_badge($day['status']) ?></div>
+      <div class="card-body">
+        <dl class="dl">
+          <dt><?= e(__('Shift')) ?></dt><dd><?= e($emp['shift']['name']) ?> · <?= e($emp['shift']['label']) ?></dd>
+          <dt><?= e(__('Check in')) ?></dt><dd><?= e(fmt_time($day['in'])) ?><?= $day['late'] ? ' <span class="badge badge-late">' . e(__('Late')) . ' ' . e(fmt_minutes($day['late'])) . '</span>' : '' ?></dd>
+          <dt><?= e(__('Check out')) ?></dt><dd><?= e(fmt_time($day['out'])) ?></dd>
+          <dt><?= e(__('Worked')) ?></dt><dd><?= e(fmt_minutes($day['worked'])) ?></dd>
+        </dl>
+        <?php if ($punches): ?>
+          <h3 style="margin:16px 0 6px"><?= e(__('Punches')) ?></h3>
+          <ul class="timeline">
+          <?php foreach ($punches as $i => $p): ?>
+            <li><span class="badge <?= $i % 2 === 0 ? 'badge-present' : 'badge-late' ?>"><?= e(fmt_time($p['punch_time'])) ?></span><span><?= e(source_label($p['source'])) ?><?= $p['device_name'] ? ' · ' . e($p['device_name']) : '' ?></span></li>
+          <?php endforeach; ?>
+          </ul>
+        <?php endif; ?>
+      </div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('This month')) ?></h2><a class="btn btn-sm" href="<?= e(url('/me/attendance')) ?>"><?= e(__('Details')) ?></a></div>
+      <div class="card-body">
+        <dl class="dl">
+          <dt><?= e(__('Present')) ?></dt><dd><?= $month['present'] ?> / <?= $month['scheduled'] ?></dd>
+          <dt><?= e(__('Late days')) ?></dt><dd><?= $month['late_days'] ?> (<?= e(fmt_minutes($month['late'])) ?>)</dd>
+          <dt><?= e(__('Absent')) ?></dt><dd><?= $month['absent'] ?></dd>
+          <dt><?= e(__('Worked hours')) ?></dt><dd><?= e(fmt_minutes($month['worked'])) ?></dd>
+          <dt><?= e(__('Overtime')) ?></dt><dd><?= e(fmt_minutes($month['overtime'])) ?></dd>
+        </dl>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2><a class="btn btn-sm" href="<?= e(url('/me/leaves')) ?>"><?= e(__('Request leave')) ?></a></div>
+      <div class="card-body">
+        <dl class="dl">
+        <?php foreach ($balances as $b): if ($b['entitled'] === null) continue; ?>
+          <dt><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></dt><dd><?= e((float) $b['remaining']) ?> / <?= e((float) $b['entitled']) ?></dd>
+        <?php endforeach; ?>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
