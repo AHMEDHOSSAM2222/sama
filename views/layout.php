@@ -16,7 +16,7 @@ $teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employe
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
     || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
-    || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? LIMIT 1', [$u['employee_id']])
+    || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? OR team_leader_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
 );
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
@@ -56,7 +56,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/shifts', 'Shifts', 'clock') ?>
         <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
         <?= $nav('/leave-types', 'Leave types', 'leave') ?>
-        <?php if (Auth::is('admin')): ?>
+        <?php if ($staff): ?>
           <?= $nav('/users', 'Users', 'user') ?>
           <?= $nav('/settings', 'Settings', 'settings') ?>
         <?php endif; ?>
@@ -107,7 +107,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <details class="user-menu">
           <summary><span class="avatar"><?= e($initials) ?></span><span class="user-name"><?= e($u['username']) ?></span></summary>
           <div class="menu">
-            <div class="menu-head"><?= e(full_name($u) ?: $u['username']) ?><small><?= e(__(ucfirst($u['role']))) ?></small></div>
+            <div class="menu-head"><?= e(full_name($u) ?: $u['username']) ?><small><?= e(role_label($u['role'])) ?></small></div>
             <a href="<?= e(url('/account')) ?>"><?= icon('user') ?> <?= e(__('My account')) ?></a>
             <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?>
               <button type="submit"><?= icon('logout') ?> <?= e(__('Sign out')) ?></button>

@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 4;
+    public const SCHEMA_VERSION = 5;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -117,6 +117,11 @@ final class Installer
         }
 
         // Versions 3 and 4 only add tables (email_queue, notifications), which createSchema() above creates.
+
+        if ($version < 5) {
+            self::addColumn('departments', 'team_leader_id', 'INT UNSIGNED NULL AFTER name');
+            self::addForeignKey('departments', 'fk_dept_team_leader', 'team_leader_id', 'employees(id) ON DELETE SET NULL');
+        }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

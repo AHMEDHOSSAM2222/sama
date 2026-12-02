@@ -12,7 +12,7 @@ final class SettingsController
 {
     public function index(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         if (Settings::get('kiosk_key') === '') {
             Settings::set('kiosk_key', bin2hex(random_bytes(16)));
         }
@@ -28,7 +28,7 @@ final class SettingsController
 
     public function save(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         $text = ['company_name' => 120, 'currency' => 10, 'punch_allowed_ips' => 500];
         foreach ($text as $key => $max) {
             Settings::set($key, mb_substr((string) input($key, ''), 0, $max));
@@ -63,7 +63,7 @@ final class SettingsController
 
     public function email(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         view('settings/email', [
             'title' => __('Email notifications'),
             's' => Settings::all(),
@@ -74,7 +74,8 @@ final class SettingsController
                 "SELECT DISTINCT e.id, e.code, e.first_name, e.last_name FROM employees e
                   WHERE e.status = 'active' AND (e.email IS NULL OR e.email = '')
                     AND (e.id IN (SELECT team_leader_id FROM employees WHERE team_leader_id IS NOT NULL)
-                         OR e.id IN (SELECT manager_id FROM departments WHERE manager_id IS NOT NULL) OR e.id = ?)
+                         OR e.id IN (SELECT manager_id FROM departments WHERE manager_id IS NOT NULL)
+                         OR e.id IN (SELECT team_leader_id FROM departments WHERE team_leader_id IS NOT NULL) OR e.id = ?)
                   ORDER BY e.first_name",
                 [(int) Settings::get('admin_manager_id')]
             ),
@@ -83,7 +84,7 @@ final class SettingsController
 
     public function saveEmail(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         Settings::set('mail_enabled', input('mail_enabled') ? '1' : '0');
         Settings::set('notify_employee_decisions', input('notify_employee_decisions') ? '1' : '0');
         Settings::set('mail_driver', in_array(input('mail_driver'), ['smtp', 'mail', 'log'], true) ? (string) input('mail_driver') : 'smtp');
@@ -114,7 +115,7 @@ final class SettingsController
 
     public function testEmail(): void
     {
-        $user = Auth::requireRole('admin');
+        $user = Auth::requireRole('admin', 'hr');
         $to = (string) input('test_to', '');
         if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
             flash('error', __('Enter a valid email address.'));
@@ -135,7 +136,7 @@ final class SettingsController
 
     public function processEmails(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         $r = \App\Services\Mailer::processQueue(50);
         flash($r['failed'] ? 'error' : 'success', __('Sent: :sent, failed: :failed.', [':sent' => $r['sent'], ':failed' => $r['failed']]));
         redirect('/settings/email');
@@ -143,7 +144,7 @@ final class SettingsController
 
     public function regenerateKioskKey(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         Settings::set('kiosk_key', bin2hex(random_bytes(16)));
         flash('success', __('New kiosk link created. Open it again on your kiosk devices.'));
         redirect('/settings');
@@ -151,7 +152,7 @@ final class SettingsController
 
     public function users(): void
     {
-        Auth::requireRole('admin');
+        Auth::requireRole('admin', 'hr');
         view('settings/users', [
             'title' => __('Users'),
             'users' => DB::all(
@@ -163,7 +164,7 @@ final class SettingsController
 
     public function saveUser(?string $id = null): void
     {
-        $me = Auth::requireRole('admin');
+        $me = Auth::requireRole('admin', 'hr');
         $username = (string) input('username', '');
         $password = (string) ($_POST['password'] ?? '');
         $role = (string) input('role', 'employee');
@@ -190,7 +191,7 @@ final class SettingsController
             $data['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
         }
         if ($existing && (int) $existing['id'] === (int) $me['id']) {
-            $data['role'] = 'admin';
+            $data['role'] = $existing['role']; // you cannot lock yourself out
             $data['active'] = 1;
         }
         if ($existing) {
@@ -208,7 +209,7 @@ final class SettingsController
 
     public function deleteUser(string $id): void
     {
-        $me = Auth::requireRole('admin');
+        $me = Auth::requireRole('admin', 'hr');
         if ((int) $id === (int) $me['id']) {
             flash('error', __('You cannot delete your own account.'));
         } else {

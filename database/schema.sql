@@ -13,8 +13,10 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS departments (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name       VARCHAR(120) NOT NULL UNIQUE,
+  team_leader_id INT UNSIGNED NULL,                 -- team leader of everyone in the department (unless set on the employee)
   manager_id INT UNSIGNED NULL,                     -- administrative manager (approves requests)
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_dept_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id) ON DELETE SET NULL,
   CONSTRAINT fk_dept_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -665,5 +665,31 @@ test('web: a team leader can open their team and members, but not other employee
     assert_eq(403, $code);
 });
 
+
+test('team leader set on the department: first approver and team for everyone without their own', function () use ($deptId, $hrUser) {
+    $d = DB::insert('departments', ['name' => 'Dept with leader']);
+    $leader = DB::insert('employees', ['code' => 'DTL', 'first_name' => 'Dept', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d]);
+    $other = DB::insert('employees', ['code' => 'OTL', 'first_name' => 'Other', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $deptId]);
+    $a = DB::insert('employees', ['code' => 'DA', 'first_name' => 'Dept', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $d]);
+    $b = DB::insert('employees', ['code' => 'DB', 'first_name' => 'Own', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d, 'team_leader_id' => $other]);
+    DB::update('departments', ['team_leader_id' => $leader], 'id = ?', [$d]);
+    assert_eq([$a], Team::memberIds($leader));         // not $b (has their own team leader), not the leader themself
+    assert_eq([$b], Team::memberIds($other));
+    $id = RequestService::createPermission($a, '2025-09-01', '09:00', '10:00', 'late_arrival', null);
+    $first = Workflow::steps('permission', [$id])[$id][0];
+    assert_eq(['team_leader', $leader], [$first['role'], (int) $first['approver_id']]);
+    $id = RequestService::createPermission($leader, '2025-09-01', '09:00', '10:00', 'late_arrival', null);
+    assert_true(!in_array('team_leader', array_column(Workflow::steps('permission', [$id])[$id], 'role'), true)); // own request skips that step
+});
+
+test('HR has the same full access as admin (settings and users)', function () use ($base) {
+    DB::insert('users', ['username' => 'hr.full', 'password_hash' => password_hash('hrfull123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    foreach (['/settings', '/users', '/employees', '/payroll', '/devices'] as $path) {
+        [$code] = http('GET', $base . $path, '', 'text/plain', [$hr]);
+        assert_eq(200, $code);
+    }
+});
+
 stop_server($server);
 finish();

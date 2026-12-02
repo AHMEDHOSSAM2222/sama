@@ -9,7 +9,8 @@ declare(strict_types=1);
  *   php database/seed.php --force   (wipes employees / attendance / payroll first)
  *
  * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123,
- *              omar / omar1234 (team leader), mahmoud / mahmoud123 (administrative manager)
+ *              omar / omar1234 (Engineering team leader), laila / laila123 (Sales team leader),
+ *              youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -96,9 +97,12 @@ DB::insert('users', ['username' => 'ahmed', 'password_hash' => password_hash('ah
 DB::insert('users', ['username' => 'omar', 'password_hash' => password_hash('omar1234', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[2]['id']]);
 DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('mahmoud123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[10]['id']]);
 
-// Approval chain: team leaders, department manager, company-wide administrative manager
-foreach ([0 => 2, 9 => 2, 3 => 7, 11 => 1] as $member => $leader) { // Ahmed & Dina → Omar, Sara → Laila, Rana → Mona
-    DB::update('employees', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$emps[$member]['id']]);
+DB::insert('users', ['username' => 'laila', 'password_hash' => password_hash('laila123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[7]['id']]);
+DB::insert('users', ['username' => 'youssef', 'password_hash' => password_hash('youssef123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[4]['id']]);
+
+// Approval chain: a team leader per department, department manager, company-wide administrative manager
+foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources' => 1] as $deptName => $leader) { // Omar, Laila, Youssef, Mona
+    DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
@@ -201,4 +205,5 @@ $runId = PayrollService::generate($lastMonth, null);
 DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now], 'id = ?', [$runId]);
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
-echo "Logins: hr / hr123456 (HR), ahmed / ahmed123 (employee), omar / omar1234 (team leader), mahmoud / mahmoud123 (administrative manager)\n";
+echo "Logins: hr / hr123456 (HR, full access), ahmed / ahmed123 (employee), omar / omar1234 (Engineering team leader),\n"
+    . "        laila / laila123 (Sales team leader), youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager)\n";

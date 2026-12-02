@@ -41,7 +41,7 @@
           <?php if ($e['passkeys']): ?><span class="badge badge-present" title="<?= e(__('Phone / laptop fingerprints')) ?>"><?= icon('fingerprint') ?> <?= (int) $e['passkeys'] ?></span><?php endif; ?>
           <?php if (!$e['templates'] && !$e['passkeys']): ?><span class="muted">—</span><?php endif; ?>
         </td>
-        <td><?= $e['username'] ? e($e['username']) . ' <small class="muted">' . e(__(ucfirst($e['role']))) . '</small>' : '<span class="muted">—</span>' ?></td>
+        <td><?= $e['username'] ? e($e['username']) . ' <small class="muted">' . e(role_label($e['role'])) . '</small>' : '<span class="muted">—</span>' ?></td>
         <td><?= status_badge($e['status']) ?></td>
       </tr>
     <?php endforeach; ?>

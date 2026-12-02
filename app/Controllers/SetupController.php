@@ -15,10 +15,12 @@ final class SetupController
         view('setup/departments', [
             'title' => __('Departments'),
             'departments' => DB::all(
-                "SELECT d.*, COUNT(e.id) AS employees, CONCAT(m.first_name, ' ', m.last_name) AS manager_name
+                "SELECT d.*, COUNT(e.id) AS employees, CONCAT(m.first_name, ' ', m.last_name) AS manager_name,
+                        CONCAT(t.first_name, ' ', t.last_name) AS team_leader_name
                    FROM departments d
                    LEFT JOIN employees e ON e.department_id = d.id AND e.status = 'active'
                    LEFT JOIN employees m ON m.id = d.manager_id
+                   LEFT JOIN employees t ON t.id = d.team_leader_id
                   GROUP BY d.id ORDER BY d.name"
             ),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
@@ -34,7 +36,9 @@ final class SetupController
             redirect('/departments');
         }
         $manager = input_int('manager_id');
-        $data = ['name' => $name, 'manager_id' => $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? $manager : null];
+        $leader = input_int('team_leader_id');
+        $exists = static fn (?int $id) => $id && DB::val('SELECT id FROM employees WHERE id = ?', [$id]) ? $id : null;
+        $data = ['name' => $name, 'manager_id' => $exists($manager), 'team_leader_id' => $exists($leader)];
         try {
             $id ? DB::update('departments', $data, 'id = ?', [(int) $id]) : DB::insert('departments', $data);
             flash('success', __('Department saved.'));

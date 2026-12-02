@@ -6,8 +6,8 @@ namespace App\Services;
 use App\Core\DB;
 
 /**
- * Who belongs to someone's team: the employees they lead as team leader, plus everyone in the
- * departments they manage as administrative manager. Only active employees, never the person themself.
+ * Who belongs to someone's team: the employees they lead as team leader (set on the employee, or on
+ * their department), plus everyone in the departments they manage as administrative manager. Only active employees, never the person themself.
  */
 final class Team
 {
@@ -20,9 +20,11 @@ final class Team
         $rows = DB::all(
             "SELECT e.id FROM employees e
               WHERE e.status = 'active' AND e.id <> ?
-                AND (e.team_leader_id = ? OR e.department_id IN (SELECT id FROM departments WHERE manager_id = ?))
+                AND (e.team_leader_id = ?
+                     OR (e.team_leader_id IS NULL AND e.department_id IN (SELECT id FROM departments WHERE team_leader_id = ?))
+                     OR e.department_id IN (SELECT id FROM departments WHERE manager_id = ?))
               ORDER BY e.first_name, e.last_name",
-            [$employeeId, $employeeId, $employeeId]
+            [$employeeId, $employeeId, $employeeId, $employeeId]
         );
         return array_map('intval', array_column($rows, 'id'));
     }

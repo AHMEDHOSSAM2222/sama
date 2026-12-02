@@ -824,4 +824,10 @@ return [
     'You are not a team leader or manager of any employees.' => 'أنت لست تيم ليدر أو مديراً لأي موظفين.',
     'Pending and upcoming requests' => 'الطلبات المعلّقة والقادمة',
     'No requests.' => 'لا توجد طلبات.',
+    // ---- HR = admin, department team leader
+    'full access' => 'صلاحيات كاملة',
+    'first approver for everyone in this department (an employee can have their own)' => 'أول من يوافق على طلبات كل موظفي القسم (ويمكن تحديد تيم ليدر مختلف لموظف بعينه)',
+    'empty = the department\'s team leader' => 'فارغ = التيم ليدر الخاص بالقسم',
+    'Department\'s team leader' => 'التيم ليدر الخاص بالقسم',
+    'department' => 'القسم',
 ];

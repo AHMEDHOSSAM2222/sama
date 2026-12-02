@@ -35,8 +35,8 @@ $isNew = !isset($emp['id']);
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
             <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
           </select><?= $err('shift_id') ?></div>
-        <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('first approver of requests')) ?></span></label>
-          <select name="team_leader_id"><option value="">—</option>
+        <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('empty = the department\'s team leader')) ?></span></label>
+          <select name="team_leader_id"><option value=""><?= e(__('Department\'s team leader')) ?></option>
             <?php foreach ($leaders as $l): ?><option value="<?= (int) $l['id'] ?>"<?= selected($emp['team_leader_id'] ?? '', $l['id']) ?>><?= e(full_name($l)) ?> (<?= e($l['code']) ?>)</option><?php endforeach; ?>
           </select><?= $err('team_leader_id') ?></div>
         <div class="<?= $cls('hire_date') ?>"><label><?= e(__('Hire date')) ?></label><input type="date" name="hire_date" value="<?= $v('hire_date') ?>"><?= $err('hire_date') ?></div>
@@ -64,9 +64,9 @@ $isNew = !isset($emp['id']);
         <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
         <div class="field"><label><?= e(__('Role')) ?></label>
           <select name="role">
-            <option value="employee"><?= e(__('Employee')) ?></option>
-            <option value="hr"<?= selected($emp['role'] ?? '', 'hr') ?>><?= e(__('Hr')) ?></option>
-            <?php if (Auth::is('admin')): ?><option value="admin"<?= selected($emp['role'] ?? '', 'admin') ?>><?= e(__('Admin')) ?></option><?php endif; ?>
+            <option value="employee"><?= e(role_label('employee')) ?></option>
+            <option value="hr"<?= selected($emp['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
+            <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($emp['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
           </select></div>
       </div>
       <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?></p>

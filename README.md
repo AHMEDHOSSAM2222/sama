@@ -21,7 +21,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
 | **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave |
-| **Roles** | `admin` (everything), `hr` (everything except settings and users), `employee` (self-service) |
+| **Roles** | **HR** (full access, same as `admin`: everything including Settings and Users), **team leader** (one per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second), **employee** (self-service). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
 
 ## Requirements
 
@@ -95,11 +95,11 @@ php -S localhost:8000 -t public public/index.php
 
 Open http://localhost:8000. Demo logins:
 
-* `admin` / `admin123`
-* `hr` / `hr123456`
-* `ahmed` / `ahmed123` (employee)
-* `omar` / `omar1234` (Ahmed's and Dina's team leader; opens **My team**)
+* `admin` / `admin123` and `hr` / `hr123456` (both full access)
+* `omar` / `omar1234` (team leader of Engineering: Ahmed and Dina)
+* `laila` / `laila123` (team leader of Sales), `youssef` / `youssef123` (team leader of Operations)
 * `mahmoud` / `mahmoud123` (administrative manager)
+* `ahmed` / `ahmed123` (employee)
 
 The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.
 
@@ -163,7 +163,7 @@ Settings let you turn off personal-device punching, limit it to office IP ranges
 
 Set it up once:
 
-1. On each employee, choose a **Team leader**.
+1. On each department, choose its **Team leader** (Organization → Departments). To give one employee a different team leader, set it on that employee.
 2. On each department, choose an **Administrative manager**, or set a company-wide one in **Settings → Approval chain**.
 3. Give team leaders and managers a **login** (Employee page → Fingerprint & login), so they can approve.
 

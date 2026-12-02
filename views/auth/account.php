@@ -5,7 +5,7 @@
     <div class="card-body">
       <dl class="dl">
         <dt><?= e(__('Username')) ?></dt><dd><?= e($u['username']) ?></dd>
-        <dt><?= e(__('Role')) ?></dt><dd><?= e(__(ucfirst($u['role']))) ?></dd>
+        <dt><?= e(__('Role')) ?></dt><dd><?= e(role_label($u['role'])) ?></dd>
         <?php if ($u['employee_id']): ?>
         <dt><?= e(__('Employee')) ?></dt><dd><?= e(full_name($u)) ?> · <?= e($u['employee_code']) ?></dd>
         <?php endif; ?>

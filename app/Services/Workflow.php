@@ -24,10 +24,10 @@ final class Workflow
     {
         self::table($type);
         $emp = DB::one(
-            'SELECT e.id, e.team_leader_id, d.manager_id FROM employees e
+            'SELECT e.id, COALESCE(e.team_leader_id, d.team_leader_id) AS team_leader_id, d.manager_id FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?',
             [$employeeId]
-        );
+        ); // the employee's own team leader, otherwise the department's
         $chain = [];
         $teamLeader = (int) ($emp['team_leader_id'] ?? 0);
         if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {

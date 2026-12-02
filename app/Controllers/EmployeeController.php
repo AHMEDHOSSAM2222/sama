@@ -286,9 +286,6 @@ final class EmployeeController
             redirect('/employees/' . $id, ['tab' => 'access']);
         }
         if ($user) {
-            if ($user['role'] === 'admin' && $me['role'] !== 'admin') {
-                abort(403);
-            }
             $login['active'] = input('active') ? 1 : 0;
             if ((int) $user['id'] === (int) $me['id']) {
                 $login['active'] = 1;
@@ -357,11 +354,13 @@ final class EmployeeController
     {
         $emp = DB::one(
             "SELECT e.*, d.name AS department, s.name AS shift_name, d.manager_id,
+                    COALESCE(e.team_leader_id, d.team_leader_id) AS effective_team_leader_id,
                     CONCAT(tl.first_name, ' ', tl.last_name) AS team_leader_name,
                     CONCAT(m.first_name, ' ', m.last_name) AS manager_name
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN shifts s ON s.id = e.shift_id
-               LEFT JOIN employees tl ON tl.id = e.team_leader_id LEFT JOIN employees m ON m.id = d.manager_id
+               LEFT JOIN employees tl ON tl.id = COALESCE(e.team_leader_id, d.team_leader_id) AND tl.id <> e.id
+               LEFT JOIN employees m ON m.id = d.manager_id
               WHERE e.id = ?",
             [$id]
         );
@@ -455,7 +454,7 @@ final class EmployeeController
             $errors['password'] = __('Password must be at least 8 characters.');
         }
         $role = (string) input('role', 'employee');
-        $allowed = Auth::is('admin') ? ['employee', 'hr', 'admin'] : ['employee', 'hr'];
+        $allowed = ['employee', 'hr', 'admin']; // HR and admin both have full access
         if (!in_array($role, $allowed, true)) {
             $role = 'employee';
         }

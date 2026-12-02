@@ -507,3 +507,10 @@ function time_ago(string $datetime): string
         default => fmt_date($datetime),
     };
 }
+
+/** Role names. HR and admin have the same full access; "long" adds that hint for role pickers. */
+function role_label(string $role, bool $long = false): string
+{
+    $label = __(['admin' => 'Admin', 'hr' => 'HR', 'employee' => 'Employee'][$role] ?? ucfirst($role));
+    return $long && in_array($role, ['admin', 'hr'], true) ? $label . ' — ' . __('full access') : $label;
+}

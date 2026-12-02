@@ -46,7 +46,7 @@ if ($tab === 'access') {
           <dt><?= e(__('Phone')) ?></dt><dd><?= e($emp['phone'] ?: '—') ?></dd>
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
-          <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_id'] ? '<a href="' . e(url('/employees/' . $emp['team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' : '—' ?></dd>
+          <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_name'] ? '<a href="' . e(url('/employees/' . $emp['effective_team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' . ($emp['team_leader_id'] ? '' : ' <small class="muted">(' . e(__('department')) . ')</small>') : '—' ?></dd>
           <dt><?= e(__('Administrative manager')) ?></dt><dd><?= e($manager ?: '—') ?></dd>
         </dl>
         <dl class="dl">
@@ -273,9 +273,9 @@ if ($tab === 'access') {
       <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
       <div class="field"><label><?= e(__('Role')) ?></label>
         <select name="role">
-          <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(__('Employee')) ?></option>
-          <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(__('Hr')) ?></option>
-          <?php if (Auth::is('admin')): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(__('Admin')) ?></option><?php endif; ?>
+          <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(role_label('employee')) ?></option>
+          <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
+          <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
         </select></div>
       <?php if ($user): ?><label class="check"><input type="checkbox" name="active" value="1"<?= checked($user['active']) ?>> <?= e(__('Account active')) ?></label><?php endif; ?>
       <button class="btn btn-primary"><?= e($user ? __('Update login') : __('Create login')) ?></button>
