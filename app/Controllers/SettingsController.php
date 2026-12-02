@@ -61,6 +61,86 @@ final class SettingsController
         redirect('/settings');
     }
 
+    public function email(): void
+    {
+        Auth::requireRole('admin');
+        view('settings/email', [
+            'title' => __('Email notifications'),
+            's' => Settings::all(),
+            'queue' => DB::all('SELECT id, to_email, to_name, subject, status, attempts, last_error, created_at, sent_at FROM email_queue ORDER BY id DESC LIMIT 30'),
+            'counts' => array_column(DB::all('SELECT status, COUNT(*) AS n FROM email_queue GROUP BY status'), 'n', 'status'),
+            'enabled' => \App\Services\Mailer::enabled(),
+            'missing' => DB::all(
+                "SELECT DISTINCT e.id, e.code, e.first_name, e.last_name FROM employees e
+                  WHERE e.status = 'active' AND (e.email IS NULL OR e.email = '')
+                    AND (e.id IN (SELECT team_leader_id FROM employees WHERE team_leader_id IS NOT NULL)
+                         OR e.id IN (SELECT manager_id FROM departments WHERE manager_id IS NOT NULL) OR e.id = ?)
+                  ORDER BY e.first_name",
+                [(int) Settings::get('admin_manager_id')]
+            ),
+        ]);
+    }
+
+    public function saveEmail(): void
+    {
+        Auth::requireRole('admin');
+        Settings::set('mail_enabled', input('mail_enabled') ? '1' : '0');
+        Settings::set('notify_employee_decisions', input('notify_employee_decisions') ? '1' : '0');
+        Settings::set('mail_driver', in_array(input('mail_driver'), ['smtp', 'mail', 'log'], true) ? (string) input('mail_driver') : 'smtp');
+        Settings::set('smtp_encryption', in_array(input('smtp_encryption'), ['tls', 'ssl', 'none'], true) ? (string) input('smtp_encryption') : 'tls');
+        Settings::set('mail_language', input('mail_language') === 'en' ? 'en' : 'ar');
+        $port = input_int('smtp_port');
+        Settings::set('smtp_port', (string) ($port && $port > 0 && $port < 65536 ? $port : 587));
+        foreach (['smtp_host' => 190, 'smtp_username' => 190, 'mail_from_name' => 120] as $key => $max) {
+            Settings::set($key, mb_substr((string) input($key, ''), 0, $max));
+        }
+        $from = (string) input('mail_from_address', '');
+        if ($from !== '' && !filter_var($from, FILTER_VALIDATE_EMAIL)) {
+            flash('error', __('Enter a valid email address.'));
+            redirect('/settings/email');
+        }
+        Settings::set('mail_from_address', $from);
+        $hr = array_filter(preg_split('/[\s,;]+/', (string) input('hr_notify_emails', '')), static fn ($e) => filter_var($e, FILTER_VALIDATE_EMAIL));
+        Settings::set('hr_notify_emails', implode(', ', $hr));
+        $password = (string) ($_POST['smtp_password'] ?? '');
+        if ($password !== '') {
+            Settings::set('smtp_password', $password);
+        } elseif (input('clear_password')) {
+            Settings::set('smtp_password', '');
+        }
+        flash('success', __('Settings saved.'));
+        redirect('/settings/email');
+    }
+
+    public function testEmail(): void
+    {
+        $user = Auth::requireRole('admin');
+        $to = (string) input('test_to', '');
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
+            flash('error', __('Enter a valid email address.'));
+            redirect('/settings/email');
+        }
+        $company = (string) Settings::get('company_name');
+        $html = '<div style="font-family:Tahoma,Arial,sans-serif;padding:16px"><h2 style="color:#0f766e">' . e($company) . '</h2><p>'
+            . e(__('This is a test email from the HR system. If you can read it, email notifications are working.')) . '</p><p style="color:#8a95a3">'
+            . e(now()) . ' · ' . e($user['username']) . '</p></div>';
+        try {
+            \App\Services\Mailer::sendNow($to, '[' . $company . '] ' . __('Test email'), $html);
+            flash('success', __('Test email sent to :to. Check the inbox (and the spam folder).', [':to' => $to]));
+        } catch (\Throwable $e) {
+            flash('error', __('Sending failed: :error', [':error' => $e->getMessage()]));
+        }
+        redirect('/settings/email');
+    }
+
+    public function processEmails(): void
+    {
+        Auth::requireRole('admin');
+        $r = \App\Services\Mailer::processQueue(50);
+        flash($r['failed'] ? 'error' : 'success', __('Sent: :sent, failed: :failed.', [':sent' => $r['sent'], ':failed' => $r['failed']]));
+        redirect('/settings/email');
+    }
+
     public function regenerateKioskKey(): void
     {
         Auth::requireRole('admin');

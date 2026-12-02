@@ -35,6 +35,19 @@ final class Settings
         // Permissions (إذن)
         'permission_max_per_month'   => '0', // 0 = no limit
         'permission_max_hours_month' => '0', // 0 = no limit
+        // Email notifications
+        'mail_enabled'               => '0',
+        'mail_driver'                => 'smtp', // smtp | mail | log
+        'smtp_host'                  => '',
+        'smtp_port'                  => '587',
+        'smtp_encryption'            => 'tls',  // tls (587) | ssl (465) | none
+        'smtp_username'              => '',
+        'smtp_password'              => '',
+        'mail_from_address'          => '',
+        'mail_from_name'             => '',
+        'mail_language'              => 'ar',
+        'hr_notify_emails'           => '',     // comma separated; empty = emails of HR users' employee records
+        'notify_employee_decisions'  => '1',
     ];
 
     /** @var array<string,string>|null */

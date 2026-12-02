@@ -10,8 +10,13 @@ final class Lang
     /** @var array<string,string>|null */
     private static ?array $strings = null;
 
+    private static ?string $forced = null;
+
     public static function current(): string
     {
+        if (self::$forced !== null) {
+            return self::$forced;
+        }
         $lang = $_SESSION['lang'] ?? $_COOKIE['lang'] ?? 'en';
         return isset(self::SUPPORTED[$lang]) ? $lang : 'en';
     }
@@ -29,6 +34,26 @@ final class Lang
         }
         $out = self::$strings[$text] ?? $text;
         return $replace ? strtr($out, array_map('strval', $replace)) : $out;
+    }
+
+    /**
+     * Runs $fn with another language (e.g. to write emails in the company's language).
+     *
+     * @template T
+     * @param callable():T $fn
+     * @return T
+     */
+    public static function using(string $lang, callable $fn): mixed
+    {
+        [$prevLang, $prevStrings] = [self::$forced, self::$strings];
+        self::$forced = isset(self::SUPPORTED[$lang]) ? $lang : 'en';
+        self::$strings = null;
+        try {
+            return $fn();
+        } finally {
+            self::$forced = $prevLang;
+            self::$strings = $prevStrings;
+        }
     }
 
     public static function reset(): void

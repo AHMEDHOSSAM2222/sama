@@ -11,6 +11,8 @@ if (PHP_SAPI === 'cli-server') {
 
 require dirname(__DIR__) . '/app/bootstrap.php';
 
+ob_start(); // lets queued emails be sent after the response has reached the browser
+
 use App\Core\App;
 use App\Core\HttpException;
 use App\Core\Settings;

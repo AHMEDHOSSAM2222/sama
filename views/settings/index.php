@@ -1,4 +1,5 @@
 <?php $chk = static fn (string $k) => checked(($s[$k] ?? '0') === '1'); ?>
+<?= render('settings/_tabs', ['active' => 'general']) ?>
 <form method="post" action="<?= e(url('/settings')) ?>">
   <?= csrf_field() ?>
   <div class="grid grid-2">

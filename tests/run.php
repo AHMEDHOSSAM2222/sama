@@ -34,6 +34,8 @@ use App\Services\Importer;
 use App\Services\RequestService;
 use App\Services\Workflow;
 use App\Services\Xlsx;
+use App\Services\Mailer;
+use App\Services\SmtpClient;
 
 // ---------------------------------------------------------------- fresh database
 Installer::createSchema();
@@ -423,6 +425,108 @@ test('migration is safe to run again', function () {
     Installer::migrate();
     assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
 });
+
+
+// ================================================================= email notifications
+$smtpOut = tempnam(sys_get_temp_dir(), 'smtp');
+$smtp = start_fake_smtp($smtpOut, 'PLAIN LOGIN');
+foreach ([
+    'mail_enabled' => '1', 'mail_driver' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) $smtp['port'],
+    'smtp_encryption' => 'none', 'smtp_username' => 'hr@test.co', 'smtp_password' => 'secret', 'mail_from_address' => 'hr@test.co',
+    'mail_from_name' => 'Test HR', 'mail_language' => 'en', 'hr_notify_emails' => 'hr1@test.co, hr2@test.co', 'notify_employee_decisions' => '1',
+] as $k => $v) {
+    Settings::set($k, $v);
+}
+DB::update('employees', ['email' => 'tl@test.co'], 'id = ?', [$tl]);
+DB::update('employees', ['email' => 'mgr@test.co'], 'id = ?', [$mgr]);
+DB::update('employees', ['email' => 'member@test.co'], 'id = ?', [$member]);
+
+test('notifications: each approver is emailed when the request reaches them, then the employee', function () use ($member, $annual, $tlUser, $mgrUser, $hrUser) {
+    DB::run('DELETE FROM email_queue');
+    $to = fn () => array_column(DB::all('SELECT to_email FROM email_queue ORDER BY id'), 'to_email');
+    $id = LeaveService::create($member, $annual, '2025-07-07', '2025-07-08', 'summer');
+    assert_eq(['tl@test.co'], $to());
+    assert_true(str_contains(DB::val('SELECT subject FROM email_queue ORDER BY id DESC LIMIT 1'), 'New leave request from Team Member'));
+    Workflow::act('leave', $id, $tlUser, true);
+    assert_eq(['tl@test.co', 'mgr@test.co'], $to());
+    Workflow::act('leave', $id, $mgrUser, true);
+    assert_eq(['tl@test.co', 'mgr@test.co', 'hr1@test.co', 'hr2@test.co'], $to());
+    Workflow::act('leave', $id, $hrUser, true, 'enjoy');
+    $last = DB::one('SELECT * FROM email_queue ORDER BY id DESC LIMIT 1');
+    assert_eq('member@test.co', $last['to_email']);
+    assert_true(str_contains($last['subject'], 'was approved'));
+    assert_true(str_contains($last['body_html'], '✓ HR (enjoy)'));
+    assert_true(str_contains($last['body_text'], 'summer'));
+});
+
+test('notifications: nothing is queued when email is off or the approver has no email', function () use ($member, $tl) {
+    DB::run('DELETE FROM email_queue');
+    Settings::set('mail_enabled', '0');
+    RequestService::createPermission($member, '2025-07-09', '09:00', '10:00', 'late_arrival', null);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM email_queue'));
+    Settings::set('mail_enabled', '1');
+    DB::update('employees', ['email' => null], 'id = ?', [$tl]);
+    RequestService::createPermission($member, '2025-07-10', '09:00', '10:00', 'late_arrival', null);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM email_queue'));
+    DB::update('employees', ['email' => 'tl@test.co'], 'id = ?', [$tl]);
+});
+
+test('emails in Arabic are right-to-left with an encoded subject', function () use ($member) {
+    DB::run('DELETE FROM email_queue');
+    Settings::set('mail_language', 'ar');
+    RequestService::createMission($member, '2025-07-14', '2025-07-14', null, null, 'الإسكندرية', 'تسليم');
+    $m = DB::one('SELECT * FROM email_queue ORDER BY id DESC LIMIT 1');
+    assert_true(str_contains($m['subject'], 'طلب مأمورية جديد'));
+    assert_true(str_contains($m['body_html'], 'dir="rtl"') && str_contains($m['body_html'], 'الإسكندرية'));
+    Settings::set('mail_language', 'en');
+    $mime = Mailer::message($m, 'hr@test.co', 'شركة', true);
+    assert_true(str_contains($mime, 'Subject: =?UTF-8?B?' . base64_encode($m['subject']) . '?='));
+});
+
+test('queued emails are delivered over SMTP (AUTH PLAIN) and marked sent', function () use ($smtpOut) {
+    $r = Mailer::processQueue();
+    assert_eq(['sent' => 1, 'failed' => 0], $r);
+    assert_eq('sent', DB::val('SELECT status FROM email_queue ORDER BY id DESC LIMIT 1'));
+    $log = (string) file_get_contents($smtpOut);
+    assert_true(str_contains($log, 'C: AUTH PLAIN ' . base64_encode("\0hr@test.co\0secret")));
+    assert_true(str_contains($log, 'C: MAIL FROM:<hr@test.co>') && str_contains($log, 'C: RCPT TO:<tl@test.co>'));
+    assert_true(str_contains($log, 'Content-Type: multipart/alternative') && str_contains($log, 'C: QUIT'));
+});
+
+test('SMTP: AUTH LOGIN fallback, dot-stuffing, and a refused recipient fails without blocking others', function () use ($smtp) {
+    $out = tempnam(sys_get_temp_dir(), 'smtp');
+    $login = start_fake_smtp($out, 'LOGIN');
+    $client = new SmtpClient('127.0.0.1', $login['port'], 'none');
+    $client->open('user@test.co', 'pa:ss', 'test.co');
+    $client->send('user@test.co', ['a@test.co'], "Subject: x\r\n\r\nline one\r\n.starts with a dot\r\n");
+    $client->close();
+    $log = (string) file_get_contents($out);
+    assert_true(str_contains($log, 'C: AUTH LOGIN') && str_contains($log, 'C: ' . base64_encode('pa:ss')));
+    assert_true(str_contains($log, "\n..starts with a dot"));
+
+    Settings::set('smtp_port', (string) $login['port']);
+    DB::run('DELETE FROM email_queue');
+    Mailer::queue('reject@test.co', null, 'One', '<p>1</p>');
+    Mailer::queue('ok@test.co', 'Ok', 'Two', '<p>2</p>');
+    assert_eq(['sent' => 1, 'failed' => 1], Mailer::processQueue());
+    $failed = DB::one("SELECT * FROM email_queue WHERE to_email = 'reject@test.co'");
+    assert_eq(['failed', 1], [$failed['status'], (int) $failed['attempts']]);
+    assert_true(str_contains($failed['last_error'], '550'));
+    Settings::set('smtp_port', (string) $smtp['port']);
+    stop_server($login);
+    unlink($out);
+});
+
+test('an unreachable mail server marks emails failed for a later retry', function () {
+    DB::run('DELETE FROM email_queue');
+    Settings::set('smtp_port', '1'); // nothing listens here
+    Mailer::queue('x@test.co', null, 'Retry me', '<p>x</p>');
+    assert_eq(['sent' => 0, 'failed' => 1], Mailer::processQueue());
+    assert_true(str_contains((string) DB::val('SELECT last_error FROM email_queue'), 'Cannot connect'));
+    Settings::set('mail_enabled', '0');
+});
+stop_server($smtp);
+@unlink($smtpOut);
 
 // ================================================================= ZKTeco push protocol (HTTP)
 $server = start_server();

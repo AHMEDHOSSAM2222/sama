@@ -58,6 +58,9 @@ final class DocumentController
         header('Cache-Control: private, no-store');
         header_remove('X-Frame-Options');
         header('X-Frame-Options: SAMEORIGIN');
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
         readfile($path);
         exit;
     }

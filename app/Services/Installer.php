@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 2;
+    public const SCHEMA_VERSION = 3;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -115,6 +115,8 @@ final class Installer
                     AND NOT EXISTS (SELECT 1 FROM approval_steps s WHERE s.request_type = 'leave' AND s.request_id = lr.id)"
             );
         }
+
+        // Version 3 only adds the email_queue table, which createSchema() above creates.
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

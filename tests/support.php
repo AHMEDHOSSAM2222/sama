@@ -178,6 +178,30 @@ function start_server(): array
     return ['proc' => $proc, 'url' => "http://127.0.0.1:$port"];
 }
 
+function free_port(): int
+{
+    $sock = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr(strrchr(stream_socket_get_name($sock, false), ':'), 1);
+    fclose($sock);
+    return $port;
+}
+
+/** Starts tests/fake-smtp.php in the background. */
+function start_fake_smtp(string $outFile, string $mechanisms): array
+{
+    $port = free_port();
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $proc = proc_open([PHP_BINARY, __DIR__ . '/fake-smtp.php', (string) $port, $outFile, $mechanisms], [1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']], $pipes);
+    for ($i = 0; $i < 50; $i++) {
+        if ($c = @fsockopen('127.0.0.1', $port)) {
+            fclose($c); // the probe connection is accepted and closed by the server
+            break;
+        }
+        usleep(100000);
+    }
+    return ['proc' => $proc, 'port' => $port];
+}
+
 function stop_server(array $server): void
 {
     proc_terminate($server['proc']);

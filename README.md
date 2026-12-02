@@ -15,6 +15,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
 | **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
+| **Email notifications** | Whoever a request is waiting for (team leader, administrative manager, HR) gets an email with the details and an "Open approvals" button, and the employee is emailed when it is approved or rejected. Emails can be in Arabic or English, and are sent with a built-in SMTP client (Gmail, Outlook / Microsoft 365, company servers) or PHP `mail()` |
 | **Employee documents** | Upload PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
@@ -170,6 +171,29 @@ A step is skipped when nobody is set, when the approver is the requester, or whe
 A rejection at any step ends the request. Each request shows a row of steps (✓ approved, ⏳ waiting, ✗ rejected) with names, times and notes.
 HR can also enter a request as already approved.
 
+## Email notifications
+
+Go to **Settings → Email notifications**:
+
+1. Tick **Send an email when a request is waiting for someone's approval**.
+2. Fill in the mail server:
+   * **Gmail**: `smtp.gmail.com`, port `587`, STARTTLS. The username is the Gmail address and the password is an **App Password** (Google account → Security → 2-Step Verification → App passwords). The normal password does not work.
+   * **Outlook / Microsoft 365**: `smtp.office365.com`, port `587`, STARTTLS.
+   * **Company mail server / cPanel hosting**: the SMTP host, port and mailbox you got from your provider.
+3. Set the **Sender email**, optionally the **HR notification emails**, and click **Send test**.
+
+Team leaders and managers need an **email on their employee profile**. The page lists approvers who have none.
+
+Emails are queued and sent right after the page that created the request has been delivered, so saving stays fast.
+Failed emails (for example, the mail server was down) are retried by:
+
+```bash
+php scripts/send-emails.php
+```
+
+Schedule it every 5 minutes with cron (`*/5 * * * *`) or Windows Task Scheduler (`C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\send-emails.php`).
+The SMTP password is stored in the database settings table, so protect database access and backups.
+
 ## Excel import
 
 Go to **Import from Excel** and download a template. Column titles can be in English or Arabic, in any order:
@@ -215,7 +239,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, Excel reading/writing and imports, document uploads, payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, Excel reading/writing and imports, document uploads, email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 
@@ -233,14 +257,15 @@ app/
   Core/          App, DB (PDO), Router, Auth, Settings, Lang
   Controllers/   one controller per area (+ IclockController for terminals)
   Services/      AttendanceEngine, PayrollService, LeaveService, RequestService, Workflow, DeviceService,
-                 WebAuthn, Cbor, Xlsx, Importer, DocumentService, Installer (incl. migrations)
+                 WebAuthn, Cbor, Xlsx, Importer, DocumentService, Mailer, SmtpClient, Notifier,
+                 Installer (incl. migrations)
   helpers.php    view/url/csrf/date helpers
   routes.php
 views/           PHP templates
 lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
-scripts/         simulate-device.php (ZKTeco simulator)
+scripts/         simulate-device.php (ZKTeco simulator), send-emails.php (email queue worker)
 storage/         uploaded employee documents (not web-accessible)
 tests/           run.php (test suite)
 ```

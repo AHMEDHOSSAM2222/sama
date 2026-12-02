@@ -51,6 +51,7 @@ final class Workflow
                 'status'       => $i === 0 ? 'pending' : 'waiting',
             ]);
         }
+        Notifier::stepPending($type, $requestId);
     }
 
     /** Records a request that HR created as already approved. */
@@ -61,6 +62,7 @@ final class Workflow
             'step_order' => 1, 'role' => 'hr', 'status' => 'approved', 'acted_by' => $userId, 'acted_at' => now(),
             'note' => __('Entered by HR'),
         ]);
+        Notifier::decided($type, $requestId, 'approved');
     }
 
     /**
@@ -99,6 +101,7 @@ final class Workflow
                 );
                 if ($next) {
                     DB::update('approval_steps', ['status' => 'pending'], 'id = ?', [$next['id']]);
+                    Notifier::stepPending($type, $requestId);
                     return 'pending';
                 }
             } else {
@@ -111,6 +114,7 @@ final class Workflow
                 $data += ['reviewed_by' => $user['id'], 'reviewed_at' => now(), 'review_note' => $note !== '' ? $note : null];
             }
             DB::update($table, $data, 'id = ?', [$requestId]);
+            Notifier::decided($type, $requestId, $status);
             return $status;
         });
     }

@@ -318,4 +318,21 @@ CREATE TABLE IF NOT EXISTS employee_documents (
   CONSTRAINT fk_doc_user     FOREIGN KEY (uploaded_by) REFERENCES users(id)     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Outgoing email notifications (sent after the page response, or by scripts/send-emails.php).
+CREATE TABLE IF NOT EXISTS email_queue (
+  id              BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  to_email        VARCHAR(190) NOT NULL,
+  to_name         VARCHAR(160) NULL,
+  subject         VARCHAR(255) NOT NULL,
+  body_html       MEDIUMTEXT NOT NULL,
+  body_text       MEDIUMTEXT NOT NULL,
+  status          ENUM('pending','sending','sent','failed') NOT NULL DEFAULT 'pending',
+  attempts        TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_error      VARCHAR(500) NULL,
+  created_at      DATETIME NOT NULL,
+  last_attempt_at DATETIME NULL,
+  sent_at         DATETIME NULL,
+  KEY ix_mail_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;
