@@ -25,6 +25,9 @@ $isDevice = str_starts_with($path, '/iclock/');
 
 try {
     Settings::applyTimezone();
+    if (\App\Services\Installer::needsMigration()) {
+        \App\Services\Installer::migrate();
+    }
 
     if (!$isDevice) {
         session_name('sama_hr');

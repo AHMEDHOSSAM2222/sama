@@ -20,6 +20,7 @@ final class SettingsController
             'title' => __('Settings'),
             's' => Settings::all(),
             'shifts' => DB::all('SELECT id, name FROM shifts ORDER BY name'),
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
             'kioskUrl' => App::origin() . url('/kiosk', ['key' => Settings::get('kiosk_key')]),
             'secure' => App::isHttps() || App::rpId() === 'localhost',
         ]);
@@ -39,6 +40,7 @@ final class SettingsController
         $numbers = [
             'day_divisor' => [1, 31], 'overtime_rate' => [0, 10], 'overtime_min_minutes' => [0, 600],
             'late_deduction_rate' => [0, 10], 'absence_deduction_rate' => [0, 10], 'min_punch_interval' => [0, 120],
+            'permission_max_per_month' => [0, 31], 'permission_max_hours_month' => [0, 200],
         ];
         foreach ($numbers as $key => [$min, $max]) {
             $v = input($key);
@@ -46,12 +48,15 @@ final class SettingsController
                 Settings::set($key, (string) (float) $v);
             }
         }
-        foreach (['allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state'] as $key) {
+        foreach (['allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state',
+                  'approval_team_leader', 'approval_manager', 'approval_hr'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         Settings::set('webauthn_attachment', input('webauthn_attachment') === 'any' ? 'any' : 'platform');
         $shift = input_int('default_shift_id');
         Settings::set('default_shift_id', $shift && DB::val('SELECT id FROM shifts WHERE id = ?', [$shift]) ? (string) $shift : '');
+        $manager = input_int('admin_manager_id');
+        Settings::set('admin_manager_id', $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : '');
         flash('success', __('Settings saved.'));
         redirect('/settings');
     }

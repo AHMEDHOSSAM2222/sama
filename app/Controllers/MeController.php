@@ -9,6 +9,8 @@ use App\Core\DB;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
+use App\Services\RequestService;
+use App\Services\Workflow;
 
 /** Employee self-service. */
 final class MeController
@@ -68,14 +70,16 @@ final class MeController
     {
         $user = Auth::requireEmployee();
         $id = (int) $user['employee_id'];
+        $requests = DB::all(
+            'SELECT lr.*, lt.name AS type_name, lt.color FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id
+              WHERE lr.employee_id = ? ORDER BY lr.start_date DESC',
+            [$id]
+        );
         view('me/leaves', [
             'title' => __('My leaves'),
             'balances' => LeaveService::balances($id, (int) date('Y')),
-            'requests' => DB::all(
-                'SELECT lr.*, lt.name AS type_name, lt.color FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id
-                  WHERE lr.employee_id = ? ORDER BY lr.start_date DESC',
-                [$id]
-            ),
+            'requests' => $requests,
+            'steps' => Workflow::steps('leave', array_map('intval', array_column($requests, 'id'))),
             'types' => DB::all('SELECT * FROM leave_types ORDER BY name'),
         ]);
     }
@@ -100,10 +104,80 @@ final class MeController
 
     public function cancelLeave(string $id): void
     {
+        $this->cancel('leave', (int) $id, '/me/leaves');
+    }
+
+    public function permissions(): void
+    {
         $user = Auth::requireEmployee();
-        $n = DB::update('leave_requests', ['status' => 'cancelled'], "id = ? AND employee_id = ? AND status = 'pending'", [(int) $id, $user['employee_id']]);
-        flash($n ? 'success' : 'error', $n ? __('Request cancelled.') : __('Only pending requests can be cancelled.'));
-        redirect('/me/leaves');
+        $id = (int) $user['employee_id'];
+        $rows = DB::all('SELECT * FROM permission_requests WHERE employee_id = ? ORDER BY permission_date DESC, from_time DESC', [$id]);
+        view('me/permissions', [
+            'title' => __('My permissions'),
+            'rows' => $rows,
+            'steps' => Workflow::steps('permission', array_map('intval', array_column($rows, 'id'))),
+            'usage' => RequestService::monthUsage($id, date('Y-m')),
+        ]);
+    }
+
+    public function requestPermission(): void
+    {
+        $user = Auth::requireEmployee();
+        try {
+            RequestService::createPermission(
+                (int) $user['employee_id'], (string) input('date'), (string) input('from_time'), (string) input('to_time'),
+                (string) input('kind', 'during_day'), (string) input('reason', ''), false, (int) $user['id']
+            );
+            flash('success', __('Permission request sent for approval.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        redirect('/me/permissions');
+    }
+
+    public function cancelPermission(string $id): void
+    {
+        $this->cancel('permission', (int) $id, '/me/permissions');
+    }
+
+    public function missions(): void
+    {
+        $user = Auth::requireEmployee();
+        $rows = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$user['employee_id']]);
+        view('me/missions', [
+            'title' => __('My missions'),
+            'rows' => $rows,
+            'steps' => Workflow::steps('mission', array_map('intval', array_column($rows, 'id'))),
+        ]);
+    }
+
+    public function requestMission(): void
+    {
+        $user = Auth::requireEmployee();
+        try {
+            RequestService::createMission(
+                (int) $user['employee_id'], (string) input('start_date'), (string) input('end_date'),
+                (string) input('from_time', ''), (string) input('to_time', ''), (string) input('destination', ''),
+                (string) input('purpose', ''), false, (int) $user['id']
+            );
+            flash('success', __('Mission request sent for approval.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        redirect('/me/missions');
+    }
+
+    public function cancelMission(string $id): void
+    {
+        $this->cancel('mission', (int) $id, '/me/missions');
+    }
+
+    private function cancel(string $type, int $id, string $back): never
+    {
+        $user = Auth::requireEmployee();
+        $ok = Workflow::cancel($type, $id, (int) $user['employee_id']);
+        flash($ok ? 'success' : 'error', $ok ? __('Request cancelled.') : __('Only pending requests can be cancelled.'));
+        redirect($back);
     }
 
     public function payslips(): void

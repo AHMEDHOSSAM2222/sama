@@ -10,6 +10,8 @@ use PDO;
 
 final class Installer
 {
+    /** Bump when the database changes and add a step to migrate(). */
+    public const SCHEMA_VERSION = 2;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -73,8 +75,77 @@ final class Installer
                 ['Sick leave', null, 1, '#dc2626'],
                 ['Unpaid leave', null, 0, '#64748b'],
             ] as [$name, $days, $paid, $color]) {
-                DB::insert('leave_types', ['name' => $name, 'days_per_year' => $days, 'paid' => $paid, 'color' => $color]);
+                DB::insert('leave_types', [
+                    'name' => $name, 'days_per_year' => $days, 'paid' => $paid, 'color' => $color,
+                    'waiting_months' => $days === null ? 0 : 3, // annual / casual leave after 3 months of service
+                ]);
             }
+        }
+    }
+
+    /** True when the database is older than this code and needs migrate(). */
+    public static function needsMigration(): bool
+    {
+        return Settings::get('schema_version', '1') !== (string) self::SCHEMA_VERSION && self::isInstalled();
+    }
+
+    /**
+     * Brings an existing database up to date. Every step checks before it changes anything,
+     * so running it twice (or on a fresh install) is harmless.
+     */
+    public static function migrate(): void
+    {
+        self::createSchema(); // creates tables added in newer versions
+        $version = (int) Settings::get('schema_version', '1');
+
+        if ($version < 2) {
+            self::addColumn('employees', 'team_leader_id', 'INT UNSIGNED NULL AFTER shift_id');
+            self::addForeignKey('employees', 'fk_emp_team_leader', 'team_leader_id', 'employees(id) ON DELETE SET NULL');
+            self::addColumn('departments', 'manager_id', 'INT UNSIGNED NULL AFTER name');
+            self::addForeignKey('departments', 'fk_dept_manager', 'manager_id', 'employees(id) ON DELETE SET NULL');
+            if (self::addColumn('leave_types', 'waiting_months', 'TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER paid')) {
+                DB::run('UPDATE leave_types SET waiting_months = 3 WHERE days_per_year IS NOT NULL');
+            }
+            DB::pdo()->exec("ALTER TABLE attendance_logs MODIFY source ENUM('device','webauthn','kiosk','manual','import') NOT NULL");
+            // Leave requests that were pending before the approval chain existed wait for HR.
+            DB::run(
+                "INSERT INTO approval_steps (request_type, request_id, employee_id, step_order, role, status)
+                 SELECT 'leave', lr.id, lr.employee_id, 1, 'hr', 'pending' FROM leave_requests lr
+                  WHERE lr.status = 'pending'
+                    AND NOT EXISTS (SELECT 1 FROM approval_steps s WHERE s.request_type = 'leave' AND s.request_id = lr.id)"
+            );
+        }
+
+        Settings::set('schema_version', (string) self::SCHEMA_VERSION);
+    }
+
+    private static function hasColumn(string $table, string $column): bool
+    {
+        return (bool) DB::val(
+            'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+            [$table, $column]
+        );
+    }
+
+    /** @return bool true when the column was added */
+    private static function addColumn(string $table, string $column, string $definition): bool
+    {
+        if (self::hasColumn($table, $column)) {
+            return false;
+        }
+        DB::pdo()->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+        return true;
+    }
+
+    private static function addForeignKey(string $table, string $name, string $column, string $references): void
+    {
+        $exists = DB::val(
+            "SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+              WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_NAME = ? AND CONSTRAINT_TYPE = 'FOREIGN KEY'",
+            [$table, $name]
+        );
+        if (!$exists) {
+            DB::pdo()->exec("ALTER TABLE `$table` ADD CONSTRAINT `$name` FOREIGN KEY (`$column`) REFERENCES $references");
         }
     }
 

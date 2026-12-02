@@ -1,0 +1,369 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\DB;
+
+/**
+ * Imports employees and attendance punches from Excel / CSV sheets.
+ * Column titles are matched by name (English or Arabic), in any order; extra columns are ignored.
+ */
+final class Importer
+{
+    public const EMPLOYEE_COLUMNS = [
+        'code'        => ['code', 'employee code', 'emp code', 'employee id', 'emp id', 'id', 'staff id', 'كود', 'الكود', 'كود الموظف', 'رقم الموظف', 'الرقم الوظيفي'],
+        'name'        => ['name', 'full name', 'employee name', 'employee', 'الاسم', 'اسم الموظف', 'الاسم بالكامل', 'الاسم الكامل', 'الموظف'],
+        'first_name'  => ['first name', 'firstname', 'الاسم الأول'],
+        'last_name'   => ['last name', 'lastname', 'surname', 'family name', 'اسم العائلة', 'اللقب'],
+        'email'       => ['email', 'e-mail', 'mail', 'البريد', 'البريد الإلكتروني', 'الإيميل'],
+        'phone'       => ['phone', 'mobile', 'telephone', 'tel', 'phone number', 'الهاتف', 'الموبايل', 'رقم الهاتف', 'التليفون', 'المحمول', 'رقم الموبايل'],
+        'national_id' => ['national id', 'nid', 'id number', 'national number', 'الرقم القومي', 'رقم البطاقة'],
+        'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
+        'department'  => ['department', 'dept', 'القسم', 'الإدارة'],
+        'shift'       => ['shift', 'الوردية', 'الشيفت'],
+        'hire_date'   => ['hire date', 'hiring date', 'joining date', 'join date', 'start date', 'date of joining', 'تاريخ التعيين', 'تاريخ الالتحاق'],
+        'base_salary' => ['base salary', 'salary', 'basic salary', 'basic', 'الراتب', 'الراتب الأساسي', 'المرتب', 'المرتب الأساسي', 'الأساسي'],
+        'allowances'  => ['allowances', 'allowance', 'البدلات', 'بدلات'],
+        'device_pin'  => ['device pin', 'pin', 'fingerprint id', 'user id', 'machine id', 'ac-no', 'ac no', 'رقم البصمة', 'كود البصمة', 'رقم الجهاز'],
+        'card_number' => ['card', 'card number', 'card no', 'رقم الكارت', 'الكارت'],
+        'team_leader' => ['team leader', 'team leader code', 'manager code', 'direct manager', 'التيم ليدر', 'كود التيم ليدر', 'قائد الفريق', 'المدير المباشر', 'كود المدير المباشر'],
+        'status'      => ['status', 'الحالة'],
+    ];
+
+    public const ATTENDANCE_COLUMNS = [
+        'code'       => ['code', 'employee code', 'emp code', 'employee id', 'emp id', 'id', 'staff id', 'كود', 'الكود', 'كود الموظف', 'رقم الموظف'],
+        'device_pin' => ['device pin', 'pin', 'fingerprint id', 'user id', 'machine id', 'ac-no', 'ac no', 'enroll id', 'رقم البصمة', 'كود البصمة'],
+        'datetime'   => ['datetime', 'date time', 'date/time', 'timestamp', 'time stamp', 'punch time', 'clock time', 'check time', 'التاريخ والوقت', 'وقت البصمة'],
+        'date'       => ['date', 'day', 'التاريخ', 'اليوم'],
+        'time'       => ['time', 'الوقت', 'الساعة'],
+        'check_in'   => ['check in', 'in', 'time in', 'clock in', 'in time', 'حضور', 'الحضور', 'وقت الحضور', 'دخول'],
+        'check_out'  => ['check out', 'out', 'time out', 'clock out', 'out time', 'انصراف', 'الانصراف', 'وقت الانصراف', 'خروج'],
+    ];
+
+    /**
+     * @param list<list<string>> $rows
+     * @return array{created:int,updated:int,skipped:int,errors:list<array{row:int,message:string}>}
+     */
+    public static function employees(array $rows): array
+    {
+        $result = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'errors' => []];
+        [$headerRow, $map] = self::header($rows, self::EMPLOYEE_COLUMNS);
+        if ($headerRow === null || !isset($map['code']) || (!isset($map['name']) && !isset($map['first_name']))) {
+            $result['errors'][] = ['row' => 1, 'message' => __('Could not find the column titles. The sheet needs at least "Code" and "Name" columns.')];
+            return $result;
+        }
+        $departments = array_column(DB::all('SELECT id, name FROM departments'), 'id', 'name');
+        $shifts = [];
+        foreach (DB::all('SELECT id, name FROM shifts') as $s) {
+            $shifts[self::norm($s['name'])] = (int) $s['id'];
+        }
+        $leaders = [];
+        $touched = [];
+
+        foreach ($rows as $i => $row) {
+            if ($i <= $headerRow || !array_filter($row, static fn ($v) => trim((string) $v) !== '')) {
+                continue;
+            }
+            $line = $i + 1;
+            $get = static fn (string $key) => isset($map[$key]) ? trim((string) ($row[$map[$key]] ?? '')) : '';
+            $code = $get('code');
+            if ($code === '') {
+                $result['errors'][] = ['row' => $line, 'message' => __('Employee code is required.')];
+                $result['skipped']++;
+                continue;
+            }
+            $data = [];
+            if (isset($map['first_name']) && $get('first_name') !== '') {
+                $data['first_name'] = $get('first_name');
+                $data['last_name'] = $get('last_name');
+            } elseif ($get('name') !== '') {
+                $parts = preg_split('/\s+/u', $get('name'), 2);
+                $data['first_name'] = $parts[0];
+                $data['last_name'] = $parts[1] ?? '';
+            }
+            foreach (['email', 'phone', 'national_id', 'job_title', 'card_number'] as $f) {
+                if ($get($f) !== '') {
+                    $data[$f] = mb_substr($get($f), 0, $f === 'job_title' ? 120 : 160);
+                }
+            }
+            if ($get('department') !== '') {
+                $dept = mb_substr($get('department'), 0, 120);
+                $departments[$dept] ??= DB::insert('departments', ['name' => $dept]);
+                $data['department_id'] = $departments[$dept];
+            }
+            if ($get('shift') !== '') {
+                if (!isset($shifts[self::norm($get('shift'))])) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Shift ":s" not found — default shift used.', [':s' => $get('shift')])];
+                } else {
+                    $data['shift_id'] = $shifts[self::norm($get('shift'))];
+                }
+            }
+            if ($get('hire_date') !== '') {
+                $date = self::parseDate($get('hire_date'));
+                if ($date === null) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Hire date ":d" not understood (use YYYY-MM-DD or DD/MM/YYYY).', [':d' => $get('hire_date')])];
+                } else {
+                    $data['hire_date'] = $date;
+                }
+            }
+            foreach (['base_salary', 'allowances'] as $f) {
+                if ($get($f) !== '') {
+                    $n = str_replace([',', ' ', '٬'], '', self::latinDigits($get($f)));
+                    if (is_numeric($n) && (float) $n >= 0) {
+                        $data[$f] = (float) $n;
+                    } else {
+                        $result['errors'][] = ['row' => $line, 'message' => __(':f ":v" is not a number.', [':f' => $f, ':v' => $get($f)])];
+                    }
+                }
+            }
+            if ($get('device_pin') !== '') {
+                $pin = self::latinDigits($get('device_pin'));
+                if (!preg_match('/^[A-Za-z0-9]{1,24}$/', $pin)) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Device PIN may contain only letters and numbers (max 24).')];
+                } else {
+                    $data['device_pin'] = $pin;
+                }
+            }
+            if ($get('status') !== '') {
+                $data['status'] = in_array(self::norm($get('status')), ['inactive', 'غير نشط', 'موقوف', 'مستقيل', '0', 'no'], true) ? 'inactive' : 'active';
+            }
+
+            $existing = DB::one('SELECT id, device_pin FROM employees WHERE code = ?', [$code]);
+            if (isset($data['device_pin']) && DB::val('SELECT id FROM employees WHERE device_pin = ? AND code <> ?', [$data['device_pin'], $code])) {
+                $result['errors'][] = ['row' => $line, 'message' => __('This device PIN is already used by another employee.') . ' (' . $data['device_pin'] . ')'];
+                unset($data['device_pin']);
+            }
+            if ($existing) {
+                if ($data) {
+                    DB::update('employees', $data, 'id = ?', [$existing['id']]);
+                }
+                $id = (int) $existing['id'];
+                $result['updated']++;
+            } else {
+                if (empty($data['first_name'])) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('First name is required.')];
+                    $result['skipped']++;
+                    continue;
+                }
+                $id = DB::insert('employees', ['code' => mb_substr($code, 0, 30)] + $data + ['hire_date' => null]);
+                if (empty($data['device_pin']) && !DB::val('SELECT 1 FROM employees WHERE device_pin = ?', [(string) $id])) {
+                    DB::update('employees', ['device_pin' => (string) $id], 'id = ?', [$id]);
+                }
+                $result['created']++;
+            }
+            $touched[$id] = $existing['device_pin'] ?? null;
+            if ($get('team_leader') !== '') {
+                $leaders[$id] = [$get('team_leader'), $line];
+            }
+        }
+
+        // Team leaders are matched after all rows, so they may appear later in the sheet.
+        foreach ($leaders as $id => [$leaderCode, $line]) {
+            $leader = DB::val('SELECT id FROM employees WHERE code = ?', [$leaderCode]);
+            if ($leader && (int) $leader !== $id) {
+                DB::update('employees', ['team_leader_id' => $leader], 'id = ?', [$id]);
+            } else {
+                $result['errors'][] = ['row' => $line, 'message' => __('Team leader ":c" not found.', [':c' => $leaderCode])];
+            }
+        }
+        foreach ($touched as $id => $oldPin) {
+            $emp = DB::one('SELECT * FROM employees WHERE id = ?', [$id]);
+            DB::run('UPDATE attendance_logs SET employee_id = ? WHERE employee_id IS NULL AND device_pin = ?', [$id, $emp['device_pin']]);
+            DeviceService::syncEmployee($emp, $oldPin);
+        }
+        return $result;
+    }
+
+    /**
+     * One row per punch (date + time, or a date-time column), or one row per day with check-in / check-out columns.
+     *
+     * @param list<list<string>> $rows
+     * @return array{created:int,updated:int,skipped:int,errors:list<array{row:int,message:string}>}
+     */
+    public static function attendance(array $rows, ?int $userId): array
+    {
+        $result = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'errors' => []];
+        [$headerRow, $map] = self::header($rows, self::ATTENDANCE_COLUMNS);
+        $hasWho = isset($map['code']) || isset($map['device_pin']);
+        $hasWhen = isset($map['datetime']) || (isset($map['date']) && (isset($map['time']) || isset($map['check_in']) || isset($map['check_out'])));
+        if ($headerRow === null || !$hasWho || !$hasWhen) {
+            $result['errors'][] = ['row' => 1, 'message' => __('Could not find the column titles. The sheet needs a "Code" (or "Device PIN") column and "Date" + "Time" (or "Check in" / "Check out") columns.')];
+            return $result;
+        }
+        $byCode = array_column(DB::all('SELECT id, code FROM employees'), 'id', 'code');
+        $byPin = array_column(DB::all("SELECT id, device_pin FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''"), 'id', 'device_pin');
+        $exists = DB::pdo()->prepare('SELECT 1 FROM attendance_logs WHERE employee_id = ? AND punch_time = ? LIMIT 1');
+
+        foreach ($rows as $i => $row) {
+            if ($i <= $headerRow || !array_filter($row, static fn ($v) => trim((string) $v) !== '')) {
+                continue;
+            }
+            $line = $i + 1;
+            $get = static fn (string $key) => isset($map[$key]) ? trim(self::latinDigits((string) ($row[$map[$key]] ?? ''))) : '';
+            $emp = ($get('code') !== '' ? ($byCode[$get('code')] ?? null) : null) ?? ($get('device_pin') !== '' ? ($byPin[$get('device_pin')] ?? null) : null);
+            if (!$emp) {
+                $result['errors'][] = ['row' => $line, 'message' => __('Employee ":c" not found.', [':c' => $get('code') ?: $get('device_pin')])];
+                $result['skipped']++;
+                continue;
+            }
+            $times = [];
+            if ($get('datetime') !== '') {
+                $times[] = self::parseDateTime($get('datetime'));
+            } else {
+                $date = self::parseDate($get('date'));
+                if ($date === null) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Date ":d" not understood.', [':d' => $get('date')])];
+                    $result['skipped']++;
+                    continue;
+                }
+                foreach (['time', 'check_in', 'check_out'] as $col) {
+                    if ($get($col) !== '') {
+                        $t = self::parseTime($get($col));
+                        $times[] = $t !== null ? "$date $t" : null;
+                    }
+                }
+            }
+            foreach ($times as $dt) {
+                if ($dt === null) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Time not understood.')];
+                    continue;
+                }
+                $exists->execute([$emp, $dt]);
+                if ($exists->fetchColumn()) {
+                    $result['skipped']++;
+                    continue;
+                }
+                DB::insert('attendance_logs', [
+                    'employee_id' => $emp, 'punch_time' => $dt, 'source' => 'import',
+                    'verify_mode' => 'import', 'created_by' => $userId,
+                ]);
+                $result['created']++;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Finds the header row (within the first 10 rows) and maps field => column index.
+     *
+     * @return array{0:?int,1:array<string,int>}
+     */
+    private static function header(array $rows, array $columns): array
+    {
+        $aliases = [];
+        foreach ($columns as $field => $names) {
+            foreach ($names as $n) {
+                $aliases[self::norm($n)] = $field;
+            }
+        }
+        foreach (array_slice($rows, 0, 10, true) as $i => $row) {
+            $map = [];
+            foreach ($row as $col => $title) {
+                $field = $aliases[self::norm((string) $title)] ?? null;
+                if ($field !== null && !isset($map[$field])) {
+                    $map[$field] = $col;
+                }
+            }
+            if (count($map) >= 2) {
+                return [$i, $map];
+            }
+        }
+        return [null, []];
+    }
+
+    /** Lower-case, single spaces, Arabic letter variants unified, so "الاسم الاول" matches "الاسم الأول". */
+    public static function norm(string $s): string
+    {
+        $s = mb_strtolower(trim(preg_replace('/[\s_]+/u', ' ', $s) ?? ''));
+        $s = str_replace(['أ', 'إ', 'آ', 'ة', 'ى', 'ـ'], ['ا', 'ا', 'ا', 'ه', 'ي', ''], $s);
+        return trim($s, " :.*");
+    }
+
+    public static function latinDigits(string $s): string
+    {
+        return strtr($s, ['٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9']);
+    }
+
+    /** Accepts YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (day first, as used in Egypt) or an Excel serial number. */
+    public static function parseDate(string $v): ?string
+    {
+        $v = trim(self::latinDigits($v));
+        if ($v === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/', $v, $m)) {
+            [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+        } elseif (preg_match('/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/', $v, $m)) {
+            [$d, $mo, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+            if ($mo > 12 && $d <= 12) {
+                [$d, $mo] = [$mo, $d]; // clearly month/day order
+            }
+            if ($y < 100) {
+                $y += 2000;
+            }
+        } elseif (is_numeric($v) && (float) $v > 20000 && (float) $v < 80000) {
+            return substr(Xlsx::serialToDate((float) $v), 0, 10);
+        } else {
+            return null;
+        }
+        return checkdate($mo, $d, $y) ? sprintf('%04d-%02d-%02d', $y, $mo, $d) : null;
+    }
+
+    /** "8:05", "08:05:30", "8:05 PM", "8:05 م" or an Excel fraction of a day → "H:i:s". */
+    public static function parseTime(string $v): ?string
+    {
+        $v = trim(self::latinDigits($v));
+        if (is_numeric($v) && (float) $v >= 0 && (float) $v < 1) {
+            return Xlsx::serialToDate((float) $v);
+        }
+        if (preg_match('/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm|ص|م)?/iu', $v, $m)) {
+            $h = (int) $m[1];
+            $ampm = mb_strtolower($m[4] ?? '');
+            if (in_array($ampm, ['pm', 'م'], true) && $h < 12) {
+                $h += 12;
+            } elseif (in_array($ampm, ['am', 'ص'], true) && $h === 12) {
+                $h = 0;
+            }
+            $min = (int) $m[2];
+            $sec = (int) ($m[3] ?? 0);
+            return $h < 24 && $min < 60 && $sec < 60 ? sprintf('%02d:%02d:%02d', $h, $min, $sec) : null;
+        }
+        return null;
+    }
+
+    public static function parseDateTime(string $v): ?string
+    {
+        $v = trim(self::latinDigits($v));
+        if (is_numeric($v) && (float) $v > 20000) {
+            $dt = Xlsx::serialToDate((float) $v);
+            return strlen($dt) === 10 ? "$dt 00:00:00" : $dt;
+        }
+        $date = self::parseDate($v);
+        if ($date === null) {
+            return null;
+        }
+        $rest = preg_replace('/^\S+\s*/', '', $v);
+        $time = self::parseTime($rest);
+        return $time !== null ? "$date $time" : null;
+    }
+
+    /** Template workbooks offered for download. */
+    public static function template(string $kind): array
+    {
+        if ($kind === 'attendance') {
+            return [['name' => 'Attendance', 'headers' => ['Code', 'Date', 'Check in', 'Check out'], 'rows' => [
+                ['E001', today(), '08:58', '17:05'],
+                ['E002', today(), '09:20', '17:00'],
+            ]]];
+        }
+        return [['name' => 'Employees', 'headers' => [
+            'Code', 'Name', 'Department', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
+            'National ID', 'Device PIN', 'Shift', 'Team leader code',
+        ], 'rows' => [
+            ['E001', 'Ahmed Hassan', 'Engineering', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
+            ['E002', 'Mona Adel', 'Engineering', 'QA Engineer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
+        ]]];
+    }
+}

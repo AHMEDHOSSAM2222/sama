@@ -29,6 +29,11 @@ use App\Services\LeaveService;
 use App\Services\PayrollService;
 use App\Services\WebAuthn;
 use App\Services\WebAuthnException;
+use App\Services\DocumentService;
+use App\Services\Importer;
+use App\Services\RequestService;
+use App\Services\Workflow;
+use App\Services\Xlsx;
 
 // ---------------------------------------------------------------- fresh database
 Installer::createSchema();
@@ -38,6 +43,7 @@ foreach (DB::all('SHOW TABLES') as $row) {
 }
 DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 1');
 Installer::createSchema();
+Installer::migrate();
 Installer::seedDefaults('Test Co', '5,6');
 Settings::flush();
 Settings::applyTimezone();
@@ -121,6 +127,7 @@ $night = DB::insert('shifts', ['name' => 'Night', 'start_time' => '22:00:00', 'e
 $nightEmp = DB::insert('employees', ['code' => 'T2', 'first_name' => 'Night', 'last_name' => 'Guard', 'hire_date' => '2025-01-01', 'shift_id' => $night, 'device_pin' => '2']);
 DB::insert('holidays', ['holiday_date' => '2025-03-09', 'name' => 'Test holiday']);
 $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
+DB::run('UPDATE leave_types SET waiting_months = 0'); // the waiting period has its own test below
 $unpaid = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Unpaid leave'");
 DB::insert('leave_requests', ['employee_id' => $emp, 'leave_type_id' => $annual, 'start_date' => '2025-03-10', 'end_date' => '2025-03-10', 'days' => 1, 'status' => 'approved']);
 $punch = static fn (int $e, string $t) => DB::insert('attendance_logs', ['employee_id' => $e, 'punch_time' => $t, 'source' => 'manual']);
@@ -229,6 +236,192 @@ test('browser punches alternate in / out and respect the minimum interval', func
     assert_eq('out', AttendanceEngine::recordPunch($id, 'webauthn', 'fingerprint')['type']);
     Settings::set('min_punch_interval', '1');
     assert_throws(fn () => AttendanceEngine::recordPunch($id, 'webauthn', 'fingerprint'), DomainException::class, 'already');
+});
+
+
+// ================================================================= approval chain
+$wfDept = DB::insert('departments', ['name' => 'Workflow']);
+$tl = DB::insert('employees', ['code' => 'WF-TL', 'first_name' => 'Team', 'last_name' => 'Lead', 'hire_date' => '2024-01-01', 'department_id' => $wfDept]);
+$mgr = DB::insert('employees', ['code' => 'WF-M', 'first_name' => 'Admin', 'last_name' => 'Manager', 'hire_date' => '2024-01-01', 'department_id' => $wfDept]);
+$member = DB::insert('employees', ['code' => 'WF-E', 'first_name' => 'Team', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $wfDept, 'team_leader_id' => $tl]);
+DB::update('departments', ['manager_id' => $mgr], 'id = ?', [$wfDept]);
+$userFor = static function (int $empId, string $role = 'employee'): array {
+    $id = DB::insert('users', ['username' => 'u' . $empId . $role, 'password_hash' => 'x', 'role' => $role, 'employee_id' => $role === 'employee' ? $empId : null]);
+    return ['id' => $id, 'role' => $role, 'employee_id' => $role === 'employee' ? $empId : null];
+};
+$tlUser = $userFor($tl);
+$mgrUser = $userFor($mgr);
+$memberUser = $userFor($member);
+$hrUser = $userFor(0, 'hr');
+
+test('approval chain: team leader → administrative manager → HR, each in turn', function () use ($member, $annual, $tlUser, $mgrUser, $memberUser, $hrUser) {
+    $id = LeaveService::create($member, $annual, '2025-06-02', '2025-06-03', 'trip');
+    $roles = array_map(fn ($s) => $s['role'] . ':' . $s['status'], Workflow::steps('leave', [$id])[$id]);
+    assert_eq(['team_leader:pending', 'manager:waiting', 'hr:waiting'], $roles);
+    assert_throws(fn () => Workflow::act('leave', $id, $mgrUser, true), DomainException::class, 'cannot approve');   // not their turn
+    assert_throws(fn () => Workflow::act('leave', $id, $memberUser, true), DomainException::class, 'cannot approve'); // own request
+    assert_eq('pending', Workflow::act('leave', $id, $tlUser, true, 'ok'));
+    assert_eq('manager', Workflow::current('leave', $id)['role']);
+    assert_eq(1, Workflow::inboxCount($mgrUser));
+    assert_eq('pending', Workflow::act('leave', $id, $mgrUser, true));
+    assert_throws(fn () => Workflow::act('leave', $id, $tlUser, true), DomainException::class, 'cannot approve');     // team leader can't do HR's step
+    assert_eq('approved', Workflow::act('leave', $id, $hrUser, true));
+    assert_eq('approved', DB::val('SELECT status FROM leave_requests WHERE id = ?', [$id]));
+    assert_throws(fn () => Workflow::act('leave', $id, $hrUser, true), DomainException::class, 'already');
+});
+
+test('approval chain: rejection stops the chain; HR can decide on behalf; cancel', function () use ($member, $tlUser, $hrUser, $memberUser) {
+    $id = RequestService::createPermission($member, '2025-06-04', '09:00', '10:00', 'late_arrival', 'doctor');
+    assert_eq('rejected', Workflow::act('permission', $id, $tlUser, false, 'busy day'));
+    assert_eq(['rejected', 'skipped', 'skipped'], array_column(Workflow::steps('permission', [$id])[$id], 'status'));
+    $id2 = RequestService::createMission($member, '2025-06-05', '2025-06-05', null, null, 'Client', null);
+    assert_eq('pending', Workflow::act('mission', $id2, $hrUser, true)); // HR approves the team leader step on their behalf
+    assert_true(Workflow::cancel('mission', $id2, $member));
+    assert_eq('cancelled', DB::val('SELECT status FROM missions WHERE id = ?', [$id2]));
+    assert_true(!Workflow::cancel('mission', $id2, $member));
+});
+
+test('approval chain skips missing or duplicate approvers and respects Settings', function () use ($tl, $mgr, $annual) {
+    // The team leader's own request: no team leader, manager, HR
+    $id = RequestService::createPermission($tl, '2025-06-04', '15:00', '16:00', 'early_leave', null);
+    assert_eq(['manager', 'hr'], array_column(Workflow::steps('permission', [$id])[$id], 'role'));
+    // The manager's own request: only HR
+    $id = RequestService::createPermission($mgr, '2025-06-04', '15:00', '16:00', 'early_leave', null);
+    assert_eq(['hr'], array_column(Workflow::steps('permission', [$id])[$id], 'role'));
+    Settings::set('approval_manager', '0');
+    $id = RequestService::createPermission($tl, '2025-06-05', '15:00', '16:00', 'early_leave', null);
+    assert_eq(['hr'], array_column(Workflow::steps('permission', [$id])[$id], 'role'));
+    Settings::set('approval_manager', '1');
+});
+
+// ================================================================= permissions & missions in attendance
+test('approved permission excuses lateness inside its window; limits are enforced', function () use ($emp, $hrUser) {
+    // Wed 2025-03-05: in 09:20 (20 min late). Permission 09:00–09:30 covers it.
+    $id = RequestService::createPermission($emp, '2025-03-05', '09:00', '09:30', 'late_arrival', null, true, $hrUser['id']);
+    $d = AttendanceEngine::compute('2025-03-05', '2025-03-05')[$emp]['days']['2025-03-05'];
+    assert_eq(['present', 0, 30, 30], [$d['status'], $d['late'], $d['early'], $d['permission']]);
+    // Another approved one covers the early leave (out 16:30, shift ends 17:00)
+    RequestService::createPermission($emp, '2025-03-05', '16:30', '17:00', 'early_leave', null, true, $hrUser['id']);
+    $d = AttendanceEngine::compute('2025-03-05', '2025-03-05')[$emp]['days']['2025-03-05'];
+    assert_eq([0, 0], [$d['late'], $d['early']]);
+    assert_throws(fn () => RequestService::createPermission($emp, '2025-03-05', '09:15', '09:45', 'late_arrival', null), DomainException::class, 'overlaps');
+    assert_throws(fn () => RequestService::createPermission($emp, '2025-03-06', '10:00', '09:00', 'during_day', null), DomainException::class, 'end');
+    Settings::set('permission_max_per_month', '2');
+    assert_throws(fn () => RequestService::createPermission($emp, '2025-03-20', '10:00', '11:00', 'during_day', null), DomainException::class, 'limit');
+    Settings::set('permission_max_per_month', '0');
+    Settings::set('permission_max_hours_month', '1.5');
+    assert_throws(fn () => RequestService::createPermission($emp, '2025-03-20', '10:00', '11:30', 'during_day', null), DomainException::class, 'limit');
+    Settings::set('permission_max_hours_month', '0');
+});
+
+test('whole-day mission is not an absence and payroll does not deduct it', function () use ($emp, $hrUser) {
+    // Thu 2025-03-06 was absent
+    RequestService::createMission($emp, '2025-03-06', '2025-03-06', null, null, 'Alexandria', 'Delivery', true, $hrUser['id']);
+    $days = AttendanceEngine::compute('2025-03-03', '2025-03-11')[$emp]['days'];
+    assert_eq(['mission', 'Alexandria'], [$days['2025-03-06']['status'], $days['2025-03-06']['mission']]);
+    $t = AttendanceEngine::summarize($days);
+    assert_eq([0, 1], [$t['absent'], $t['mission']]);
+    assert_throws(fn () => RequestService::createMission($emp, '2025-03-06', '2025-03-07', null, null, 'Again', null), DomainException::class, 'overlaps');
+    assert_throws(fn () => RequestService::createMission($emp, '2025-03-12', '2025-03-13', '10:00', '12:00', 'X', null), DomainException::class, 'single day');
+});
+
+// ================================================================= holidays per department & leave waiting period
+test('a holiday can exclude departments that work normally', function () use ($deptId, $emp) {
+    $ops = DB::insert('departments', ['name' => 'Operations']);
+    $guard = DB::insert('employees', ['code' => 'OPS1', 'first_name' => 'Ops', 'last_name' => 'Guard', 'hire_date' => '2025-01-01', 'department_id' => $ops]);
+    $hid = DB::insert('holidays', ['holiday_date' => '2025-03-13', 'name' => 'Partial holiday']);
+    DB::insert('holiday_departments', ['holiday_id' => $hid, 'department_id' => $ops]);
+    $data = AttendanceEngine::compute('2025-03-13', '2025-03-13');
+    assert_eq('holiday', $data[$emp]['days']['2025-03-13']['status']);   // QA department is off
+    assert_eq('absent', $data[$guard]['days']['2025-03-13']['status']);  // Operations works normally
+    assert_eq(1.0, (float) LeaveService::workingDays($guard, '2025-03-13', '2025-03-13'));
+    assert_eq(0.0, (float) LeaveService::workingDays($emp, '2025-03-13', '2025-03-13'));
+});
+
+test('leave types with a waiting period open after N months of service', function () use ($deptId, $annual) {
+    DB::update('leave_types', ['waiting_months' => 3], 'id = ?', [$annual]);
+    $new = DB::insert('employees', ['code' => 'NEW1', 'first_name' => 'New', 'last_name' => 'Joiner', 'hire_date' => '2025-02-10', 'department_id' => $deptId]);
+    assert_throws(fn () => LeaveService::create($new, $annual, '2025-04-14', '2025-04-15', ''), DomainException::class, 'after 3 months');
+    $id = LeaveService::create($new, $annual, '2025-05-12', '2025-05-12', '');
+    assert_true($id > 0);
+    $b = array_values(array_filter(LeaveService::balances($new, 2025), fn ($b) => (int) $b['type']['id'] === $annual))[0];
+    assert_eq('2025-05-10', $b['available_from']);
+    DB::update('leave_types', ['waiting_months' => 0], 'id = ?', [$annual]);
+});
+
+// ================================================================= Excel
+test('xlsx written by the app reads back (Arabic text, numbers, leading zeros)', function () {
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    file_put_contents($file, Xlsx::write([
+        ['name' => 'الموظفين', 'headers' => ['الكود', 'الاسم', 'الراتب', 'الهاتف'], 'rows' => [['E1', 'أحمد حسن', '24000.50', '01012345678'], ['E2', 'Mona & <Co>', 9000, '']]],
+        ['name' => 'Second', 'headers' => ['A'], 'rows' => [['x']]],
+    ], true));
+    $rows = Xlsx::read($file, 'test.xlsx');
+    unlink($file);
+    assert_eq(['الكود', 'الاسم', 'الراتب', 'الهاتف'], $rows[0]);
+    assert_eq(['E1', 'أحمد حسن', '24000.5', '01012345678'], $rows[1]);
+    assert_eq(['E2', 'Mona & <Co>', '9000'], $rows[2]);
+});
+
+test('date and time parsing for imports', function () {
+    assert_eq('2025-03-15', Importer::parseDate('15/03/2025'));
+    assert_eq('2025-03-15', Importer::parseDate('2025-03-15'));
+    assert_eq('2025-12-02', Importer::parseDate('٠٢/١٢/٢٠٢٥'));
+    assert_eq('2025-03-15', Importer::parseDate('03/15/2025'));   // month/day when the day can't be a month
+    assert_eq('2025-01-01', Importer::parseDate('45658'));         // Excel serial
+    assert_eq(null, Importer::parseDate('31/02/2025'));
+    assert_eq('17:05:00', Importer::parseTime('5:05 PM'));
+    assert_eq('08:30:00', Importer::parseTime('8:30 ص'));
+    assert_eq('12:00:00', Importer::parseTime('0.5'));
+    assert_eq('2025-03-15 08:59:00', Importer::parseDateTime('15/03/2025 8:59'));
+});
+
+test('employee import: Arabic titles, update by code, new departments, team leaders', function () {
+    $rows = [
+        ['Employees list'],
+        ['الكود', 'الاسم', 'القسم', 'تاريخ التعيين', 'المرتب', 'رقم البصمة', 'كود التيم ليدر'],
+        ['IMP1', 'Karim Adel', 'Imports', '01/02/2025', '12,500', '901', 'IMP2'],
+        ['IMP2', 'Hoda Samy', 'Imports', '2024-05-01', '20000', '902', ''],
+        ['', 'No code', '', '', '', '', ''],
+        ['T1', 'Test Renamed', '', '', '', '', ''],
+    ];
+    $r = Importer::employees($rows);
+    assert_eq([2, 1, 1], [$r['created'], $r['updated'], $r['skipped']]);
+    $k = DB::one('SELECT e.*, d.name AS dept FROM employees e JOIN departments d ON d.id = e.department_id WHERE code = ?', ['IMP1']);
+    assert_eq(['Karim', 'Adel', 'Imports', '2025-02-01', '12500.00', '901'], [$k['first_name'], $k['last_name'], $k['dept'], $k['hire_date'], $k['base_salary'], $k['device_pin']]);
+    assert_eq(DB::val("SELECT id FROM employees WHERE code = 'IMP2'"), $k['team_leader_id']);
+    assert_eq(['Test', 'Renamed'], array_values(DB::one("SELECT first_name, last_name FROM employees WHERE code = 'T1'")));
+});
+
+test('attendance import: check-in / check-out columns, duplicates skipped, unknown codes reported', function () {
+    $rows = [['Code', 'Date', 'Check in', 'Check out'], ['IMP1', '03/03/2025', '08:55', '17:10'], ['IMP1', '03/03/2025', '08:55', ''], ['NOPE', '03/03/2025', '09:00', '']];
+    $r = Importer::attendance($rows, null);
+    assert_eq([2, 2], [$r['created'], $r['skipped']]);
+    assert_true(str_contains($r['errors'][0]['message'], 'NOPE'));
+    $id = (int) DB::val("SELECT id FROM employees WHERE code = 'IMP1'");
+    $d = AttendanceEngine::compute('2025-03-03', '2025-03-03', ['employee_id' => $id])[$id]['days']['2025-03-03'];
+    assert_eq(['present', '2025-03-03 08:55:00', '2025-03-03 17:10:00'], [$d['status'], $d['in'], $d['out']]);
+});
+
+// ================================================================= documents
+test('documents: PDFs are stored outside the web root, fake PDFs are refused', function () use ($emp) {
+    $pdf = tempnam(sys_get_temp_dir(), 'p');
+    file_put_contents($pdf, "%PDF-1.4\n%test\n");
+    $id = DocumentService::store($emp, $pdf, 'id card.pdf', '', 'National ID copy', '2030-01-01', null, false);
+    $doc = DB::one('SELECT * FROM employee_documents WHERE id = ?', [$id]);
+    assert_eq(['id card', 'application/pdf'], [$doc['title'], $doc['mime']]);
+    assert_true(is_file(DocumentService::path($doc)) && !str_contains(DocumentService::path($doc), '/public/'));
+    file_put_contents($pdf, '<html><script>alert(1)</script>');
+    assert_throws(fn () => DocumentService::store($emp, $pdf, 'evil.pdf', '', null, null, null, false), DomainException::class, 'Only PDF');
+    DocumentService::delete($doc);
+    assert_true(!is_file(DocumentService::path($doc)));
+    unlink($pdf);
+});
+
+test('migration is safe to run again', function () {
+    Installer::migrate();
+    Installer::migrate();
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
 });
 
 // ================================================================= ZKTeco push protocol (HTTP)

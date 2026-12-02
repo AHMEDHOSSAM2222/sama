@@ -33,6 +33,7 @@ $r->get('/employees/create', [C\EmployeeController::class, 'create']);
 $r->post('/employees', [C\EmployeeController::class, 'store']);
 $r->get('/employees/{id}', [C\EmployeeController::class, 'show']);
 $r->get('/employees/{id}/edit', [C\EmployeeController::class, 'edit']);
+$r->get('/employees/{id}/export', [C\EmployeeController::class, 'export']);
 $r->post('/employees/{id}', [C\EmployeeController::class, 'update']);
 $r->post('/employees/{id}/delete', [C\EmployeeController::class, 'destroy']);
 $r->post('/employees/{id}/account', [C\EmployeeController::class, 'account']);
@@ -58,6 +59,25 @@ $r->get('/leave-types', [C\LeaveController::class, 'types']);
 $r->post('/leave-types', [C\LeaveController::class, 'saveType']);
 $r->post('/leave-types/{id}', [C\LeaveController::class, 'saveType']);
 $r->post('/leave-types/{id}/delete', [C\LeaveController::class, 'deleteType']);
+
+// Permissions, missions, approvals
+$r->get('/permissions', [C\RequestController::class, 'permissions']);
+$r->post('/permissions', [C\RequestController::class, 'storePermission']);
+$r->get('/missions', [C\RequestController::class, 'missions']);
+$r->post('/missions', [C\RequestController::class, 'storeMission']);
+$r->get('/approvals', [C\ApprovalController::class, 'index']);
+$r->post('/approvals/{type}/{id}/approve', [C\ApprovalController::class, 'approve']);
+$r->post('/approvals/{type}/{id}/reject', [C\ApprovalController::class, 'reject']);
+
+// Documents
+$r->post('/employees/{id}/documents', [C\DocumentController::class, 'upload']);
+$r->get('/documents/{id}', [C\DocumentController::class, 'show']);
+$r->post('/documents/{id}/delete', [C\DocumentController::class, 'delete']);
+
+// Excel import
+$r->get('/import', [C\ImportController::class, 'index']);
+$r->post('/import/{kind}', [C\ImportController::class, 'run']);
+$r->get('/import/template/{kind}', [C\ImportController::class, 'template']);
 
 // Payroll
 $r->get('/payroll', [C\PayrollController::class, 'index']);
@@ -90,6 +110,7 @@ $r->post('/shifts/{id}', [C\SetupController::class, 'saveShift']);
 $r->post('/shifts/{id}/delete', [C\SetupController::class, 'deleteShift']);
 $r->get('/holidays', [C\SetupController::class, 'holidays']);
 $r->post('/holidays', [C\SetupController::class, 'saveHoliday']);
+$r->post('/holidays/{id}', [C\SetupController::class, 'updateHoliday']);
 $r->post('/holidays/{id}/delete', [C\SetupController::class, 'deleteHoliday']);
 
 // Settings & users (admin)
@@ -108,6 +129,14 @@ $r->get('/me/leaves', [C\MeController::class, 'leaves']);
 $r->post('/me/leaves', [C\MeController::class, 'requestLeave']);
 $r->post('/me/leaves/{id}/cancel', [C\MeController::class, 'cancelLeave']);
 $r->get('/me/payslips', [C\MeController::class, 'payslips']);
+$r->get('/me/permissions', [C\MeController::class, 'permissions']);
+$r->post('/me/permissions', [C\MeController::class, 'requestPermission']);
+$r->post('/me/permissions/{id}/cancel', [C\MeController::class, 'cancelPermission']);
+$r->get('/me/missions', [C\MeController::class, 'missions']);
+$r->post('/me/missions', [C\MeController::class, 'requestMission']);
+$r->post('/me/missions/{id}/cancel', [C\MeController::class, 'cancelMission']);
+$r->get('/me/documents', [C\DocumentController::class, 'mine']);
+$r->post('/me/documents', [C\DocumentController::class, 'uploadOwn']);
 $r->get('/me/fingerprint', [C\MeController::class, 'fingerprint']);
 
 // Browser fingerprint (WebAuthn) JSON API

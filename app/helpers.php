@@ -111,6 +111,30 @@ function csv_download(string $filename, array $headers, iterable $rows): never
     exit;
 }
 
+/** Sends an Excel file (falls back to CSV when the zip extension is missing). Headers are translated. */
+function excel_download(string $filename, array $headers, iterable $rows, string $sheet = 'Sheet1'): never
+{
+    excel_download_sheets($filename, [['name' => $sheet, 'headers' => $headers, 'rows' => $rows]]);
+}
+
+/** @param list<array{name:string,headers:list<string>,rows:iterable}> $sheets */
+function excel_download_sheets(string $filename, array $sheets): never
+{
+    if (!\App\Services\Xlsx::available()) {
+        csv_download(preg_replace('/\.xlsx$/', '.csv', $filename), array_map('__', $sheets[0]['headers']), $sheets[0]['rows']);
+    }
+    foreach ($sheets as &$sheet) {
+        $sheet['name'] = __($sheet['name']);
+        $sheet['headers'] = array_map('__', $sheet['headers']);
+    }
+    $data = \App\Services\Xlsx::write($sheets, Lang::current() === 'ar');
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . strlen($data));
+    echo $data;
+    exit;
+}
+
 // ---------------------------------------------------------------- request
 
 function input(string $key, mixed $default = null): mixed
@@ -322,7 +346,7 @@ function status_badge(string $status): string
     $labels = [
         'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave',
         'weekend' => 'Weekend', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
-        'not_hired' => '—', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
+        'not_hired' => '—', 'mission' => 'Mission', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
         'draft' => 'Draft', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive',
         'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed',
     ];
@@ -337,6 +361,7 @@ function source_label(string $source): string
         'webauthn' => 'Phone / laptop fingerprint',
         'kiosk'    => 'Fingerprint kiosk',
         'manual'   => 'Manual entry',
+        'import'   => 'Excel import',
     ][$source] ?? $source);
 }
 
@@ -407,4 +432,63 @@ function push_script(?string $path = null): array
         $scripts[] = $path;
     }
     return $scripts;
+}
+
+/** Approval chain as a row of chips: ✓ Team leader › ⏳ Administrative manager › HR. */
+function approval_steps(array $steps): string
+{
+    if (!$steps) {
+        return '';
+    }
+    $icons = ['approved' => '✓', 'rejected' => '✗', 'pending' => '⏳', 'waiting' => '', 'skipped' => ''];
+    $html = '<ol class="steps">';
+    foreach ($steps as $i => $s) {
+        if ($i > 0) {
+            $html .= '<li class="sep" aria-hidden="true">›</li>';
+        }
+        $title = \App\Services\Workflow::stepLabel($s);
+        if ($s['acted_at']) {
+            $title .= ' · ' . __(ucfirst($s['status'])) . ' ' . __('by') . ' ' . trim((string) ($s['acted_by_full'] ?? $s['acted_by_name'] ?? '')) . ' · ' . substr($s['acted_at'], 0, 16);
+        }
+        if ($s['note']) {
+            $title .= ' — ' . $s['note'];
+        }
+        $label = __(\App\Services\Workflow::ROLES[$s['role']] ?? $s['role']);
+        if ($s['role'] !== 'hr' && !empty($s['approver_name'])) {
+            $label .= ': ' . trim(explode(' ', trim($s['approver_name']))[0]);
+        }
+        $html .= '<li class="' . e($s['status']) . '" title="' . e($title) . '">' . e(trim($icons[$s['status']] . ' ' . $label)) . '</li>';
+    }
+    return $html . '</ol>';
+}
+
+/** Status badge plus where a pending request is waiting / who rejected it. */
+function request_status(array $request, array $steps = []): string
+{
+    $html = $request['status'] === 'pending'
+        ? '<span class="badge badge-pending">' . e(__('Pending')) . '</span>'
+        : status_badge($request['status']);
+    foreach ($steps as $s) {
+        if ($request['status'] === 'pending' && $s['status'] === 'pending') {
+            $html .= '<div class="waiting-at">' . e(__('Waiting for')) . ': <b>' . e(\App\Services\Workflow::stepLabel($s)) . '</b></div>';
+            break;
+        }
+        if ($request['status'] === 'rejected' && $s['status'] === 'rejected') {
+            $who = trim((string) ($s['acted_by_full'] ?? $s['acted_by_name'] ?? ''));
+            $html .= '<div class="waiting-at">' . e(__('Rejected by')) . ' ' . e($who ?: \App\Services\Workflow::stepLabel($s))
+                . ($s['note'] ? ' — ' . e($s['note']) : '') . '</div>';
+            break;
+        }
+    }
+    return $html;
+}
+
+function permission_kind(string $kind): string
+{
+    return __(\App\Services\RequestService::PERMISSION_KINDS[$kind] ?? $kind);
+}
+
+function file_size_label(int $bytes): string
+{
+    return $bytes >= 1048576 ? number_format($bytes / 1048576, 1) . ' MB' : max(1, (int) round($bytes / 1024)) . ' KB';
 }

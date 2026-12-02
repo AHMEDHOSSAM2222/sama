@@ -25,6 +25,7 @@ $weekend = $opts['weekend'] ?? '5,6';
 
 echo "Creating tables…\n";
 Installer::createSchema();
+Installer::migrate();
 Installer::seedDefaults($company, $weekend);
 
 if ((int) DB::val('SELECT COUNT(*) FROM users') === 0) {

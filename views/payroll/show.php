@@ -8,7 +8,7 @@
     <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this draft payroll?')) ?>"><?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button></form>
     <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/finalize')) ?>" data-confirm="<?= e(__('Finalize payroll? It will be locked and employees will see their payslips.')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= icon('check') ?> <?= e(__('Finalize')) ?></button></form>
   <?php endif; ?>
-  <a class="btn" href="<?= e(url('/payroll/' . $run['id'] . '/export')) ?>"><?= icon('download') ?> CSV</a>
+  <a class="btn" href="<?= e(url('/payroll/' . $run['id'] . '/export')) ?>"><?= icon('download') ?> Excel</a>
 </div>
 <?php if ($draft && $periodEnd >= today()): ?>
   <div class="alert alert-warn"><?= e(__('This month is not over yet — absences are only counted up to today.')) ?></div>

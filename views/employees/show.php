@@ -1,8 +1,20 @@
 <?php
 use App\Core\Auth;
+use App\Core\Settings;
 use App\Services\DeviceService;
 
-push_script('js/fingerprint.js');
+$eid = (int) $emp['id'];
+$tabUrl = static fn (string $t, array $q = []) => url('/employees/' . $eid, ['tab' => $t === 'overview' ? null : $t] + $q);
+$tabs = [
+    'overview' => __('Overview'), 'attendance' => __('Attendance'), 'leaves' => __('Leaves'), 'permissions' => __('Permissions'),
+    'missions' => __('Missions'), 'payroll' => __('Payroll'), 'documents' => __('Documents'), 'access' => __('Fingerprint & login'),
+];
+$badge = ['leaves' => $counts['leaves'], 'permissions' => $counts['permissions'], 'missions' => $counts['missions']];
+$manager = $emp['manager_name'] ?: (Settings::get('admin_manager_id') ? App\Core\DB::val("SELECT CONCAT(first_name, ' ', last_name) FROM employees WHERE id = ?", [Settings::get('admin_manager_id')]) : null);
+$self = [['id' => $eid, 'code' => $emp['code'], 'first_name' => $emp['first_name'], 'last_name' => $emp['last_name']]];
+if ($tab === 'access') {
+    push_script('js/fingerprint.js');
+}
 ?>
 <div class="toolbar">
   <div class="person">
@@ -10,13 +22,20 @@ push_script('js/fingerprint.js');
     <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?></small></div>
   </div>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/attendance/employee/' . $emp['id'])) ?>"><?= icon('calendar') ?> <?= e(__('Attendance')) ?></a>
-  <a class="btn" href="<?= e(url('/employees/' . $emp['id'] . '/edit')) ?>"><?= e(__('Edit')) ?></a>
-  <form method="post" action="<?= e(url('/employees/' . $emp['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this employee and all their attendance? This cannot be undone.')) ?>">
+  <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
+  <a class="btn" href="<?= e(url('/employees/' . $eid . '/edit')) ?>"><?= e(__('Edit')) ?></a>
+  <form method="post" action="<?= e(url('/employees/' . $eid . '/delete')) ?>" data-confirm="<?= e(__('Delete this employee and all their attendance? This cannot be undone.')) ?>">
     <?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button>
   </form>
 </div>
 
+<nav class="tabs">
+  <?php foreach ($tabs as $key => $label): ?>
+    <a href="<?= e($tabUrl($key)) ?>" class="<?= $tab === $key ? 'active' : '' ?>"><?= e($label) ?><?= !empty($badge[$key]) ? '<span class="count">' . $badge[$key] . '</span>' : '' ?><?= $key === 'documents' && $counts['documents'] ? ' <small class="muted">(' . $counts['documents'] . ')</small>' : '' ?></a>
+  <?php endforeach; ?>
+</nav>
+
+<?php if ($tab === 'overview'): ?>
 <div class="grid grid-sidebar">
   <div class="stack">
     <div class="card">
@@ -27,128 +46,241 @@ push_script('js/fingerprint.js');
           <dt><?= e(__('Phone')) ?></dt><dd><?= e($emp['phone'] ?: '—') ?></dd>
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
+          <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_id'] ? '<a href="' . e(url('/employees/' . $emp['team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' : '—' ?></dd>
+          <dt><?= e(__('Administrative manager')) ?></dt><dd><?= e($manager ?: '—') ?></dd>
         </dl>
         <dl class="dl">
           <dt><?= e(__('Shift')) ?></dt><dd><?= e($shift['name'] ?? '') ?> <small class="muted"><?= e($shift['label'] ?? '') ?></small></dd>
           <dt><?= e(__('Base salary')) ?></dt><dd><?= e(money($emp['base_salary'])) ?></dd>
           <dt><?= e(__('Allowances')) ?></dt><dd><?= e(money($emp['allowances'])) ?></dd>
           <dt><?= e(__('Device PIN')) ?></dt><dd class="mono"><?= e($emp['device_pin'] ?: '—') ?></dd>
+          <dt><?= e(__('Card number')) ?></dt><dd><?= e($emp['card_number'] ?: '—') ?></dd>
         </dl>
       </div>
     </div>
-
     <?php if ($summary): ?>
     <div class="card">
-      <div class="card-header"><h2><?= e(__('This month')) ?></h2><a class="btn btn-sm" href="<?= e(url('/attendance/employee/' . $emp['id'])) ?>"><?= e(__('Details')) ?></a></div>
+      <div class="card-header"><h2><?= e(__('This month')) ?></h2><a class="btn btn-sm" href="<?= e($tabUrl('attendance')) ?>"><?= e(__('Details')) ?></a></div>
       <div class="card-body">
         <div class="stats" style="margin:0">
           <div class="stat"><div class="stat-label"><?= e(__('Present')) ?></div><div class="stat-value"><?= $summary['present'] ?><small class="muted">/<?= $summary['scheduled'] ?></small></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Late days')) ?></div><div class="stat-value"><?= $summary['late_days'] ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Absent')) ?></div><div class="stat-value"><?= $summary['absent'] ?></div></div>
+          <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $summary['mission'] ?></div></div>
+          <div class="stat"><div class="stat-label"><?= e(__('Permissions')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['permission'])) ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['worked'])) ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Overtime')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['overtime'])) ?></div></div>
         </div>
       </div>
     </div>
     <?php endif; ?>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2><a class="btn btn-sm" href="<?= e($tabUrl('leaves')) ?>"><?= e(__('Leaves')) ?></a></div>
+    <?= render('employees/_balances', ['balances' => $balances]) ?>
+  </div>
+</div>
 
-    <div class="card">
-      <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
-      <div class="table-wrap"><table class="table-compact">
-        <thead><tr><th><?= e(__('Type')) ?></th><th class="right"><?= e(__('Entitled')) ?></th><th class="right"><?= e(__('Used')) ?></th><th class="right"><?= e(__('Pending')) ?></th><th class="right"><?= e(__('Remaining')) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($balances as $b): ?>
-          <tr><td><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></td>
-            <td class="right num"><?= $b['entitled'] === null ? '∞' : e((float) $b['entitled']) ?></td>
-            <td class="right num"><?= e((float) $b['used']) ?></td>
-            <td class="right num"><?= e((float) $b['pending']) ?></td>
-            <td class="right num"><b><?= $b['remaining'] === null ? '∞' : e((float) $b['remaining']) ?></b></td></tr>
+<?php elseif ($tab === 'attendance'): ?>
+  <?= render('attendance/employee', [
+      'month' => $month, 'emp' => $emp + ['shift' => $shift], 'days' => $days, 'total' => $summary,
+      'punches' => $punches, 'backUrl' => null, 'monthUrl' => '/employees/' . $eid, 'extraQuery' => ['tab' => 'attendance'],
+  ]) ?>
+
+<?php elseif ($tab === 'leaves'): ?>
+<div class="grid grid-sidebar">
+  <div class="card">
+    <div class="card-header"><h2><?= e(__('Leave requests')) ?></h2><button type="button" class="btn btn-primary btn-sm" data-open="leave-dialog"><?= icon('plus') ?> <?= e(__('New leave')) ?></button></div>
+    <?php if (!$leaves): ?><div class="empty-state"><?= e(__('No leave requests.')) ?></div><?php else: ?>
+    <div class="table-wrap"><table>
+      <thead><tr><th><?= e(__('Type')) ?></th><th><?= e(__('Dates')) ?></th><th class="right"><?= e(__('Days')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
+      <tbody>
+      <?php foreach ($leaves as $l): ?>
+        <tr><td><span class="dot" style="color:<?= e($l['color']) ?>"></span> <?= e($l['type_name']) ?><?= $l['reason'] ? '<br><small class="muted">' . e($l['reason']) . '</small>' : '' ?></td>
+          <td class="nowrap"><?= e(fmt_date($l['start_date'])) ?> → <?= e(fmt_date($l['end_date'])) ?></td>
+          <td class="right num"><?= e((float) $l['days']) ?></td>
+          <td><?= request_status($l, $steps[(int) $l['id']] ?? []) ?><?= approval_steps($steps[(int) $l['id']] ?? []) ?></td></tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table></div>
+    <?php endif; ?>
+  </div>
+  <div class="card">
+    <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
+    <?= render('employees/_balances', ['balances' => $balances]) ?>
+  </div>
+</div>
+<dialog id="leave-dialog">
+  <form method="post" action="<?= e(url('/leaves')) ?>">
+    <?= csrf_field() ?><input type="hidden" name="employee_id" value="<?= $eid ?>">
+    <div class="card-header"><h2><?= e(__('New leave')) ?> — <?= e(full_name($emp)) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
+    <div class="card-body form-grid">
+      <div class="field full"><label><?= e(__('Leave type')) ?></label>
+        <select name="leave_type_id" required><?php foreach ($types as $t): ?><option value="<?= (int) $t['id'] ?>"><?= e($t['name']) ?></option><?php endforeach; ?></select></div>
+      <div class="field"><label><?= e(__('From')) ?></label><input type="date" name="start_date" value="<?= e(today()) ?>" required></div>
+      <div class="field"><label><?= e(__('To')) ?></label><input type="date" name="end_date" value="<?= e(today()) ?>" required></div>
+      <div class="field full"><label><?= e(__('Reason')) ?></label><textarea name="reason" maxlength="500"></textarea></div>
+      <label class="check full"><input type="checkbox" name="approve" value="1" checked> <?= e(__('Approve immediately (skip the approval chain)')) ?></label>
+    </div>
+    <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
+  </form>
+</dialog>
+
+<?php elseif ($tab === 'permissions'): ?>
+<div class="card">
+  <div class="card-header"><h2><?= e(__('Permissions')) ?></h2>
+    <small class="muted"><?= e(__('This month')) ?>: <?= $usage['count'] ?><?= $usage['max_count'] ? '/' . $usage['max_count'] : '' ?> · <?= e(fmt_minutes($usage['minutes']) ?: '0:00') ?><?= $usage['max_minutes'] ? ' / ' . e(fmt_minutes($usage['max_minutes'])) : '' ?></small>
+    <button type="button" class="btn btn-primary btn-sm" data-open="perm-dialog"><?= icon('plus') ?> <?= e(__('New permission')) ?></button></div>
+  <?php if (!$permissions): ?><div class="empty-state"><?= e(__('No permissions.')) ?></div><?php else: ?>
+  <div class="table-wrap"><table>
+    <thead><tr><th><?= e(__('Date')) ?></th><th><?= e(__('Time')) ?></th><th><?= e(__('Type')) ?></th><th><?= e(__('Reason')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
+    <tbody>
+    <?php foreach ($permissions as $r): ?>
+      <tr><td class="nowrap"><?= e(fmt_date($r['permission_date'])) ?></td>
+        <td class="num nowrap"><?= e(substr($r['from_time'], 0, 5)) ?> → <?= e(substr($r['to_time'], 0, 5)) ?> <small class="muted">(<?= e(fmt_minutes((int) $r['minutes'])) ?>)</small></td>
+        <td><?= e(permission_kind($r['kind'])) ?></td><td><?= e($r['reason'] ?? '') ?></td>
+        <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+</div>
+<dialog id="perm-dialog">
+  <form method="post" action="<?= e(url('/permissions')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-header"><h2><?= e(__('New permission')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
+    <div class="card-body"><?= render('requests/_permission_form', ['employees' => $self, 'selected' => $eid]) ?></div>
+    <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
+  </form>
+</dialog>
+
+<?php elseif ($tab === 'missions'): ?>
+<div class="card">
+  <div class="card-header"><h2><?= e(__('Missions')) ?></h2><button type="button" class="btn btn-primary btn-sm" data-open="mission-dialog"><?= icon('plus') ?> <?= e(__('New mission')) ?></button></div>
+  <?php if (!$missions): ?><div class="empty-state"><?= e(__('No missions.')) ?></div><?php else: ?>
+  <div class="table-wrap"><table>
+    <thead><tr><th><?= e(__('Destination')) ?></th><th><?= e(__('Dates')) ?></th><th><?= e(__('Time')) ?></th><th><?= e(__('Purpose')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
+    <tbody>
+    <?php foreach ($missions as $r): ?>
+      <tr><td><b><?= e($r['destination']) ?></b></td>
+        <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? ' → ' . e(fmt_date($r['end_date'])) : '' ?></td>
+        <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
+        <td><?= e($r['purpose'] ?? '') ?></td>
+        <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+</div>
+<dialog id="mission-dialog">
+  <form method="post" action="<?= e(url('/missions')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-header"><h2><?= e(__('New mission')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
+    <div class="card-body"><?= render('requests/_mission_form', ['employees' => $self, 'selected' => $eid]) ?></div>
+    <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
+  </form>
+</dialog>
+
+<?php elseif ($tab === 'payroll'): ?>
+<div class="card">
+  <div class="card-header"><h2><?= e(__('Salary history')) ?></h2></div>
+  <?php if (!$slips): ?><div class="empty-state"><?= e(__('No payslips yet.')) ?></div><?php else: ?>
+  <div class="table-wrap"><table>
+    <thead><tr><th><?= e(__('Month')) ?></th><th><?= e(__('Status')) ?></th><th class="right"><?= e(__('Base')) ?></th><th class="right"><?= e(__('Allowances')) ?></th>
+      <th class="right"><?= e(__('Overtime')) ?></th><th class="right"><?= e(__('Bonus')) ?></th><th class="right"><?= e(__('Deductions')) ?></th><th class="right"><?= e(__('Net pay')) ?></th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($slips as $p): ?>
+      <tr><td><b><?= e($p['period']) ?></b></td><td><?= status_badge($p['run_status']) ?></td>
+        <td class="right num"><?= e(money($p['earned_base'], false)) ?></td><td class="right num"><?= e(money($p['allowances'], false)) ?></td>
+        <td class="right num"><?= e(money($p['overtime_pay'], false)) ?></td><td class="right num"><?= e(money($p['bonus'], false)) ?></td>
+        <td class="right num">−<?= e(money($p['total_deductions'], false)) ?></td><td class="right num"><b><?= e(money($p['net_pay'])) ?></b></td>
+        <td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $p['id'])) ?>"><?= icon('print') ?></a></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+</div>
+
+<?php elseif ($tab === 'documents'): ?>
+<div class="grid grid-sidebar">
+  <div class="card">
+    <div class="card-header"><h2><?= e(__('Documents')) ?></h2></div>
+    <?= render('documents/_list', ['documents' => $documents, 'canDelete' => true]) ?>
+  </div>
+  <?= render('documents/_upload', ['action' => url('/employees/' . $eid . '/documents')]) ?>
+</div>
+
+<?php elseif ($tab === 'access'): ?>
+<div class="grid grid-3">
+  <div class="card">
+    <div class="card-header"><h2><?= icon('device') ?> <?= e(__('Terminal fingerprints')) ?></h2></div>
+    <div class="card-body stack">
+      <?php if (!$templates): ?>
+        <p class="muted" style="margin:0"><?= e(__('No fingerprints stored yet. Enrol on a terminal below — the template is copied to all your terminals automatically.')) ?></p>
+      <?php else: ?>
+        <ul class="timeline">
+        <?php foreach ($templates as $t): ?>
+          <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e(DeviceService::fingerName((int) $t['finger_index'])) ?></b><br>
+            <small><?= e($t['device_name'] ?? '—') ?> · <?= e(fmt_date($t['updated_at'])) ?></small></div>
+            <form method="post" action="<?= e(url('/employees/' . $eid . '/templates/' . $t['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this fingerprint from all terminals?')) ?>">
+              <?= csrf_field() ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></li>
         <?php endforeach; ?>
-        </tbody>
-      </table></div>
-      <?php if ($leaves): ?>
-      <div class="table-wrap"><table class="table-compact">
-        <thead><tr><th><?= e(__('Leave')) ?></th><th><?= e(__('Dates')) ?></th><th><?= e(__('Days')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($leaves as $l): ?>
-          <tr><td><?= e($l['type_name']) ?></td><td class="nowrap"><?= e(fmt_date($l['start_date'])) ?> → <?= e(fmt_date($l['end_date'])) ?></td><td class="num"><?= e((float) $l['days']) ?></td><td><?= status_badge($l['status']) ?></td></tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table></div>
+        </ul>
+      <?php endif; ?>
+      <?php if ($devices && $emp['status'] === 'active'): ?>
+      <form method="post" action="<?= e(url('/employees/' . $eid . '/enroll')) ?>" class="stack" style="gap:10px">
+        <?= csrf_field() ?>
+        <div class="field"><label><?= e(__('Enrol on terminal')) ?></label>
+          <select name="device_id"><?php foreach ($devices as $d): ?><option value="<?= (int) $d['id'] ?>"><?= e($d['name']) ?></option><?php endforeach; ?></select></div>
+        <div class="field"><label><?= e(__('Finger')) ?></label>
+          <select name="finger"><?php for ($i = 0; $i < 10; $i++): ?><option value="<?= $i ?>"<?= selected($i, 6) ?>><?= e(DeviceService::fingerName($i)) ?></option><?php endfor; ?></select></div>
+        <button class="btn btn-primary"><?= icon('fingerprint') ?> <?= e(__('Start enrolment on terminal')) ?></button>
+      </form>
+      <form method="post" action="<?= e(url('/employees/' . $eid . '/sync')) ?>"><?= csrf_field() ?>
+        <button class="btn" style="width:100%"><?= icon('sync') ?> <?= e(__('Send to all terminals')) ?></button></form>
+      <?php elseif (!$devices): ?>
+        <p class="hint"><a href="<?= e(url('/devices')) ?>"><?= e(__('Connect a fingerprint terminal')) ?></a> <?= e(__('to enrol fingerprints on it.')) ?></p>
       <?php endif; ?>
     </div>
   </div>
 
-  <div class="stack">
-    <div class="card">
-      <div class="card-header"><h2><?= icon('device') ?> <?= e(__('Terminal fingerprints')) ?></h2></div>
-      <div class="card-body stack">
-        <?php if (!$templates): ?>
-          <p class="muted" style="margin:0"><?= e(__('No fingerprints stored yet. Enrol on a terminal below — the template is copied to all your terminals automatically.')) ?></p>
-        <?php else: ?>
-          <ul class="timeline">
-          <?php foreach ($templates as $t): ?>
-            <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e(DeviceService::fingerName((int) $t['finger_index'])) ?></b><br>
-              <small><?= e($t['device_name'] ?? '—') ?> · <?= e(fmt_date($t['updated_at'])) ?></small></div>
-              <form method="post" action="<?= e(url('/employees/' . $emp['id'] . '/templates/' . $t['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this fingerprint from all terminals?')) ?>">
-                <?= csrf_field() ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></li>
-          <?php endforeach; ?>
-          </ul>
-        <?php endif; ?>
-
-        <?php if ($devices && $emp['status'] === 'active'): ?>
-        <form method="post" action="<?= e(url('/employees/' . $emp['id'] . '/enroll')) ?>" class="stack" style="gap:10px">
-          <?= csrf_field() ?>
-          <div class="field"><label><?= e(__('Enrol on terminal')) ?></label>
-            <select name="device_id"><?php foreach ($devices as $d): ?><option value="<?= (int) $d['id'] ?>"><?= e($d['name']) ?></option><?php endforeach; ?></select></div>
-          <div class="field"><label><?= e(__('Finger')) ?></label>
-            <select name="finger"><?php for ($i = 0; $i < 10; $i++): ?><option value="<?= $i ?>"<?= selected($i, 6) ?>><?= e(DeviceService::fingerName($i)) ?></option><?php endfor; ?></select></div>
-          <button class="btn btn-primary"><?= icon('fingerprint') ?> <?= e(__('Start enrolment on terminal')) ?></button>
-        </form>
-        <form method="post" action="<?= e(url('/employees/' . $emp['id'] . '/sync')) ?>"><?= csrf_field() ?>
-          <button class="btn" style="width:100%"><?= icon('sync') ?> <?= e(__('Send to all terminals')) ?></button></form>
-        <?php elseif (!$devices): ?>
-          <p class="hint"><a href="<?= e(url('/devices')) ?>"><?= e(__('Connect a fingerprint terminal')) ?></a> <?= e(__('to enrol fingerprints on it.')) ?></p>
-        <?php endif; ?>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprints')) ?></h2></div>
-      <div class="card-body stack">
-        <?php if (!$passkeys): ?>
-          <p class="muted" style="margin:0"><?= e(__('None registered.')) ?></p>
-        <?php else: ?>
-          <ul class="timeline">
-          <?php foreach ($passkeys as $p): ?>
-            <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e($p['label']) ?></b><br><small><?= e(__('Added')) ?> <?= e(fmt_date($p['created_at'])) ?><?= $p['last_used_at'] ? ' · ' . e(__('last used')) . ' ' . e(fmt_date($p['last_used_at'])) : '' ?></small></div>
-              <form method="post" action="<?= e(url('/fingerprints/' . $p['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this fingerprint device?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></li>
-          <?php endforeach; ?>
-          </ul>
-        <?php endif; ?>
-        <?php if ($emp['status'] === 'active'): ?>
-          <button type="button" class="btn" data-fp-enroll data-employee-id="<?= (int) $emp['id'] ?>"><?= icon('plus') ?> <?= e(__('Enrol on this device (kiosk)')) ?></button>
-          <div class="punch-result" data-fp-result></div>
-          <p class="hint" style="margin:0"><?= e(__('Use this on the kiosk tablet/laptop: the employee touches its fingerprint sensor once to register.')) ?></p>
-        <?php endif; ?>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h2><?= icon('user') ?> <?= e(__('Login account')) ?></h2></div>
-      <form class="card-body stack" method="post" action="<?= e(url('/employees/' . $emp['id'] . '/account')) ?>" style="gap:10px">
-        <?= csrf_field() ?>
-        <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= e($user['username'] ?? '') ?>" autocomplete="off" required></div>
-        <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
-        <div class="field"><label><?= e(__('Role')) ?></label>
-          <select name="role">
-            <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(__('Employee')) ?></option>
-            <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(__('Hr')) ?></option>
-            <?php if (Auth::is('admin')): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(__('Admin')) ?></option><?php endif; ?>
-          </select></div>
-        <?php if ($user): ?><label class="check"><input type="checkbox" name="active" value="1"<?= checked($user['active']) ?>> <?= e(__('Account active')) ?></label><?php endif; ?>
-        <button class="btn btn-primary"><?= e($user ? __('Update login') : __('Create login')) ?></button>
-      </form>
+  <div class="card">
+    <div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprints')) ?></h2></div>
+    <div class="card-body stack">
+      <?php if (!$passkeys): ?>
+        <p class="muted" style="margin:0"><?= e(__('None registered.')) ?></p>
+      <?php else: ?>
+        <ul class="timeline">
+        <?php foreach ($passkeys as $p): ?>
+          <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e($p['label']) ?></b><br><small><?= e(__('Added')) ?> <?= e(fmt_date($p['created_at'])) ?><?= $p['last_used_at'] ? ' · ' . e(__('last used')) . ' ' . e(fmt_date($p['last_used_at'])) : '' ?></small></div>
+            <form method="post" action="<?= e(url('/fingerprints/' . $p['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this fingerprint device?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></li>
+        <?php endforeach; ?>
+        </ul>
+      <?php endif; ?>
+      <?php if ($emp['status'] === 'active'): ?>
+        <button type="button" class="btn" data-fp-enroll data-employee-id="<?= $eid ?>"><?= icon('plus') ?> <?= e(__('Enrol on this device (kiosk)')) ?></button>
+        <div class="punch-result" data-fp-result></div>
+        <p class="hint" style="margin:0"><?= e(__('Use this on the kiosk tablet/laptop: the employee touches its fingerprint sensor once to register.')) ?></p>
+      <?php endif; ?>
     </div>
   </div>
+
+  <div class="card">
+    <div class="card-header"><h2><?= icon('user') ?> <?= e(__('Login account')) ?></h2></div>
+    <form class="card-body stack" method="post" action="<?= e(url('/employees/' . $eid . '/account')) ?>" style="gap:10px">
+      <?= csrf_field() ?>
+      <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= e($user['username'] ?? '') ?>" autocomplete="off" required></div>
+      <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
+      <div class="field"><label><?= e(__('Role')) ?></label>
+        <select name="role">
+          <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(__('Employee')) ?></option>
+          <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(__('Hr')) ?></option>
+          <?php if (Auth::is('admin')): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(__('Admin')) ?></option><?php endif; ?>
+        </select></div>
+      <?php if ($user): ?><label class="check"><input type="checkbox" name="active" value="1"<?= checked($user['active']) ?>> <?= e(__('Account active')) ?></label><?php endif; ?>
+      <button class="btn btn-primary"><?= e($user ? __('Update login') : __('Create login')) ?></button>
+      <p class="hint" style="margin:0"><?= e(__('Team leaders and managers need a login to approve requests.')) ?></p>
+    </form>
+  </div>
 </div>
+<?php endif; ?>

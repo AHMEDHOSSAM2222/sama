@@ -6,7 +6,8 @@
         <thead><tr><th><?= e(__('Type')) ?></th><th class="right"><?= e(__('Entitled')) ?></th><th class="right"><?= e(__('Used')) ?></th><th class="right"><?= e(__('Pending')) ?></th><th class="right"><?= e(__('Remaining')) ?></th></tr></thead>
         <tbody>
         <?php foreach ($balances as $b): ?>
-          <tr><td><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></td>
+          <tr><td><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?>
+            <?php if ($b['locked']): ?><br><span class="lock-note"><?= e(__('Available from :date', [':date' => fmt_date($b['available_from'])])) ?></span><?php endif; ?></td>
             <td class="right num"><?= $b['entitled'] === null ? '∞' : e((float) $b['entitled']) ?></td><td class="right num"><?= e((float) $b['used']) ?></td>
             <td class="right num"><?= e((float) $b['pending']) ?></td><td class="right num"><b><?= $b['remaining'] === null ? '∞' : e((float) $b['remaining']) ?></b></td></tr>
         <?php endforeach; ?>
@@ -23,7 +24,7 @@
           <tr><td><span class="dot" style="color:<?= e($r['color']) ?>"></span> <?= e($r['type_name']) ?></td>
             <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></td>
             <td class="right num"><?= e((float) $r['days']) ?></td>
-            <td><?= status_badge($r['status']) ?><?= $r['review_note'] ? '<br><small class="muted">' . e($r['review_note']) . '</small>' : '' ?></td>
+            <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
             <td class="actions"><?php if ($r['status'] === 'pending'): ?><form method="post" action="<?= e(url('/me/leaves/' . $r['id'] . '/cancel')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Cancel')) ?></button></form><?php endif; ?></td></tr>
         <?php endforeach; ?>
         </tbody>
@@ -41,6 +42,7 @@
       <div class="field"><label><?= e(__('Reason')) ?></label><textarea name="reason" maxlength="500"></textarea></div>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
       <p class="hint" style="margin:0"><?= e(__('Weekends and public holidays are not counted.')) ?></p>
+      <p class="hint" style="margin:0"><?= e(__('Your request goes to your team leader, then the administrative manager, then HR. You can see where it is waiting in the list.')) ?></p>
     </div>
   </form>
 </div>

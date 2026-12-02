@@ -35,6 +35,10 @@ $isNew = !isset($emp['id']);
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
             <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
           </select><?= $err('shift_id') ?></div>
+        <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('first approver of requests')) ?></span></label>
+          <select name="team_leader_id"><option value="">—</option>
+            <?php foreach ($leaders as $l): ?><option value="<?= (int) $l['id'] ?>"<?= selected($emp['team_leader_id'] ?? '', $l['id']) ?>><?= e(full_name($l)) ?> (<?= e($l['code']) ?>)</option><?php endforeach; ?>
+          </select><?= $err('team_leader_id') ?></div>
         <div class="<?= $cls('hire_date') ?>"><label><?= e(__('Hire date')) ?></label><input type="date" name="hire_date" value="<?= $v('hire_date') ?>"><?= $err('hire_date') ?></div>
         <div class="<?= $cls('base_salary') ?>"><label><?= e(__('Monthly base salary')) ?></label><input type="number" name="base_salary" step="0.01" min="0" value="<?= $v('base_salary') ?>"><?= $err('base_salary') ?></div>
         <div class="<?= $cls('allowances') ?>"><label><?= e(__('Monthly allowances')) ?></label><input type="number" name="allowances" step="0.01" min="0" value="<?= $v('allowances') ?>"><?= $err('allowances') ?></div>

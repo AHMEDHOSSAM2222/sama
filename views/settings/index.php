@@ -24,6 +24,20 @@
     </div>
 
     <div class="stack">
+      <div class="card"><div class="card-header"><h2><?= icon('check') ?> <?= e(__('Approval chain')) ?></h2></div>
+        <div class="card-body stack" style="gap:12px">
+          <p class="hint" style="margin:0"><?= e(__('Leaves, permissions and missions are approved in this order. Steps without a person are skipped automatically.')) ?></p>
+          <label class="check"><input type="checkbox" name="approval_team_leader" value="1"<?= $chk('approval_team_leader') ?>> <span>1. <?= e(__('Team leader (set on each employee)')) ?></span></label>
+          <label class="check"><input type="checkbox" name="approval_manager" value="1"<?= $chk('approval_manager') ?>> <span>2. <?= e(__('Administrative manager (set on each department)')) ?></span></label>
+          <div class="field"><label><?= e(__('Company-wide administrative manager')) ?> <span class="hint"><?= e(__('used for departments without a manager')) ?></span></label>
+            <select name="admin_manager_id"><option value="">—</option><?php foreach ($employees as $emp): ?><option value="<?= (int) $emp['id'] ?>"<?= selected($s['admin_manager_id'], $emp['id']) ?>><?= e(full_name($emp)) ?> (<?= e($emp['code']) ?>)</option><?php endforeach; ?></select></div>
+          <label class="check"><input type="checkbox" name="approval_hr" value="1"<?= $chk('approval_hr') ?>> <span>3. <?= e(__('HR (final approval)')) ?></span></label>
+          <div class="form-grid">
+            <div class="field"><label><?= e(__('Max permissions per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_per_month" value="<?= e($s['permission_max_per_month']) ?>" min="0" max="31"></div>
+            <div class="field"><label><?= e(__('Max permission hours per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_hours_month" value="<?= e($s['permission_max_hours_month']) ?>" min="0" max="200" step="0.5"></div>
+          </div>
+        </div></div>
+
       <div class="card"><div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprint')) ?></h2></div>
         <div class="card-body stack" style="gap:12px">
           <?php if (!$secure): ?><div class="alert alert-warn" style="margin:0"><?= e(__('Browser fingerprint needs HTTPS. It works on http://localhost for testing, but other devices must open the site over https://.')) ?></div><?php endif; ?>

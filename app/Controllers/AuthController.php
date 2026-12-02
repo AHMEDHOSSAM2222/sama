@@ -42,6 +42,7 @@ final class AuthController
             redirect('/login');
         }
         Installer::createSchema();
+        Installer::migrate();
         Installer::seedDefaults($company, $weekend);
         Auth::login(Installer::createAdmin($username, $password));
         flash('success', __('Welcome! Add your departments, shifts and employees to get started.'));

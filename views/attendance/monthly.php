@@ -1,5 +1,5 @@
 <?= render('attendance/_tabs', ['active' => 'monthly']) ?>
-<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'weekend' => '', 'pending' => '', 'upcoming' => '', 'not_hired' => '']; ?>
+<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'mission' => 'M', 'weekend' => '', 'pending' => '', 'upcoming' => '', 'not_hired' => '']; ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance/monthly')) ?>">
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>
   <select name="department_id" data-autosubmit>
@@ -7,7 +7,7 @@
     <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($filters['department_id'], $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
   </select>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/attendance/monthly', ['month' => $month, 'export' => 'csv'] + $filters)) ?>"><?= icon('download') ?> CSV</a>
+  <a class="btn" href="<?= e(url('/attendance/monthly', ['month' => $month, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
 <div class="card" style="margin-bottom:16px">
@@ -38,7 +38,7 @@
   <div class="card-header"><h2><?= e(__('Day by day')) ?></h2>
     <div class="legend" style="margin:0">
       <span><i class="heat heat-present">P</i><?= e(__('Present')) ?></span><span><i class="heat heat-late">L</i><?= e(__('Late')) ?></span>
-      <span><i class="heat heat-absent">A</i><?= e(__('Absent')) ?></span><span><i class="heat heat-leave">V</i><?= e(__('Leave')) ?></span><span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span>
+      <span><i class="heat heat-absent">A</i><?= e(__('Absent')) ?></span><span><i class="heat heat-leave">V</i><?= e(__('Leave')) ?></span><span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span><span><i class="heat heat-mission">M</i><?= e(__('Mission')) ?></span>
     </div>
   </div>
   <div class="table-wrap"><table class="monthly-grid">

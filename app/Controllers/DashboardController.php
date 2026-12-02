@@ -57,12 +57,8 @@ final class DashboardController
             'week'     => $week,
             'punches'  => $this->recentPunches(),
             'devices'  => DB::all('SELECT * FROM devices ORDER BY approved DESC, name'),
-            'pending'  => DB::all(
-                "SELECT lr.*, e.first_name, e.last_name, lt.name AS type_name, lt.color
-                   FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id
-                   JOIN leave_types lt ON lt.id = lr.leave_type_id
-                  WHERE lr.status = 'pending' ORDER BY lr.created_at LIMIT 6"
-            ),
+            'requests' => array_slice(\App\Services\Workflow::inbox($user)['mine'], 0, 6),
+            'pendingTotal' => (int) DB::val("SELECT COUNT(*) FROM approval_steps WHERE status = 'pending'"),
             'absentees' => array_values(array_filter(
                 array_map(static fn ($r) => $r['employee'] + ['day' => $r['days'][$today]], $data),
                 static fn ($e) => $e['day']['status'] === 'absent'

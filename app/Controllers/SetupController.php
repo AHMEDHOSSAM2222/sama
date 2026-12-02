@@ -15,10 +15,13 @@ final class SetupController
         view('setup/departments', [
             'title' => __('Departments'),
             'departments' => DB::all(
-                "SELECT d.*, COUNT(e.id) AS employees FROM departments d
+                "SELECT d.*, COUNT(e.id) AS employees, CONCAT(m.first_name, ' ', m.last_name) AS manager_name
+                   FROM departments d
                    LEFT JOIN employees e ON e.department_id = d.id AND e.status = 'active'
+                   LEFT JOIN employees m ON m.id = d.manager_id
                   GROUP BY d.id ORDER BY d.name"
             ),
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
         ]);
     }
 
@@ -30,8 +33,10 @@ final class SetupController
             flash('error', __('Name is required.'));
             redirect('/departments');
         }
+        $manager = input_int('manager_id');
+        $data = ['name' => $name, 'manager_id' => $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? $manager : null];
         try {
-            $id ? DB::update('departments', ['name' => $name], 'id = ?', [(int) $id]) : DB::insert('departments', ['name' => $name]);
+            $id ? DB::update('departments', $data, 'id = ?', [(int) $id]) : DB::insert('departments', $data);
             flash('success', __('Department saved.'));
         } catch (\PDOException) {
             flash('error', __('A department with this name already exists.'));
@@ -102,7 +107,15 @@ final class SetupController
         view('setup/holidays', [
             'title' => __('Public holidays'),
             'year' => $year,
-            'holidays' => DB::all('SELECT * FROM holidays WHERE YEAR(holiday_date) = ? ORDER BY holiday_date', [$year]),
+            'holidays' => DB::all(
+                "SELECT h.*, GROUP_CONCAT(hd.department_id) AS working_ids, GROUP_CONCAT(d.name ORDER BY d.name SEPARATOR ', ') AS working_names
+                   FROM holidays h
+                   LEFT JOIN holiday_departments hd ON hd.holiday_id = h.id
+                   LEFT JOIN departments d ON d.id = hd.department_id
+                  WHERE YEAR(h.holiday_date) = ? GROUP BY h.id ORDER BY h.holiday_date",
+                [$year]
+            ),
+            'departments' => DB::all('SELECT id, name FROM departments ORDER BY name'),
         ]);
     }
 
@@ -116,11 +129,49 @@ final class SetupController
             flash('error', __('Enter a name and a valid date range (max 31 days).'));
             back('/holidays');
         }
-        foreach (date_range($from, $to) as $d) {
-            DB::run('INSERT INTO holidays (holiday_date, name) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)', [$d, $name]);
-        }
+        $working = $this->workingDepartments();
+        DB::tx(function () use ($from, $to, $name, $working): void {
+            foreach (date_range($from, $to) as $d) {
+                DB::run('INSERT INTO holidays (holiday_date, name) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)', [$d, $name]);
+                $this->setWorking((int) DB::val('SELECT id FROM holidays WHERE holiday_date = ?', [$d]), $working);
+            }
+        });
         flash('success', __('Holiday saved.'));
         redirect('/holidays', ['year' => substr($from, 0, 4)]);
+    }
+
+    /** Edit a holiday's name and the departments that work normally on it. */
+    public function updateHoliday(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $holiday = DB::one('SELECT * FROM holidays WHERE id = ?', [(int) $id]);
+        $name = mb_substr((string) input('name', ''), 0, 120);
+        if (!$holiday || $name === '') {
+            flash('error', __('Name is required.'));
+            back('/holidays');
+        }
+        DB::update('holidays', ['name' => $name], 'id = ?', [$holiday['id']]);
+        $this->setWorking((int) $holiday['id'], $this->workingDepartments());
+        flash('success', __('Holiday saved.'));
+        redirect('/holidays', ['year' => substr($holiday['holiday_date'], 0, 4)]);
+    }
+
+    /** @return list<int> */
+    private function workingDepartments(): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['working_departments'] ?? [])))));
+        if (!$ids) {
+            return [];
+        }
+        return array_map('intval', array_column(DB::all('SELECT id FROM departments WHERE id IN (' . DB::in($ids) . ')', $ids), 'id'));
+    }
+
+    private function setWorking(int $holidayId, array $departmentIds): void
+    {
+        DB::run('DELETE FROM holiday_departments WHERE holiday_id = ?', [$holidayId]);
+        foreach ($departmentIds as $dept) {
+            DB::insert('holiday_departments', ['holiday_id' => $holidayId, 'department_id' => $dept]);
+        }
     }
 
     public function deleteHoliday(string $id): void

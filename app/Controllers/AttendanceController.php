@@ -24,8 +24,8 @@ final class AttendanceController
         if ($status !== '') {
             $rows = array_values(array_filter($rows, static fn ($r) => $r['day']['status'] === $status));
         }
-        if (input('export') === 'csv') {
-            csv_download("attendance-$date.csv",
+        if (input('export')) {
+            excel_download("attendance-$date.xlsx",
                 ['Code', 'Employee', 'Department', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['shift']['label'],
@@ -76,8 +76,8 @@ final class AttendanceController
               ORDER BY a.punch_time DESC, a.id DESC LIMIT 2000',
             $params
         );
-        if (input('export') === 'csv') {
-            csv_download("punches-$from-$to.csv", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
+        if (input('export')) {
+            excel_download("punches-$from-$to.xlsx", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
                 array_map(static fn ($l) => [$l['punch_time'], $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
         }
         view('attendance/logs', [
@@ -130,8 +130,8 @@ final class AttendanceController
         foreach (AttendanceEngine::compute($from, $to, ['department_id' => $dept]) as $row) {
             $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
         }
-        if (input('export') === 'csv') {
-            csv_download("attendance-$month.csv",
+        if (input('export')) {
+            excel_download("attendance-$month.xlsx",
                 ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'],

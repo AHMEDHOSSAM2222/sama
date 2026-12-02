@@ -23,7 +23,7 @@
         <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></td>
         <td class="right num"><?= e((float) $r['days']) ?></td>
         <td><?= e($r['reason'] ?? '') ?><?= $r['review_note'] ? '<br><small class="muted">' . e($r['review_note']) . '</small>' : '' ?></td>
-        <td><?= status_badge($r['status']) ?><?= $r['reviewer'] ? '<br><small class="muted">' . e($r['reviewer']) . '</small>' : '' ?></td>
+        <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
         <td class="actions">
           <?php if ($r['status'] === 'pending'): ?>
             <form method="post" action="<?= e(url('/leaves/' . $r['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-sm"><?= icon('check') ?> <?= e(__('Approve')) ?></button></form>
@@ -49,7 +49,7 @@
       <div class="field"><label><?= e(__('From')) ?></label><input type="date" name="start_date" value="<?= e(today()) ?>" required></div>
       <div class="field"><label><?= e(__('To')) ?></label><input type="date" name="end_date" value="<?= e(today()) ?>" required></div>
       <div class="field full"><label><?= e(__('Reason')) ?></label><textarea name="reason" maxlength="500"></textarea></div>
-      <label class="check full"><input type="checkbox" name="approve" value="1" checked> <?= e(__('Approve immediately')) ?></label>
+      <label class="check full"><input type="checkbox" name="approve" value="1" checked> <?= e(__('Approve immediately (skip the approval chain)')) ?></label>
     </div>
     <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
   </form>

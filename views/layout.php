@@ -6,10 +6,17 @@ use App\Core\Settings;
 $u = Auth::user();
 $staff = Auth::isStaff();
 $current = '/' . trim(substr(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), strlen(App\Core\App::basePath())), '/');
-$nav = static function (string $href, string $label, string $icon, bool $exact = false) use ($current): string {
+$nav = static function (string $href, string $label, string $icon, bool $exact = false, int $badge = 0) use ($current): string {
     $active = $exact ? $current === $href : ($current === $href || str_starts_with($current, rtrim($href, '/') . '/'));
-    return '<a href="' . e(url($href)) . '" class="nav-link' . ($active ? ' active' : '') . '">' . icon($icon) . '<span>' . e(__($label)) . '</span></a>';
+    return '<a href="' . e(url($href)) . '" class="nav-link' . ($active ? ' active' : '') . '">' . icon($icon) . '<span>' . e(__($label)) . '</span>'
+        . ($badge > 0 ? '<span class="nav-badge">' . $badge . '</span>' : '') . '</a>';
 };
+$approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
+$isApprover = $u && $u['employee_id'] && (
+    (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
+    || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
+    || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? LIMIT 1', [$u['employee_id']])
+);
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
 <!doctype html>
@@ -35,9 +42,14 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/', 'Dashboard', 'dashboard', true) ?>
         <?= $nav('/employees', 'Employees', 'users') ?>
         <?= $nav('/attendance', 'Attendance', 'clock') ?>
-        <?= $nav('/leaves', 'Leaves', 'leave') ?>
+        <?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?>
         <?= $nav('/payroll', 'Payroll', 'money') ?>
         <?= $nav('/devices', 'Fingerprint terminals', 'device') ?>
+        <?= $nav('/import', 'Import from Excel', 'download') ?>
+        <div class="nav-section"><?= e(__('Requests')) ?></div>
+        <?= $nav('/leaves', 'Leaves', 'leave') ?>
+        <?= $nav('/permissions', 'Permissions', 'clock') ?>
+        <?= $nav('/missions', 'Missions', 'globe') ?>
         <div class="nav-section"><?= e(__('Organization')) ?></div>
         <?= $nav('/departments', 'Departments', 'building') ?>
         <?= $nav('/shifts', 'Shifts', 'clock') ?>
@@ -51,9 +63,13 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($u && $u['employee_id']): ?>
         <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
+        <?php if (!$staff && ($isApprover || $approvalCount)): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
         <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
         <?= $nav('/me/leaves', 'My leaves', 'leave') ?>
+        <?= $nav('/me/permissions', 'My permissions', 'clock') ?>
+        <?= $nav('/me/missions', 'My missions', 'globe') ?>
         <?= $nav('/me/payslips', 'My payslips', 'money') ?>
+        <?= $nav('/me/documents', 'My documents', 'print') ?>
         <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
       <?php endif; ?>
     </nav>

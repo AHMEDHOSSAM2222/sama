@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Services\LeaveService;
+use App\Services\Workflow;
 
 final class LeaveController
 {
@@ -19,18 +20,20 @@ final class LeaveController
             $where = 'lr.status = ?';
             $params[] = $status;
         }
-        view('leaves/index', [
-            'title' => __('Leave requests'),
-            'status' => $status,
-            'requests' => DB::all(
+        $requests = DB::all(
                 "SELECT lr.*, e.code, e.first_name, e.last_name, lt.name AS type_name, lt.color, lt.paid, u.username AS reviewer
                    FROM leave_requests lr
                    JOIN employees e ON e.id = lr.employee_id
                    JOIN leave_types lt ON lt.id = lr.leave_type_id
                    LEFT JOIN users u ON u.id = lr.reviewed_by
                   WHERE $where ORDER BY lr.start_date DESC LIMIT 500",
-                $params
-            ),
+            $params
+        );
+        view('leaves/index', [
+            'title' => __('Leave requests'),
+            'status' => $status,
+            'requests' => $requests,
+            'steps' => Workflow::steps('leave', array_map('intval', array_column($requests, 'id'))),
             'counts' => array_column(DB::all('SELECT status, COUNT(*) AS n FROM leave_requests GROUP BY status'), 'n', 'status'),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
             'types' => DB::all('SELECT * FROM leave_types ORDER BY name'),
@@ -70,13 +73,12 @@ final class LeaveController
     private function review(int $id, string $status): never
     {
         $user = Auth::requireRole('admin', 'hr');
-        $n = DB::update('leave_requests', [
-            'status' => $status,
-            'reviewed_by' => $user['id'],
-            'reviewed_at' => now(),
-            'review_note' => mb_substr((string) input('note', ''), 0, 255) ?: null,
-        ], "id = ? AND status = 'pending'", [$id]);
-        flash($n ? 'success' : 'error', $n ? __('Request :status.', [':status' => __($status)]) : __('This request was already reviewed.'));
+        try {
+            $result = Workflow::act('leave', $id, $user, $status === 'approved', (string) input('note', ''));
+            flash('success', $result === 'pending' ? __('Approved — sent to the next step.') : __('Request :status.', [':status' => __($result)]));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
         back('/leaves');
     }
 
@@ -115,6 +117,7 @@ final class LeaveController
             'name' => mb_substr($name, 0, 80),
             'days_per_year' => $days === '' ? null : $days,
             'paid' => input('paid') ? 1 : 0,
+            'waiting_months' => max(0, min(24, (int) input_int('waiting_months'))),
             'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $color) ? $color : '#2563eb',
         ];
         try {

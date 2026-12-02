@@ -7,12 +7,17 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\AttendanceEngine;
 use App\Services\DeviceService;
+use App\Services\DocumentService;
 use App\Services\LeaveService;
+use App\Services\RequestService;
+use App\Services\Workflow;
 
 final class EmployeeController
 {
     private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'job_title',
-        'department_id', 'shift_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
+        'department_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
+
+    public const TABS = ['overview', 'attendance', 'leaves', 'permissions', 'missions', 'payroll', 'documents', 'access'];
 
     public function index(): void
     {
@@ -47,8 +52,8 @@ final class EmployeeController
               ORDER BY e.first_name, e.last_name',
             $params
         );
-        if (input('export') === 'csv') {
-            csv_download('employees.csv',
+        if (input('export')) {
+            excel_download('employees.xlsx',
                 ['Code', 'First name', 'Last name', 'Email', 'Phone', 'Job title', 'Department', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
                 array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['job_title'],
                     $e['department'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
@@ -96,21 +101,135 @@ final class EmployeeController
     {
         Auth::requireRole('admin', 'hr');
         $emp = $this->find((int) $id);
-        $month = date('Y-m');
+        $eid = (int) $emp['id'];
+        $tab = in_array(input('tab'), self::TABS, true) ? (string) input('tab') : 'overview';
+        $month = valid_month(input('month')) ? (string) input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
-        $att = AttendanceEngine::compute($from, $to, ['employee_id' => $emp['id']]);
-        view('employees/show', [
-            'title'     => full_name($emp),
-            'emp'       => $emp,
-            'user'      => DB::one('SELECT * FROM users WHERE employee_id = ?', [$emp['id']]),
-            'passkeys'  => DB::all('SELECT * FROM webauthn_credentials WHERE employee_id = ? ORDER BY created_at', [$emp['id']]),
-            'templates' => DB::all('SELECT t.*, d.name AS device_name FROM fingerprint_templates t LEFT JOIN devices d ON d.id = t.source_device_id WHERE t.employee_id = ? ORDER BY finger_index', [$emp['id']]),
-            'devices'   => DB::all('SELECT * FROM devices WHERE approved = 1 ORDER BY name'),
-            'summary'   => isset($att[$emp['id']]) ? AttendanceEngine::summarize($att[$emp['id']]['days']) : null,
-            'shift'     => $att[$emp['id']]['employee']['shift'] ?? null,
-            'balances'  => LeaveService::balances((int) $emp['id'], (int) date('Y')),
-            'leaves'    => DB::all('SELECT lr.*, lt.name AS type_name, lt.color FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id WHERE lr.employee_id = ? ORDER BY lr.start_date DESC LIMIT 10', [$emp['id']]),
+        $att = AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid] ?? null;
+        $data = [
+            'title'    => full_name($emp),
+            'emp'      => $emp,
+            'tab'      => $tab,
+            'month'    => $month,
+            'days'     => $att['days'] ?? [],
+            'summary'  => $att ? AttendanceEngine::summarize($att['days']) : null,
+            'shift'    => $att['employee']['shift'] ?? null,
+            'balances' => LeaveService::balances($eid, (int) date('Y')),
+            'counts'   => [
+                'leaves' => (int) DB::val("SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$eid]),
+                'permissions' => (int) DB::val("SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND status = 'pending'", [$eid]),
+                'missions' => (int) DB::val("SELECT COUNT(*) FROM missions WHERE employee_id = ? AND status = 'pending'", [$eid]),
+                'documents' => (int) DB::val('SELECT COUNT(*) FROM employee_documents WHERE employee_id = ?', [$eid]),
+            ],
+        ];
+        switch ($tab) {
+            case 'attendance':
+                $data['punches'] = AttendanceController::punchesByDay($eid, $from, $to);
+                break;
+            case 'leaves':
+                $data['leaves'] = $this->leaves($eid);
+                $data['steps'] = Workflow::steps('leave', array_map('intval', array_column($data['leaves'], 'id')));
+                $data['types'] = DB::all('SELECT * FROM leave_types ORDER BY name');
+                break;
+            case 'permissions':
+                $data['permissions'] = DB::all('SELECT * FROM permission_requests WHERE employee_id = ? ORDER BY permission_date DESC, from_time DESC', [$eid]);
+                $data['steps'] = Workflow::steps('permission', array_map('intval', array_column($data['permissions'], 'id')));
+                $data['usage'] = RequestService::monthUsage($eid, date('Y-m'));
+                break;
+            case 'missions':
+                $data['missions'] = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$eid]);
+                $data['steps'] = Workflow::steps('mission', array_map('intval', array_column($data['missions'], 'id')));
+                break;
+            case 'payroll':
+                $data['slips'] = $this->payslips($eid);
+                break;
+            case 'documents':
+                $data['documents'] = DB::all('SELECT d.*, u.username FROM employee_documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.employee_id = ? ORDER BY d.created_at DESC', [$eid]);
+                break;
+            case 'access':
+                $data['user'] = DB::one('SELECT * FROM users WHERE employee_id = ?', [$eid]);
+                $data['passkeys'] = DB::all('SELECT * FROM webauthn_credentials WHERE employee_id = ? ORDER BY created_at', [$eid]);
+                $data['templates'] = DB::all('SELECT t.*, d.name AS device_name FROM fingerprint_templates t LEFT JOIN devices d ON d.id = t.source_device_id WHERE t.employee_id = ? ORDER BY finger_index', [$eid]);
+                $data['devices'] = DB::all('SELECT * FROM devices WHERE approved = 1 ORDER BY name');
+                break;
+        }
+        view('employees/show', $data);
+    }
+
+    /** The whole employee file as one Excel workbook (profile, attendance, leaves, permissions, missions, payroll, documents). */
+    public function export(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $emp = $this->find((int) $id);
+        $eid = (int) $emp['id'];
+        $year = (int) (input_int('year') ?? date('Y'));
+        $from = max("$year-01-01", (string) ($emp['hire_date'] ?: "$year-01-01"));
+        $to = min("$year-12-31", today());
+        $days = $from <= $to ? (AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid]['days'] ?? []) : [];
+        $statusText = static fn (string $s) => __(['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'weekend' => 'Weekend',
+            'holiday' => 'Holiday', 'mission' => 'Mission', 'pending' => 'Not yet'][$s] ?? $s);
+        $stepText = static function (array $request, array $steps): string {
+            foreach ($steps as $st) {
+                if ($st['status'] === 'pending') {
+                    return __('Waiting for') . ': ' . Workflow::stepLabel($st);
+                }
+            }
+            return '';
+        };
+
+        $leaves = $this->leaves($eid);
+        $leaveSteps = Workflow::steps('leave', array_map('intval', array_column($leaves, 'id')));
+        $perms = DB::all('SELECT * FROM permission_requests WHERE employee_id = ? ORDER BY permission_date DESC', [$eid]);
+        $permSteps = Workflow::steps('permission', array_map('intval', array_column($perms, 'id')));
+        $missions = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$eid]);
+        $missionSteps = Workflow::steps('mission', array_map('intval', array_column($missions, 'id')));
+
+        excel_download_sheets('employee-' . preg_replace('/[^A-Za-z0-9_-]/', '', $emp['code']) . "-$year.xlsx", [
+            ['name' => 'Profile', 'headers' => ['Field', 'Value'], 'rows' => [
+                [__('Employee code'), $emp['code']], [__('Name'), full_name($emp)], [__('Job title'), $emp['job_title']],
+                [__('Department'), $emp['department']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
+                [__('Hire date'), $emp['hire_date']], [__('Base salary'), $emp['base_salary']], [__('Allowances'), $emp['allowances']],
+                [__('Phone'), $emp['phone']], [__('Email'), $emp['email']], [__('National ID'), $emp['national_id']],
+                [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
+            ]],
+            ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Note'],
+                'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), $d['in'] ? fmt_time($d['in']) : '',
+                    $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'],
+                    $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
+            ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
+                'rows' => array_map(static fn ($b) => [$b['type']['name'], $b['entitled'] ?? __('Unlimited'), $b['used'], $b['pending'], $b['remaining'] ?? '', $b['available_from'] ?? ''], LeaveService::balances($eid, $year))],
+            ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],
+                'rows' => array_map(static fn ($l) => [$l['type_name'], $l['start_date'], $l['end_date'], (float) $l['days'], $l['reason'], __(ucfirst($l['status'])), $stepText($l, $leaveSteps[(int) $l['id']] ?? [])], $leaves)],
+            ['name' => 'Permissions', 'headers' => ['Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status', 'Approval'],
+                'rows' => array_map(static fn ($p) => [$p['permission_date'], substr($p['from_time'], 0, 5), substr($p['to_time'], 0, 5), (int) $p['minutes'],
+                    __(RequestService::PERMISSION_KINDS[$p['kind']]), $p['reason'], __(ucfirst($p['status'])), $stepText($p, $permSteps[(int) $p['id']] ?? [])], $perms)],
+            ['name' => 'Missions', 'headers' => ['From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status', 'Approval'],
+                'rows' => array_map(static fn ($m) => [$m['start_date'], $m['end_date'], $m['from_time'] ? substr($m['from_time'], 0, 5) : '', $m['to_time'] ? substr($m['to_time'], 0, 5) : '',
+                    $m['destination'], $m['purpose'], __(ucfirst($m['status'])), $stepText($m, $missionSteps[(int) $m['id']] ?? [])], $missions)],
+            ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
+                'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))],
+            ['name' => 'Documents', 'headers' => ['Title', 'Category', 'File', 'Uploaded', 'Expires'],
+                'rows' => array_map(static fn ($d) => [$d['title'], $d['category'] ? __($d['category']) : '', $d['original_name'], substr($d['created_at'], 0, 10), $d['expires_on']],
+                    DB::all('SELECT * FROM employee_documents WHERE employee_id = ? ORDER BY created_at DESC', [$eid]))],
         ]);
+    }
+
+    private function leaves(int $eid): array
+    {
+        return DB::all(
+            'SELECT lr.*, lt.name AS type_name, lt.color, lt.paid FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id
+              WHERE lr.employee_id = ? ORDER BY lr.start_date DESC',
+            [$eid]
+        );
+    }
+
+    private function payslips(int $eid): array
+    {
+        return DB::all(
+            'SELECT p.*, r.period, r.status AS run_status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id
+              WHERE p.employee_id = ? ORDER BY r.period DESC',
+            [$eid]
+        );
     }
 
     public function edit(string $id): void
@@ -146,6 +265,7 @@ final class EmployeeController
             flash('error', __('This employee has payroll history. Set the status to Inactive instead of deleting.'));
             redirect('/employees/' . $id);
         }
+        DocumentService::deleteAllFor((int) $emp['id']);
         DB::run('DELETE FROM employees WHERE id = ?', [$emp['id']]);
         if ($emp['device_pin']) {
             DeviceService::syncEmployee(['device_pin' => $emp['device_pin'], 'status' => 'inactive']);
@@ -163,7 +283,7 @@ final class EmployeeController
         $login = $this->loginInput($errors, $user, true);
         if ($errors) {
             flash('error', implode(' ', $errors));
-            redirect('/employees/' . $id);
+            redirect('/employees/' . $id, ['tab' => 'access']);
         }
         if ($user) {
             if ($user['role'] === 'admin' && $me['role'] !== 'admin') {
@@ -179,7 +299,7 @@ final class EmployeeController
             DB::insert('users', $login + ['employee_id' => $emp['id']]);
         }
         flash('success', __('Login account saved.'));
-        redirect('/employees/' . $id);
+        redirect('/employees/' . $id, ['tab' => 'access']);
     }
 
     public function enrollOnDevice(string $id): void
@@ -190,14 +310,14 @@ final class EmployeeController
         $finger = input_int('finger') ?? 6;
         if (!$device || !$emp['device_pin'] || $finger < 0 || $finger > 9) {
             flash('error', __('Choose an approved terminal and a finger.'));
-            redirect('/employees/' . $id);
+            redirect('/employees/' . $id, ['tab' => 'access']);
         }
         DeviceService::queue((int) $device['id'], DeviceService::userCommand($emp));
         DeviceService::queue((int) $device['id'], DeviceService::enrollCommand($emp['device_pin'], $finger));
         flash('success', __('Enrollment sent to :device. Ask :name to place their finger on the terminal 3 times.', [
             ':device' => $device['name'], ':name' => $emp['first_name'],
         ]));
-        redirect('/employees/' . $id);
+        redirect('/employees/' . $id, ['tab' => 'access']);
     }
 
     public function syncToDevices(string $id): void
@@ -206,14 +326,14 @@ final class EmployeeController
         $emp = $this->find((int) $id);
         if (!$emp['device_pin'] || $emp['status'] !== 'active') {
             flash('error', __('Only active employees with a device PIN can be sent to terminals.'));
-            redirect('/employees/' . $id);
+            redirect('/employees/' . $id, ['tab' => 'access']);
         }
         $n = DeviceService::queueAll(DeviceService::userCommand($emp));
         foreach (DB::all('SELECT * FROM fingerprint_templates WHERE employee_id = ? AND valid = 1', [$emp['id']]) as $t) {
             DeviceService::queueAll(DeviceService::templateCommand($emp['device_pin'], $t));
         }
         flash('success', __('Queued for :n terminal(s).', [':n' => $n]));
-        redirect('/employees/' . $id);
+        redirect('/employees/' . $id, ['tab' => 'access']);
     }
 
     public function deleteTemplate(string $id, string $tid): void
@@ -228,7 +348,7 @@ final class EmployeeController
             }
             flash('success', __('Fingerprint removed from all terminals.'));
         }
-        redirect('/employees/' . $id);
+        redirect('/employees/' . $id, ['tab' => 'access']);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -236,9 +356,13 @@ final class EmployeeController
     private function find(int $id): array
     {
         $emp = DB::one(
-            'SELECT e.*, d.name AS department, s.name AS shift_name FROM employees e
+            "SELECT e.*, d.name AS department, s.name AS shift_name, d.manager_id,
+                    CONCAT(tl.first_name, ' ', tl.last_name) AS team_leader_name,
+                    CONCAT(m.first_name, ' ', m.last_name) AS manager_name
+               FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN shifts s ON s.id = e.shift_id
-              WHERE e.id = ?',
+               LEFT JOIN employees tl ON tl.id = e.team_leader_id LEFT JOIN employees m ON m.id = d.manager_id
+              WHERE e.id = ?",
             [$id]
         );
         if (!$emp) {
@@ -255,6 +379,7 @@ final class EmployeeController
             'errors' => $errors,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
             'shifts' => DB::all('SELECT * FROM shifts ORDER BY name'),
+            'leaders' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' AND id <> ? ORDER BY first_name", [(int) ($employee['id'] ?? 0)]),
         ]);
     }
 
@@ -296,13 +421,16 @@ final class EmployeeController
                 $e['device_pin'] = __('This device PIN is already used by another employee.');
             }
         }
+        if ($d['team_leader_id'] !== '' && ((int) $d['team_leader_id'] === $id || !DB::val('SELECT id FROM employees WHERE id = ?', [(int) $d['team_leader_id']]))) {
+            $e['team_leader_id'] = __('Invalid selection.');
+        }
         foreach (['department_id' => 'departments', 'shift_id' => 'shifts'] as $f => $table) {
             if ($d[$f] !== '' && !DB::val("SELECT id FROM `$table` WHERE id = ?", [(int) $d[$f]])) {
                 $e[$f] = __('Invalid selection.');
             }
         }
         $d['status'] = $d['status'] === 'inactive' ? 'inactive' : 'active';
-        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'shift_id'] as $f) {
+        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;
             }

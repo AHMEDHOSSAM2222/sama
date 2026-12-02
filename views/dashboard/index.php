@@ -64,19 +64,23 @@ $maxScheduled = max([1, ...array_column($week, 'scheduled')]);
     </div>
 
     <div class="card">
-      <div class="card-header"><h2><?= e(__('Pending leave requests')) ?></h2><a class="btn btn-sm" href="<?= e(url('/leaves')) ?>"><?= e(__('View all')) ?></a></div>
-      <?php if (!$pending): ?>
+      <div class="card-header"><h2><?= e(__('Requests waiting for HR')) ?></h2>
+        <small class="muted"><?= e(__(':n waiting in total', [':n' => $pendingTotal])) ?></small>
+        <a class="btn btn-sm" href="<?= e(url('/approvals')) ?>"><?= e(__('Approvals')) ?></a></div>
+      <?php if (!$requests): ?>
         <div class="card-body muted"><?= e(__('No pending requests.')) ?></div>
       <?php else: ?>
         <div class="table-wrap"><table>
           <tbody>
-          <?php foreach ($pending as $p): ?>
+          <?php foreach ($requests as $p): $r = $p['request']; ?>
             <tr>
-              <td><b><?= e(full_name($p)) ?></b><br><small><span class="dot" style="color:<?= e($p['color']) ?>"></span> <?= e($p['type_name']) ?></small></td>
-              <td class="nowrap"><?= e(fmt_date($p['start_date'])) ?> → <?= e(fmt_date($p['end_date'])) ?><br><small><?= e(days_label($p['days'])) ?></small></td>
+              <td><span class="type-pill"><?= e(['leave' => __('Leave'), 'permission' => __('Permission'), 'mission' => __('Mission')][$p['request_type']]) ?></span><b><?= e(full_name($p)) ?></b></td>
+              <td class="nowrap"><?php if ($p['request_type'] === 'leave'): ?><?= e($r['type_name']) ?> · <?= e(fmt_date($r['start_date'])) ?> · <?= e(days_label($r['days'])) ?>
+                <?php elseif ($p['request_type'] === 'permission'): ?><?= e(fmt_date($r['permission_date'])) ?> · <?= e(substr($r['from_time'], 0, 5)) ?>–<?= e(substr($r['to_time'], 0, 5)) ?>
+                <?php else: ?><?= e($r['destination']) ?> · <?= e(fmt_date($r['start_date'])) ?><?php endif; ?></td>
               <td class="actions">
-                <form method="post" action="<?= e(url('/leaves/' . $p['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-sm"><?= icon('check') ?></button></form>
-                <form method="post" action="<?= e(url('/leaves/' . $p['id'] . '/reject')) ?>"><?= csrf_field() ?><button class="btn btn-sm btn-danger"><?= icon('x') ?></button></form>
+                <form method="post" action="<?= e(url('/approvals/' . $p['request_type'] . '/' . $p['request_id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-sm" title="<?= e(__('Approve')) ?>"><?= icon('check') ?></button></form>
+                <form method="post" action="<?= e(url('/approvals/' . $p['request_type'] . '/' . $p['request_id'] . '/reject')) ?>"><?= csrf_field() ?><button class="btn btn-sm btn-danger" title="<?= e(__('Reject')) ?>"><?= icon('x') ?></button></form>
               </td>
             </tr>
           <?php endforeach; ?>

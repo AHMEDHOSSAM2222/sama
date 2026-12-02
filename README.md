@@ -10,9 +10,13 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Fingerprint terminals** | ZKTeco and compatible devices connect directly using the **ADMS / Cloud Server (push) protocol**. Punches arrive in real time. You can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other terminal. Employees are uploaded to terminals automatically. Remote commands: reboot, re-download punches, clear log, device info |
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
-| **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, public holidays, manual punches and CSV export |
-| **Employees** | Profiles, departments, shifts, salary and allowances, device PIN, RFID card, login accounts |
-| **Leaves** | Leave types with yearly balances (paid or unpaid), requests and approvals. Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
+| **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments that work normally that day |
+| **Employees** | Profiles, departments, shifts, team leader, salary and allowances, device PIN, RFID card, login accounts. The employee page has tabs for everything: overview, attendance, leaves, permissions, missions, salary history, documents, fingerprints and login |
+| **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
+| **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
+| **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
+| **Employee documents** | Upload PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Files are stored outside the web root and their content type is checked |
+| **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
 | **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave |
 | **Roles** | `admin` (everything), `hr` (everything except settings and users), `employee` (self-service) |
@@ -92,6 +96,8 @@ Open http://localhost:8000. Demo logins:
 * `admin` / `admin123`
 * `hr` / `hr123456`
 * `ahmed` / `ahmed123` (employee)
+* `omar` / `omar1234` (Ahmed's team leader)
+* `mahmoud` / `mahmoud123` (administrative manager)
 
 The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.
 
@@ -147,7 +153,38 @@ Settings let you turn off personal-device punching, limit it to office IP ranges
 * **First punch = check-in, last punch = check-out**, whatever key was pressed on the terminal. Single punches are flagged as *missing check-out*.
 * **Late**: arriving later than the grace period counts every minute from the shift start. **Early leave**: leaving before the shift ends.
 * **Overtime**: minutes after the shift end (only when at least the minimum set in Settings). On weekends and holidays, all worked time counts as overtime.
-* With no punches, a day is a weekend, holiday, leave or absence.
+* With no punches, a day is a weekend, holiday, leave, mission or absence.
+* An approved **permission** (or a mission with times) cancels the lateness or early leave that falls inside its time window.
+* A public holiday can list departments that work normally. For them the day is an ordinary working day.
+
+## Approval chain
+
+Set it up once:
+
+1. On each employee, choose a **Team leader**.
+2. On each department, choose an **Administrative manager**, or set a company-wide one in **Settings → Approval chain**.
+3. Give team leaders and managers a **login** (Employee page → Fingerprint & login), so they can approve.
+
+When an employee sends a leave, permission or mission, it goes to their team leader first, then the administrative manager, then HR.
+A step is skipped when nobody is set, when the approver is the requester, or when the step is turned off in Settings.
+A rejection at any step ends the request. Each request shows a row of steps (✓ approved, ⏳ waiting, ✗ rejected) with names, times and notes.
+HR can also enter a request as already approved.
+
+## Excel import
+
+Go to **Import from Excel** and download a template. Column titles can be in English or Arabic, in any order:
+
+* **Employees**: `Code` (الكود), `Name` (الاسم), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
+  Rows are matched by code (existing employees are updated), and missing departments are created.
+* **Attendance**: `Code` or `Device PIN`, plus either `Date` + `Check in` / `Check out`, `Date` + `Time` (one row per punch), or one date-time column.
+  Punches that already exist are skipped.
+
+Dates can be `YYYY-MM-DD` or `DD/MM/YYYY`, or real Excel date cells. Arabic digits and `AM/PM` or `ص/م` times are understood.
+Old `.xls` files must be saved as `.xlsx` (or CSV) first. Reading `.xlsx` needs PHP's `zip` extension, which is on by default in XAMPP.
+
+## Upgrading
+
+Copy the new files over the old ones. The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).
 
 ## Payroll formulas
 
@@ -178,7 +215,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and overlaps, payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, Excel reading/writing and imports, document uploads, payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 
@@ -195,7 +232,8 @@ It also covers every attendance rule, leave balances and overlaps, payroll arith
 app/
   Core/          App, DB (PDO), Router, Auth, Settings, Lang
   Controllers/   one controller per area (+ IclockController for terminals)
-  Services/      AttendanceEngine, PayrollService, LeaveService, DeviceService, WebAuthn, Cbor, Installer
+  Services/      AttendanceEngine, PayrollService, LeaveService, RequestService, Workflow, DeviceService,
+                 WebAuthn, Cbor, Xlsx, Importer, DocumentService, Installer (incl. migrations)
   helpers.php    view/url/csrf/date helpers
   routes.php
 views/           PHP templates
@@ -203,5 +241,6 @@ lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
 scripts/         simulate-device.php (ZKTeco simulator)
+storage/         uploaded employee documents (not web-accessible)
 tests/           run.php (test suite)
 ```

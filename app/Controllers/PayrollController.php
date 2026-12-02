@@ -84,7 +84,7 @@ final class PayrollController
     {
         Auth::requireRole('admin', 'hr');
         $run = $this->run((int) $id);
-        csv_download('payroll-' . $run['period'] . '.csv',
+        excel_download('payroll-' . $run['period'] . '.xlsx',
             ['Code', 'Employee', 'Department', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
              'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
              'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],

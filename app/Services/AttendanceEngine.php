@@ -104,10 +104,7 @@ final class AttendanceEngine
         $ids = array_keys($employees);
         $in = DB::in($ids);
 
-        $holidays = [];
-        foreach (DB::all('SELECT holiday_date, name FROM holidays WHERE holiday_date BETWEEN ? AND ?', [$from, $to]) as $h) {
-            $holidays[$h['holiday_date']] = $h['name'];
-        }
+        $holidays = self::holidays($from, $to);
 
         $leaves = [];
         $rows = DB::all(
@@ -134,6 +131,33 @@ final class AttendanceEngine
             $punches[(int) $p['employee_id']][] = wall_ts($p['punch_time']);
         }
 
+        // Approved permissions and part-day missions excuse lateness / early leave inside their time window.
+        $windows = [];
+        $rows = DB::all(
+            "SELECT employee_id, permission_date, from_time, to_time, minutes FROM permission_requests
+              WHERE status = 'approved' AND permission_date BETWEEN ? AND ? AND employee_id IN ($in)",
+            [$from, $to, ...$ids]
+        );
+        foreach ($rows as $p) {
+            $d = $p['permission_date'];
+            $windows[(int) $p['employee_id']][$d][] = [wall_ts("$d {$p['from_time']}"), wall_ts("$d {$p['to_time']}"), 'permission', (int) $p['minutes']];
+        }
+        $missions = [];
+        $rows = DB::all(
+            "SELECT employee_id, start_date, end_date, from_time, to_time, destination FROM missions
+              WHERE status = 'approved' AND start_date <= ? AND end_date >= ? AND employee_id IN ($in)",
+            [$to, $from, ...$ids]
+        );
+        foreach ($rows as $m) {
+            $last = min($m['end_date'], $to);
+            for ($d = max($m['start_date'], $from); $d <= $last; $d = add_days($d, 1)) {
+                $missions[(int) $m['employee_id']][$d] = $m['destination'];
+                if ($m['from_time'] !== null) {
+                    $windows[(int) $m['employee_id']][$d][] = [wall_ts("$d {$m['from_time']}"), wall_ts("$d {$m['to_time']}"), 'mission', 0];
+                }
+            }
+        }
+
         $today = today();
         $nowTs = wall_ts(now());
         $otMin = Settings::int('overtime_min_minutes');
@@ -156,9 +180,11 @@ final class AttendanceEngine
                 while ($ptr < $n && $list[$ptr] < $winEnd) {
                     $dayPunches[] = $list[$ptr++];
                 }
+                $holiday = isset($holidays[$date]) && self::holidayApplies($holidays[$date], $emp['department_id'])
+                    ? $holidays[$date]['name'] : null;
                 $days[$date] = self::dayRecord(
-                    $emp, $date, $dayTs, $winEnd, $dayPunches,
-                    $holidays[$date] ?? null, $leaves[$id][$date] ?? null, $today, $nowTs, $otMin
+                    $emp, $date, $dayTs, $winEnd, $dayPunches, $holiday, $leaves[$id][$date] ?? null,
+                    $missions[$id][$date] ?? null, $windows[$id][$date] ?? [], $today, $nowTs, $otMin
                 );
             }
             $result[$id] = ['employee' => $emp, 'days' => $days];
@@ -167,8 +193,8 @@ final class AttendanceEngine
     }
 
     private static function dayRecord(
-        array $emp, string $date, int $dayTs, int $winEnd, array $punches,
-        ?string $holiday, ?array $leave, string $today, int $nowTs, int $otMin
+        array $emp, string $date, int $dayTs, int $winEnd, array $punches, ?string $holiday, ?array $leave,
+        ?string $mission, array $windows, string $today, int $nowTs, int $otMin
     ): array {
         $s = $emp['shift'];
         $dow = (int) gmdate('w', $dayTs);
@@ -180,7 +206,8 @@ final class AttendanceEngine
         $r = [
             'date' => $date, 'dow' => $dow, 'status' => '', 'in' => null, 'out' => null,
             'punches' => count($punches), 'worked' => 0, 'late' => 0, 'early' => 0, 'overtime' => 0,
-            'holiday' => $holiday, 'leave' => $leave, 'offday' => $offday,
+            'holiday' => $holiday, 'leave' => $leave, 'mission' => $mission, 'offday' => $offday,
+            'permission' => array_sum(array_map(static fn ($w) => $w[3], $windows)),
             'open' => false, 'incomplete' => false,
             'shift_start' => wall_date($start), 'shift_end' => wall_date($end),
         ];
@@ -206,9 +233,13 @@ final class AttendanceEngine
                 $r['overtime'] = $r['worked'] >= $otMin ? $r['worked'] : 0;
             } else {
                 $lateSeconds = $first - $start;
+                if ($lateSeconds > 0) {
+                    $lateSeconds -= self::covered($start, $first, $windows);
+                }
                 $r['late'] = $lateSeconds > $s['grace'] * 60 ? intdiv($lateSeconds, 60) : 0;
                 if ($last !== null) {
-                    $r['early'] = $last < $end ? intdiv($end - $last, 60) : 0;
+                    $earlySeconds = $last < $end ? $end - $last - self::covered($last, $end, $windows) : 0;
+                    $r['early'] = max(0, intdiv($earlySeconds, 60));
                     $ot = $last > $end ? intdiv($last - $end, 60) : 0;
                     $r['overtime'] = $ot >= $otMin ? $ot : 0;
                 }
@@ -224,6 +255,7 @@ final class AttendanceEngine
             $holiday !== null => 'holiday',
             $weekend => 'weekend',
             $leave !== null => 'leave',
+            $mission !== null => 'mission',
             $date === $today && $nowTs < $start + $s['grace'] * 60 => 'pending',
             default => 'absent',
         };
@@ -236,7 +268,7 @@ final class AttendanceEngine
         $t = [
             'scheduled' => 0, 'present' => 0, 'late_days' => 0, 'absent' => 0, 'paid_leave' => 0,
             'unpaid_leave' => 0, 'offday_worked' => 0, 'worked' => 0, 'late' => 0, 'early' => 0,
-            'overtime' => 0, 'incomplete' => 0,
+            'overtime' => 0, 'incomplete' => 0, 'mission' => 0, 'permission' => 0,
         ];
         foreach ($days as $d) {
             if ($d['status'] === 'not_hired' || $d['status'] === 'upcoming') {
@@ -251,6 +283,7 @@ final class AttendanceEngine
             match ($d['status']) {
                 'late' => $t['late_days']++,
                 'absent' => $t['absent']++,
+                'mission' => $t['mission']++,
                 'leave' => $d['leave']['paid'] ? $t['paid_leave']++ : $t['unpaid_leave']++,
                 default => null,
             };
@@ -259,8 +292,48 @@ final class AttendanceEngine
             $t['early'] += $d['early'];
             $t['overtime'] += $d['overtime'];
             $t['incomplete'] += $d['incomplete'] ? 1 : 0;
+            $t['permission'] += $d['permission'];
         }
         return $t;
+    }
+
+    /**
+     * Public holidays in a range, with the departments that work normally on each one.
+     *
+     * @return array<string,array{id:int,name:string,working:list<int>}> keyed by date
+     */
+    public static function holidays(string $from, string $to): array
+    {
+        $out = [];
+        $rows = DB::all(
+            'SELECT h.id, h.holiday_date, h.name, GROUP_CONCAT(hd.department_id) AS working
+               FROM holidays h LEFT JOIN holiday_departments hd ON hd.holiday_id = h.id
+              WHERE h.holiday_date BETWEEN ? AND ? GROUP BY h.id',
+            [$from, $to]
+        );
+        foreach ($rows as $h) {
+            $out[$h['holiday_date']] = [
+                'id' => (int) $h['id'],
+                'name' => $h['name'],
+                'working' => $h['working'] ? array_map('intval', explode(',', $h['working'])) : [],
+            ];
+        }
+        return $out;
+    }
+
+    public static function holidayApplies(array $holiday, mixed $departmentId): bool
+    {
+        return !$departmentId || !in_array((int) $departmentId, $holiday['working'], true);
+    }
+
+    /** Seconds of [$from, $to] covered by approved permission / mission windows. */
+    private static function covered(int $from, int $to, array $windows): int
+    {
+        $covered = 0;
+        foreach ($windows as [$wFrom, $wTo]) {
+            $covered += max(0, min($to, $wTo) - max($from, $wFrom));
+        }
+        return min($covered, max(0, $to - $from));
     }
 
     /** The attendance date whose window contains the given wall-clock time. */

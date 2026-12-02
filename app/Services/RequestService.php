@@ -1,0 +1,143 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\DB;
+use App\Core\Settings;
+
+/** Permissions (إذن) and missions (مأمورية). */
+final class RequestService
+{
+    public const PERMISSION_KINDS = [
+        'late_arrival' => 'Late arrival',
+        'early_leave'  => 'Early leave',
+        'during_day'   => 'Out during the day',
+    ];
+
+    /**
+     * @throws \DomainException
+     */
+    public static function createPermission(int $employeeId, string $date, string $from, string $to, string $kind, ?string $reason, bool $approved = false, ?int $userId = null): int
+    {
+        if (!valid_date($date)) {
+            throw new \DomainException(__('Please enter a valid date.'));
+        }
+        if (!self::validTime($from) || !self::validTime($to) || $to <= $from) {
+            throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
+        }
+        if (!isset(self::PERMISSION_KINDS[$kind])) {
+            $kind = 'during_day';
+        }
+        $minutes = intdiv(wall_ts("$date $to:00") - wall_ts("$date $from:00"), 60);
+
+        $overlap = DB::val(
+            "SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND permission_date = ? AND status IN ('pending','approved')
+                AND from_time < ? AND to_time > ?",
+            [$employeeId, $date, "$to:00", "$from:00"]
+        );
+        if ($overlap) {
+            throw new \DomainException(__('This time overlaps another permission.'));
+        }
+
+        $month = substr($date, 0, 7);
+        $used = DB::one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS minutes FROM permission_requests
+              WHERE employee_id = ? AND DATE_FORMAT(permission_date, '%Y-%m') = ? AND status IN ('pending','approved')",
+            [$employeeId, $month]
+        );
+        $maxCount = Settings::int('permission_max_per_month');
+        if ($maxCount > 0 && (int) $used['n'] + 1 > $maxCount) {
+            throw new \DomainException(__('Monthly limit reached: :n permissions per month.', [':n' => $maxCount]));
+        }
+        $maxMinutes = (int) round(Settings::float('permission_max_hours_month') * 60);
+        if ($maxMinutes > 0 && (int) $used['minutes'] + $minutes > $maxMinutes) {
+            throw new \DomainException(__('Monthly limit reached: :h hours of permissions per month (:left left).', [
+                ':h' => Settings::get('permission_max_hours_month'), ':left' => fmt_minutes(max(0, $maxMinutes - (int) $used['minutes'])) ?: '0:00',
+            ]));
+        }
+
+        $id = DB::insert('permission_requests', [
+            'employee_id' => $employeeId,
+            'permission_date' => $date,
+            'from_time' => "$from:00",
+            'to_time' => "$to:00",
+            'minutes' => $minutes,
+            'kind' => $kind,
+            'reason' => $reason !== null && $reason !== '' ? mb_substr($reason, 0, 500) : null,
+            'status' => $approved ? 'approved' : 'pending',
+            'created_by' => $userId,
+        ]);
+        $approved ? Workflow::approveDirectly('permission', $id, $employeeId, $userId) : Workflow::start('permission', $id, $employeeId);
+        return $id;
+    }
+
+    /**
+     * Whole-day missions leave the times empty; a mission with times must be on one day.
+     *
+     * @throws \DomainException
+     */
+    public static function createMission(int $employeeId, string $start, string $end, ?string $from, ?string $to, string $destination, ?string $purpose, bool $approved = false, ?int $userId = null): int
+    {
+        if (!valid_date($start) || !valid_date($end) || $end < $start) {
+            throw new \DomainException(__('Please enter valid dates (end on or after start).'));
+        }
+        $from = $from ?: null;
+        $to = $to ?: null;
+        if ($from !== null || $to !== null) {
+            if (!self::validTime((string) $from) || !self::validTime((string) $to) || $to <= $from) {
+                throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
+            }
+            if ($start !== $end) {
+                throw new \DomainException(__('A mission with times must be on a single day. Leave the times empty for whole days.'));
+            }
+        }
+        if (trim($destination) === '') {
+            throw new \DomainException(__('Please enter the destination.'));
+        }
+        if (count(date_range($start, $end)) > 60) {
+            throw new \DomainException(__('A mission can be at most 60 days.'));
+        }
+        $overlap = DB::val(
+            "SELECT COUNT(*) FROM missions WHERE employee_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?",
+            [$employeeId, $end, $start]
+        );
+        if ($overlap) {
+            throw new \DomainException(__('This period overlaps another mission.'));
+        }
+        $id = DB::insert('missions', [
+            'employee_id' => $employeeId,
+            'start_date' => $start,
+            'end_date' => $end,
+            'from_time' => $from !== null ? "$from:00" : null,
+            'to_time' => $to !== null ? "$to:00" : null,
+            'destination' => mb_substr(trim($destination), 0, 160),
+            'purpose' => $purpose !== null && $purpose !== '' ? mb_substr($purpose, 0, 500) : null,
+            'status' => $approved ? 'approved' : 'pending',
+            'created_by' => $userId,
+        ]);
+        $approved ? Workflow::approveDirectly('mission', $id, $employeeId, $userId) : Workflow::start('mission', $id, $employeeId);
+        return $id;
+    }
+
+    /** Permission usage this month (for the request form). */
+    public static function monthUsage(int $employeeId, string $month): array
+    {
+        $row = DB::one(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS minutes FROM permission_requests
+              WHERE employee_id = ? AND DATE_FORMAT(permission_date, '%Y-%m') = ? AND status IN ('pending','approved')",
+            [$employeeId, $month]
+        );
+        return [
+            'count' => (int) $row['n'],
+            'minutes' => (int) $row['minutes'],
+            'max_count' => Settings::int('permission_max_per_month'),
+            'max_minutes' => (int) round(Settings::float('permission_max_hours_month') * 60),
+        ];
+    }
+
+    private static function validTime(string $t): bool
+    {
+        return (bool) preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t);
+    }
+}

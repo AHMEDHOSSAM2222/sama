@@ -77,7 +77,7 @@ final class PayrollService
 
             $values = [
                 'base_salary' => $base, 'earned_base' => $earned, 'allowances' => $allowances,
-                'working_days' => $t['scheduled'], 'present_days' => $t['present'], 'absent_days' => $t['absent'],
+                'working_days' => $t['scheduled'], 'present_days' => $t['present'] + $t['mission'], 'absent_days' => $t['absent'],
                 'paid_leave_days' => $t['paid_leave'], 'unpaid_leave_days' => $t['unpaid_leave'],
                 'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => $t['overtime'],
                 'overtime_pay' => $overtimePay, 'absence_deduction' => $absence, 'late_deduction' => $late,

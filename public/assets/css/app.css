@@ -154,7 +154,7 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .badge-present, .badge-approved, .badge-active, .badge-done, .badge-finalized, .badge-online { background: var(--ok-soft); color: var(--ok); }
 .badge-late, .badge-pending, .badge-draft, .badge-sent { background: var(--warn-soft); color: var(--warn); }
 .badge-absent, .badge-rejected, .badge-failed, .badge-offline { background: var(--danger-soft); color: var(--danger); }
-.badge-leave, .badge-holiday, .badge-info { background: var(--info-soft); color: var(--info); }
+.badge-leave, .badge-holiday, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 
 /* ---------- Buttons ---------- */
@@ -286,7 +286,7 @@ dialog .card-header { border-bottom: 1px solid var(--border); }
 .heat-present { background: var(--ok-soft); color: var(--ok); }
 .heat-late { background: var(--warn-soft); color: var(--warn); }
 .heat-absent { background: var(--danger-soft); color: var(--danger); }
-.heat-leave, .heat-holiday { background: var(--info-soft); color: var(--info); }
+.heat-leave, .heat-holiday, .heat-mission { background: var(--info-soft); color: var(--info); }
 .heat-weekend, .heat-not_hired, .heat-upcoming, .heat-pending { background: var(--neutral-soft); color: var(--faint); }
 .monthly-grid td, .monthly-grid th { padding: 4px 3px; text-align: center; }
 .monthly-grid td:first-child, .monthly-grid th:first-child { text-align: start; padding-inline: 12px; position: sticky; inset-inline-start: 0; background: var(--surface); z-index: 1; min-width: 180px; }
@@ -357,3 +357,29 @@ body.print-page { background: var(--bg); padding: 24px; }
   .cal-day { min-height: 64px; padding: 4px; font-size: 11px; }
   .dl { grid-template-columns: 110px 1fr; }
 }
+
+/* ---------- Approval chain ---------- */
+.steps { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; padding: 0; font-size: 11.5px; }
+.steps li { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--muted); white-space: nowrap; cursor: default; }
+.steps li.sep { background: none; padding: 0; color: var(--faint); }
+[dir="rtl"] .steps li.sep { transform: scaleX(-1); }
+.steps li.approved { background: var(--ok-soft); color: var(--ok); }
+.steps li.rejected { background: var(--danger-soft); color: var(--danger); }
+.steps li.pending { background: var(--warn-soft); color: var(--warn); font-weight: 650; box-shadow: inset 0 0 0 1px currentColor; }
+.steps li.skipped { opacity: .55; text-decoration: line-through; }
+.waiting-at { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.waiting-at b { color: var(--warn); font-weight: 650; }
+.nav-badge { margin-inline-start: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #f59e0b; color: #1f1300; font-size: 11px; font-weight: 700; text-align: center; line-height: 18px; }
+.approval-card { padding: 14px 16px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 10px 16px; align-items: start; }
+.approval-card:last-child { border-bottom: 0; }
+.approval-card .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.approval-card .decide { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.approval-card .decide input { min-height: 34px; }
+.approval-card .decide .row { flex-wrap: nowrap; }
+.type-pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 6px; background: var(--primary-soft); color: var(--primary-strong); margin-inline-end: 6px; }
+.lock-note { font-size: 11.5px; color: var(--warn); }
+.doc-icon { display: grid; place-items: center; width: 34px; height: 40px; border-radius: 6px; background: var(--danger-soft); color: var(--danger); font-size: 10px; font-weight: 800; flex: none; }
+.doc-icon.img { background: var(--info-soft); color: var(--info); }
+.tabs .count { display: inline-block; margin-inline-start: 4px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font-size: 11px; text-align: center; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; }
+@media (max-width: 860px) { .approval-card { grid-template-columns: 1fr; } .approval-card .decide { min-width: 0; } }

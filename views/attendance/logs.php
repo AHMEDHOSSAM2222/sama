@@ -14,7 +14,7 @@
   <button class="btn"><?= e(__('Filter')) ?></button>
   <span class="spacer"></span>
   <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
-  <a class="btn" href="<?= e(url('/attendance/logs', $filters + ['export' => 'csv'])) ?>"><?= icon('download') ?> CSV</a>
+  <a class="btn" href="<?= e(url('/attendance/logs', $filters + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
 <div class="card">

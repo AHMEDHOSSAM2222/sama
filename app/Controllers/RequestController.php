@@ -1,0 +1,116 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\Auth;
+use App\Core\DB;
+use App\Services\RequestService;
+use App\Services\Workflow;
+
+/** HR pages for permissions (إذن) and missions (مأمورية). */
+final class RequestController
+{
+    public function permissions(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        [$status, $month, $where, $params] = $this->filters('r.permission_date');
+        $rows = DB::all(
+            "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
+               FROM permission_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
+              WHERE $where ORDER BY r.permission_date DESC, r.from_time DESC LIMIT 1000",
+            $params
+        );
+        if (input('export')) {
+            excel_download("permissions-$month.xlsx", ['Code', 'Employee', 'Department', 'Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status'],
+                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['permission_date'], substr($r['from_time'], 0, 5), substr($r['to_time'], 0, 5),
+                    (int) $r['minutes'], __(RequestService::PERMISSION_KINDS[$r['kind']]), $r['reason'], __(ucfirst($r['status']))], $rows));
+        }
+        view('requests/permissions', [
+            'title' => __('Permissions'),
+            'rows' => $rows,
+            'steps' => Workflow::steps('permission', array_map('intval', array_column($rows, 'id'))),
+            'filters' => ['status' => $status, 'month' => $month],
+            'employees' => $this->employees(),
+        ]);
+    }
+
+    public function storePermission(): void
+    {
+        $user = Auth::requireRole('admin', 'hr');
+        try {
+            RequestService::createPermission(
+                (int) input_int('employee_id'), (string) input('date'), (string) input('from_time'), (string) input('to_time'),
+                (string) input('kind', 'during_day'), (string) input('reason', ''), (bool) input('approve'), (int) $user['id']
+            );
+            flash('success', __('Permission saved.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        back('/permissions');
+    }
+
+    public function missions(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        [$status, $month, $where, $params] = $this->filters('r.start_date');
+        $rows = DB::all(
+            "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
+               FROM missions r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
+              WHERE $where ORDER BY r.start_date DESC LIMIT 1000",
+            $params
+        );
+        if (input('export')) {
+            excel_download("missions-$month.xlsx", ['Code', 'Employee', 'Department', 'From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status'],
+                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['start_date'], $r['end_date'],
+                    $r['from_time'] ? substr($r['from_time'], 0, 5) : '', $r['to_time'] ? substr($r['to_time'], 0, 5) : '',
+                    $r['destination'], $r['purpose'], __(ucfirst($r['status']))], $rows));
+        }
+        view('requests/missions', [
+            'title' => __('Missions'),
+            'rows' => $rows,
+            'steps' => Workflow::steps('mission', array_map('intval', array_column($rows, 'id'))),
+            'filters' => ['status' => $status, 'month' => $month],
+            'employees' => $this->employees(),
+        ]);
+    }
+
+    public function storeMission(): void
+    {
+        $user = Auth::requireRole('admin', 'hr');
+        try {
+            RequestService::createMission(
+                (int) input_int('employee_id'), (string) input('start_date'), (string) input('end_date'),
+                (string) input('from_time', ''), (string) input('to_time', ''), (string) input('destination', ''),
+                (string) input('purpose', ''), (bool) input('approve'), (int) $user['id']
+            );
+            flash('success', __('Mission saved.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        back('/missions');
+    }
+
+    /** @return array{0:string,1:string,2:string,3:array} */
+    private function filters(string $dateColumn): array
+    {
+        $status = (string) input('status', 'all');
+        $month = valid_month(input('month')) ? (string) input('month') : '';
+        $where = ['1=1'];
+        $params = [];
+        if (in_array($status, ['pending', 'approved', 'rejected', 'cancelled'], true)) {
+            $where[] = 'r.status = ?';
+            $params[] = $status;
+        }
+        if ($month !== '') {
+            $where[] = "DATE_FORMAT($dateColumn, '%Y-%m') = ?";
+            $params[] = $month;
+        }
+        return [$status, $month, implode(' AND ', $where), $params];
+    }
+
+    private function employees(): array
+    {
+        return DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name");
+    }
+}

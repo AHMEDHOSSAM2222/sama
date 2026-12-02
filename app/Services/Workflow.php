@@ -1,0 +1,266 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\DB;
+use App\Core\Settings;
+
+/**
+ * Approval chain for leaves, permissions and missions:
+ *   1. the employee's team leader
+ *   2. the administrative manager (department manager, or the company-wide one from Settings)
+ *   3. HR
+ * Steps that don't apply (no team leader, approver is the requester, step disabled in Settings) are left out.
+ * Each request keeps its own steps, so everyone can see exactly where it is waiting.
+ */
+final class Workflow
+{
+    public const TABLES = ['leave' => 'leave_requests', 'permission' => 'permission_requests', 'mission' => 'missions'];
+    public const ROLES = ['team_leader' => 'Team leader', 'manager' => 'Administrative manager', 'hr' => 'HR'];
+
+    /** Creates the approval steps for a new pending request. */
+    public static function start(string $type, int $requestId, int $employeeId): void
+    {
+        self::table($type);
+        $emp = DB::one(
+            'SELECT e.id, e.team_leader_id, d.manager_id FROM employees e
+               LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?',
+            [$employeeId]
+        );
+        $chain = [];
+        $teamLeader = (int) ($emp['team_leader_id'] ?? 0);
+        if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {
+            $chain[] = ['team_leader', $teamLeader];
+        }
+        $manager = (int) ($emp['manager_id'] ?: Settings::get('admin_manager_id'));
+        if (Settings::bool('approval_manager') && $manager && $manager !== $employeeId && $manager !== $teamLeader) {
+            $chain[] = ['manager', $manager];
+        }
+        if (Settings::bool('approval_hr') || !$chain) {
+            $chain[] = ['hr', null];
+        }
+        foreach ($chain as $i => [$role, $approver]) {
+            DB::insert('approval_steps', [
+                'request_type' => $type,
+                'request_id'   => $requestId,
+                'employee_id'  => $employeeId,
+                'step_order'   => $i + 1,
+                'role'         => $role,
+                'approver_id'  => $approver,
+                'status'       => $i === 0 ? 'pending' : 'waiting',
+            ]);
+        }
+    }
+
+    /** Records a request that HR created as already approved. */
+    public static function approveDirectly(string $type, int $requestId, int $employeeId, ?int $userId): void
+    {
+        DB::insert('approval_steps', [
+            'request_type' => $type, 'request_id' => $requestId, 'employee_id' => $employeeId,
+            'step_order' => 1, 'role' => 'hr', 'status' => 'approved', 'acted_by' => $userId, 'acted_at' => now(),
+            'note' => __('Entered by HR'),
+        ]);
+    }
+
+    /**
+     * Approves or rejects the current step.
+     *
+     * @param array $user Auth::user()
+     * @return string the request status afterwards: pending, approved or rejected
+     * @throws \DomainException
+     */
+    public static function act(string $type, int $requestId, array $user, bool $approve, ?string $note = null): string
+    {
+        $table = self::table($type);
+        return DB::tx(static function () use ($type, $table, $requestId, $user, $approve, $note): string {
+            $request = DB::one("SELECT * FROM `$table` WHERE id = ? FOR UPDATE", [$requestId]);
+            if (!$request) {
+                throw new \DomainException(__('Request not found.'));
+            }
+            if ($request['status'] !== 'pending') {
+                throw new \DomainException(__('This request was already reviewed.'));
+            }
+            $step = self::current($type, $requestId);
+            if (!$step || !self::canAct($step, $user)) {
+                throw new \DomainException(__('You cannot approve this request.'));
+            }
+            DB::update('approval_steps', [
+                'status'   => $approve ? 'approved' : 'rejected',
+                'acted_by' => $user['id'],
+                'acted_at' => now(),
+                'note'     => $note !== null && $note !== '' ? mb_substr($note, 0, 255) : null,
+            ], 'id = ?', [$step['id']]);
+
+            if ($approve) {
+                $next = DB::one(
+                    "SELECT id FROM approval_steps WHERE request_type = ? AND request_id = ? AND status = 'waiting' ORDER BY step_order LIMIT 1",
+                    [$type, $requestId]
+                );
+                if ($next) {
+                    DB::update('approval_steps', ['status' => 'pending'], 'id = ?', [$next['id']]);
+                    return 'pending';
+                }
+            } else {
+                DB::run("UPDATE approval_steps SET status = 'skipped' WHERE request_type = ? AND request_id = ? AND status = 'waiting'", [$type, $requestId]);
+            }
+
+            $status = $approve ? 'approved' : 'rejected';
+            $data = ['status' => $status];
+            if ($type === 'leave') {
+                $data += ['reviewed_by' => $user['id'], 'reviewed_at' => now(), 'review_note' => $note !== '' ? $note : null];
+            }
+            DB::update($table, $data, 'id = ?', [$requestId]);
+            return $status;
+        });
+    }
+
+    /** Cancels a pending request (by the employee). */
+    public static function cancel(string $type, int $requestId, int $employeeId): bool
+    {
+        $table = self::table($type);
+        $n = DB::update($table, ['status' => 'cancelled'], "id = ? AND employee_id = ? AND status = 'pending'", [$requestId, $employeeId]);
+        if ($n) {
+            DB::run("UPDATE approval_steps SET status = 'skipped' WHERE request_type = ? AND request_id = ? AND status IN ('pending','waiting')", [$type, $requestId]);
+        }
+        return $n > 0;
+    }
+
+    public static function current(string $type, int $requestId): ?array
+    {
+        return DB::one(
+            "SELECT * FROM approval_steps WHERE request_type = ? AND request_id = ? AND status = 'pending' ORDER BY step_order LIMIT 1",
+            [$type, $requestId]
+        );
+    }
+
+    /** Admin / HR may act on any step (on behalf); others only on steps assigned to them. */
+    public static function canAct(array $step, array $user): bool
+    {
+        if ($step['status'] !== 'pending') {
+            return false;
+        }
+        if (in_array($user['role'], ['admin', 'hr'], true)) {
+            return true;
+        }
+        return $step['role'] !== 'hr' && $user['employee_id'] && (int) $user['employee_id'] === (int) $step['approver_id'];
+    }
+
+    /**
+     * Steps of several requests, with approver and actor names.
+     *
+     * @param list<int> $ids
+     * @return array<int,list<array>> request id => steps
+     */
+    public static function steps(string $type, array $ids): array
+    {
+        if (!$ids) {
+            return [];
+        }
+        $rows = DB::all(
+            'SELECT s.*, CONCAT(a.first_name, " ", a.last_name) AS approver_name, u.username AS acted_by_name,
+                    CONCAT(COALESCE(ue.first_name, u.username), " ", COALESCE(ue.last_name, "")) AS acted_by_full
+               FROM approval_steps s
+               LEFT JOIN employees a ON a.id = s.approver_id
+               LEFT JOIN users u ON u.id = s.acted_by
+               LEFT JOIN employees ue ON ue.id = u.employee_id
+              WHERE s.request_type = ? AND s.request_id IN (' . DB::in($ids) . ')
+              ORDER BY s.request_id, s.step_order',
+            [$type, ...$ids]
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $out[(int) $r['request_id']][] = $r;
+        }
+        return $out;
+    }
+
+    /** "Team leader — Omar Khaled" */
+    public static function stepLabel(array $step): string
+    {
+        $role = __(self::ROLES[$step['role']] ?? $step['role']);
+        return $step['role'] === 'hr' || empty($step['approver_name']) ? $role : $role . ' — ' . trim($step['approver_name']);
+    }
+
+    /**
+     * Pending requests the user can act on.
+     *
+     * @return array{mine:list<array>,others:list<array>} others = waiting at team leaders / managers (visible to HR)
+     */
+    public static function inbox(array $user): array
+    {
+        $staff = in_array($user['role'], ['admin', 'hr'], true);
+        $emp = (int) ($user['employee_id'] ?? 0);
+        $where = $staff ? "(s.role = 'hr' OR s.approver_id = ?)" : "(s.role <> 'hr' AND s.approver_id = ?)";
+        $mine = self::pendingRequests($where, [$emp]);
+        $others = $staff ? self::pendingRequests("s.role <> 'hr' AND (s.approver_id IS NULL OR s.approver_id <> ?)", [$emp]) : [];
+        return ['mine' => $mine, 'others' => $others];
+    }
+
+    public static function inboxCount(array $user): int
+    {
+        $staff = in_array($user['role'], ['admin', 'hr'], true);
+        $emp = (int) ($user['employee_id'] ?? 0);
+        if (!$staff && !$emp) {
+            return 0;
+        }
+        return (int) DB::val(
+            "SELECT COUNT(*) FROM approval_steps s WHERE s.status = 'pending' AND " .
+            ($staff ? "(s.role = 'hr' OR s.approver_id = ?)" : "s.role <> 'hr' AND s.approver_id = ?"),
+            [$emp]
+        );
+    }
+
+    private static function pendingRequests(string $where, array $params): array
+    {
+        $steps = DB::all(
+            "SELECT s.*, e.code, e.first_name, e.last_name, d.name AS department,
+                    CONCAT(a.first_name, ' ', a.last_name) AS approver_name
+               FROM approval_steps s
+               JOIN employees e ON e.id = s.employee_id
+               LEFT JOIN departments d ON d.id = e.department_id
+               LEFT JOIN employees a ON a.id = s.approver_id
+              WHERE s.status = 'pending' AND $where
+              ORDER BY s.id",
+            $params
+        );
+        $byType = [];
+        foreach ($steps as $s) {
+            $byType[$s['request_type']][] = (int) $s['request_id'];
+        }
+        $details = [];
+        foreach ($byType as $type => $ids) {
+            $details[$type] = self::details($type, $ids);
+        }
+        $out = [];
+        foreach ($steps as $s) {
+            if (isset($details[$s['request_type']][(int) $s['request_id']])) {
+                $out[] = $s + ['request' => $details[$s['request_type']][(int) $s['request_id']]];
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<int,array> request rows keyed by id */
+    public static function details(string $type, array $ids): array
+    {
+        if (!$ids) {
+            return [];
+        }
+        $in = DB::in($ids);
+        $rows = match ($type) {
+            'leave' => DB::all("SELECT r.*, t.name AS type_name, t.color, t.paid FROM leave_requests r JOIN leave_types t ON t.id = r.leave_type_id WHERE r.id IN ($in)", $ids),
+            'permission' => DB::all("SELECT * FROM permission_requests WHERE id IN ($in)", $ids),
+            'mission' => DB::all("SELECT * FROM missions WHERE id IN ($in)", $ids),
+        };
+        return array_column($rows, null, 'id');
+    }
+
+    private static function table(string $type): string
+    {
+        if (!isset(self::TABLES[$type])) {
+            throw new \InvalidArgumentException('Unknown request type');
+        }
+        return self::TABLES[$type];
+    }
+}

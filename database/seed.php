@@ -8,7 +8,8 @@ declare(strict_types=1);
  *   php database/seed.php           (only when there are no employees yet)
  *   php database/seed.php --force   (wipes employees / attendance / payroll first)
  *
- * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123
+ * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123,
+ *              omar / omar1234 (team leader), mahmoud / mahmoud123 (administrative manager)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -20,10 +21,13 @@ use App\Core\DB;
 use App\Core\Settings;
 use App\Services\Installer;
 use App\Services\PayrollService;
+use App\Services\RequestService;
+use App\Services\Workflow;
 
 $force = in_array('--force', $argv, true);
 
 Installer::createSchema();
+Installer::migrate();
 Installer::seedDefaults('Sama HR', '5,6');
 Settings::flush();
 Settings::applyTimezone();
@@ -33,7 +37,7 @@ if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
         exit("Employees already exist. Use --force to wipe them and reseed.\n");
     }
     DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach (['payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments'] as $t) {
+    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments'] as $t) {
         DB::pdo()->exec("TRUNCATE TABLE `$t`");
     }
     DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
@@ -89,6 +93,15 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
 
 DB::insert('users', ['username' => 'hr', 'password_hash' => password_hash('hr123456', PASSWORD_DEFAULT), 'role' => 'hr', 'employee_id' => $emps[1]['id']]);
 DB::insert('users', ['username' => 'ahmed', 'password_hash' => password_hash('ahmed123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[0]['id']]);
+DB::insert('users', ['username' => 'omar', 'password_hash' => password_hash('omar1234', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[2]['id']]);
+DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('mahmoud123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[10]['id']]);
+
+// Approval chain: team leaders, department manager, company-wide administrative manager
+foreach ([0 => 2, 9 => 2, 3 => 7, 11 => 1] as $member => $leader) { // Ahmed & Dina → Omar, Sara → Laila, Rana → Mona
+    DB::update('employees', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$emps[$member]['id']]);
+}
+DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
+Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
 
 // Holidays (sample — adjust to the official calendar)
 $year = (int) date('Y');
@@ -97,7 +110,10 @@ foreach ([
     "$year-05-01" => 'Labour Day', "$year-06-30" => 'June 30 Revolution', "$year-07-23" => 'Revolution Day (July 23)',
     "$year-10-06" => 'Armed Forces Day',
 ] as $date => $name) {
-    DB::insert('holidays', ['holiday_date' => $date, 'name' => $name]);
+    $hid = DB::insert('holidays', ['holiday_date' => $date, 'name' => $name]);
+    if (str_ends_with($date, '-10-06')) {
+        DB::insert('holiday_departments', ['holiday_id' => $hid, 'department_id' => $dept['Operations']]); // operations works normally
+    }
 }
 
 // Terminal
@@ -121,7 +137,8 @@ foreach ($leaves as [$emp, $type, $from, $to, $status, $reason]) {
     $s = add_days(today(), $from);
     $e = add_days(today(), $to);
     $days = App\Services\LeaveService::workingDays($emp, $s, $e) ?: 1;
-    DB::insert('leave_requests', ['employee_id' => $emp, 'leave_type_id' => $type, 'start_date' => $s, 'end_date' => $e, 'days' => $days, 'reason' => $reason, 'status' => $status, 'reviewed_at' => $status === 'approved' ? $now : null]);
+    $lid = DB::insert('leave_requests', ['employee_id' => $emp, 'leave_type_id' => $type, 'start_date' => $s, 'end_date' => $e, 'days' => $days, 'reason' => $reason, 'status' => $status, 'reviewed_at' => $status === 'approved' ? $now : null]);
+    $status === 'approved' ? Workflow::approveDirectly('leave', $lid, $emp, null) : Workflow::start('leave', $lid, $emp);
     if ($status === 'approved') {
         foreach (date_range($s, $e) as $d) {
             $leaveDays[$emp][$d] = true;
@@ -166,10 +183,22 @@ foreach ($emps as $k => $e) {
 }
 DB::update('devices', ['log_count' => $count], 'id = ?', [$device]);
 
+// Permissions and missions
+RequestService::createPermission($emps[0]['id'], add_days(today(), -2), '08:30', '10:30', 'late_arrival', 'Doctor appointment', true);
+RequestService::createPermission($emps[0]['id'], add_days(today(), 1), '15:00', '17:00', 'early_leave', 'Family matter');
+RequestService::createPermission($emps[3]['id'], add_days(today(), 2), '11:00', '12:30', 'during_day', 'Bank errand');
+RequestService::createMission($emps[4]['id'], add_days(today(), -3), add_days(today(), -3), null, null, 'Alexandria port', 'Receive shipment', true);
+RequestService::createMission($emps[0]['id'], add_days(today(), 5), add_days(today(), 5), '10:00', '14:00', 'Client office — Nasr City', 'System installation');
+RequestService::createMission($emps[7]['id'], add_days(today(), 7), add_days(today(), 8), null, null, 'Cairo ICT exhibition', 'Sales booth');
+// Ahmed's annual leave: the team leader already approved, now waiting for the administrative manager
+$ahmedLeave = (int) DB::val("SELECT id FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$emps[0]['id']]);
+$omarUser = (int) DB::val("SELECT id FROM users WHERE username = 'omar'");
+Workflow::act('leave', $ahmedLeave, ['id' => $omarUser, 'role' => 'employee', 'employee_id' => $emps[2]['id']], true, 'OK from my side');
+
 // Payroll for last month (finalized) so employees can see a payslip
 $lastMonth = gmdate('Y-m', strtotime('first day of last month'));
 $runId = PayrollService::generate($lastMonth, null);
 DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now], 'id = ?', [$runId]);
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
-echo "Logins: hr / hr123456 (HR), ahmed / ahmed123 (employee)\n";
+echo "Logins: hr / hr123456 (HR), ahmed / ahmed123 (employee), omar / omar1234 (team leader), mahmoud / mahmoud123 (administrative manager)\n";

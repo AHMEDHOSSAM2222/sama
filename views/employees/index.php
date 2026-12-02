@@ -13,7 +13,7 @@
   </select>
   <button class="btn" type="submit"><?= e(__('Search')) ?></button>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/employees', $filters + ['export' => 'csv'])) ?>"><?= icon('download') ?> CSV</a>
+  <a class="btn" href="<?= e(url('/employees', $filters + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
   <a class="btn btn-primary" href="<?= e(url('/employees/create')) ?>"><?= icon('plus') ?> <?= e(__('Add employee')) ?></a>
 </form>
 

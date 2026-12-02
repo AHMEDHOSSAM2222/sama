@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS departments (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name       VARCHAR(120) NOT NULL UNIQUE,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  manager_id INT UNSIGNED NULL,                     -- administrative manager (approves requests)
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_dept_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS shifts (
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS employees (
   job_title        VARCHAR(120) NULL,
   department_id    INT UNSIGNED NULL,
   shift_id         INT UNSIGNED NULL,
+  team_leader_id   INT UNSIGNED NULL,               -- first approver of the employee's requests
   hire_date        DATE NULL,
   base_salary      DECIMAL(12,2) NOT NULL DEFAULT 0,
   allowances       DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -47,7 +50,8 @@ CREATE TABLE IF NOT EXISTS employees (
   created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_emp_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
-  CONSTRAINT fk_emp_shift      FOREIGN KEY (shift_id)      REFERENCES shifts(id)      ON DELETE SET NULL
+  CONSTRAINT fk_emp_shift      FOREIGN KEY (shift_id)      REFERENCES shifts(id)      ON DELETE SET NULL,
+  CONSTRAINT fk_emp_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id)  ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -142,7 +146,7 @@ CREATE TABLE IF NOT EXISTS attendance_logs (
   device_pin  VARCHAR(24)  NULL,
   punch_time  DATETIME     NOT NULL,
   punch_type  ENUM('auto','in','out','break_out','break_in','ot_in','ot_out') NOT NULL DEFAULT 'auto',
-  source      ENUM('device','webauthn','kiosk','manual') NOT NULL,
+  source      ENUM('device','webauthn','kiosk','manual','import') NOT NULL,
   verify_mode VARCHAR(20)  NULL,
   device_id   INT UNSIGNED NULL,
   note        VARCHAR(255) NULL,
@@ -168,6 +172,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
   name          VARCHAR(80) NOT NULL UNIQUE,
   days_per_year DECIMAL(5,1) NULL,                  -- NULL = unlimited
   paid          TINYINT(1) NOT NULL DEFAULT 1,
+  waiting_months TINYINT UNSIGNED NOT NULL DEFAULT 0, -- months of service before this leave can be used
   color         VARCHAR(7) NOT NULL DEFAULT '#2563eb'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -228,6 +233,89 @@ CREATE TABLE IF NOT EXISTS payslips (
   UNIQUE KEY ux_payslip (run_id, employee_id),
   CONSTRAINT fk_slip_run      FOREIGN KEY (run_id)      REFERENCES payroll_runs(id) ON DELETE CASCADE,
   CONSTRAINT fk_slip_employee FOREIGN KEY (employee_id) REFERENCES employees(id)    ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Departments that work normally on a public holiday (the holiday does not apply to them).
+CREATE TABLE IF NOT EXISTS holiday_departments (
+  holiday_id    INT UNSIGNED NOT NULL,
+  department_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (holiday_id, department_id),
+  CONSTRAINT fk_hd_holiday    FOREIGN KEY (holiday_id)    REFERENCES holidays(id)    ON DELETE CASCADE,
+  CONSTRAINT fk_hd_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Short permissions (إذن): leave early, come late or go out during the day, on a date between two times.
+CREATE TABLE IF NOT EXISTS permission_requests (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  employee_id     INT UNSIGNED NOT NULL,
+  permission_date DATE NOT NULL,
+  from_time       TIME NOT NULL,
+  to_time         TIME NOT NULL,
+  minutes         SMALLINT UNSIGNED NOT NULL,
+  kind            ENUM('late_arrival','early_leave','during_day') NOT NULL DEFAULT 'during_day',
+  reason          VARCHAR(500) NULL,
+  status          ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
+  created_by      INT UNSIGNED NULL,
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_perm_emp (employee_id, permission_date),
+  CONSTRAINT fk_perm_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_perm_user     FOREIGN KEY (created_by)  REFERENCES users(id)     ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Missions (مأمورية): work outside the office, whole days or between two times.
+CREATE TABLE IF NOT EXISTS missions (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  employee_id INT UNSIGNED NOT NULL,
+  start_date  DATE NOT NULL,
+  end_date    DATE NOT NULL,
+  from_time   TIME NULL,                            -- NULL = whole day(s)
+  to_time     TIME NULL,
+  destination VARCHAR(160) NOT NULL,
+  purpose     VARCHAR(500) NULL,
+  status      ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
+  created_by  INT UNSIGNED NULL,
+  created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_mission_emp (employee_id, start_date),
+  CONSTRAINT fk_mission_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_mission_user     FOREIGN KEY (created_by)  REFERENCES users(id)     ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Approval chain of every leave / permission / mission: team leader → administrative manager → HR.
+CREATE TABLE IF NOT EXISTS approval_steps (
+  id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  request_type ENUM('leave','permission','mission') NOT NULL,
+  request_id   INT UNSIGNED NOT NULL,
+  employee_id  INT UNSIGNED NOT NULL,               -- who made the request
+  step_order   TINYINT UNSIGNED NOT NULL,
+  role         ENUM('team_leader','manager','hr') NOT NULL,
+  approver_id  INT UNSIGNED NULL,                   -- employee who must approve (team leader / manager)
+  status       ENUM('waiting','pending','approved','rejected','skipped') NOT NULL DEFAULT 'waiting',
+  acted_by     INT UNSIGNED NULL,
+  acted_at     DATETIME NULL,
+  note         VARCHAR(255) NULL,
+  KEY ix_steps_request (request_type, request_id),
+  KEY ix_steps_pending (status, role, approver_id),
+  CONSTRAINT fk_step_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_step_approver FOREIGN KEY (approver_id) REFERENCES employees(id) ON DELETE SET NULL,
+  CONSTRAINT fk_step_user     FOREIGN KEY (acted_by)    REFERENCES users(id)     ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Employee papers (PDF / images). Files live in storage/documents, outside the web root.
+CREATE TABLE IF NOT EXISTS employee_documents (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  employee_id   INT UNSIGNED NOT NULL,
+  title         VARCHAR(160) NOT NULL,
+  category      VARCHAR(80)  NULL,
+  original_name VARCHAR(255) NOT NULL,
+  stored_name   VARCHAR(80)  NOT NULL UNIQUE,
+  mime          VARCHAR(60)  NOT NULL,
+  size          INT UNSIGNED NOT NULL,
+  expires_on    DATE NULL,
+  uploaded_by   INT UNSIGNED NULL,
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY ix_doc_emp (employee_id),
+  CONSTRAINT fk_doc_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_doc_user     FOREIGN KEY (uploaded_by) REFERENCES users(id)     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

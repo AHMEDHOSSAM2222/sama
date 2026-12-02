@@ -1,6 +1,6 @@
 <?= render('attendance/_tabs', ['active' => 'daily']) ?>
 <?php
-$chips = ['' => 'All', 'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'pending' => 'Not yet', 'weekend' => 'Weekend', 'holiday' => 'Holiday'];
+$chips = ['' => 'All', 'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'mission' => 'Mission', 'pending' => 'Not yet', 'weekend' => 'Weekend', 'holiday' => 'Holiday'];
 $total = array_sum($counts);
 ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance')) ?>">
@@ -14,7 +14,7 @@ $total = array_sum($counts);
   <input type="hidden" name="status" value="<?= e($filters['status']) ?>">
   <span class="spacer"></span>
   <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
-  <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'csv'] + $filters)) ?>"><?= icon('download') ?> CSV</a>
+  <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
 <div class="chips" style="margin-bottom:14px">
@@ -43,7 +43,7 @@ $total = array_sum($counts);
         <td class="right num"><?= $d['late'] ? '<span style="color:var(--warn)">' . e(fmt_minutes($d['late'])) . '</span>' : '—' ?></td>
         <td class="right num"><?= e(fmt_minutes($d['early'])) ?></td>
         <td class="right num"><?= e(fmt_minutes($d['overtime'])) ?></td>
-        <td><?= status_badge($d['status']) ?><?php if ($d['leave'] && $d['status'] === 'leave'): ?> <small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?><?php if ($d['holiday']): ?> <small class="muted"><?= e($d['holiday']) ?></small><?php endif; ?></td>
+        <td><?= status_badge($d['status']) ?><?php if ($d['leave'] && $d['status'] === 'leave'): ?> <small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?><?php if ($d['holiday']): ?> <small class="muted"><?= e($d['holiday']) ?></small><?php endif; ?><?php if ($d['mission']): ?> <small class="muted"><?= e($d['mission']) ?></small><?php endif; ?><?php if ($d['permission']): ?><br><small class="muted"><?= e(__('Permission')) ?> <?= e(fmt_minutes($d['permission'])) ?></small><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
