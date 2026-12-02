@@ -6,7 +6,7 @@ $next = gmdate('Y-m', gmmktime(0, 0, 0, $m + 1, 1, $y));
 $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
 ?>
 <div class="toolbar">
-  <?php if ($backUrl): ?><a class="btn btn-ghost" href="<?= e($backUrl) ?>">← <?= e(full_name($emp)) ?></a><?php endif; ?>
+  <?php if ($backUrl): ?><a class="btn btn-ghost" href="<?= e($backUrl) ?>">← <?= e($backLabel ?? full_name($emp)) ?></a><?php endif; ?>
   <a class="btn btn-sm" href="<?= e(url($monthUrl, $extraQuery + ['month' => $prev])) ?>">‹</a>
   <form method="get" action="<?= e(url($monthUrl)) ?>"><?php foreach ($extraQuery as $k => $v): ?><input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>"><?php endforeach; ?><input type="month" name="month" value="<?= e($month) ?>" data-autosubmit></form>
   <a class="btn btn-sm" href="<?= e(url($monthUrl, $extraQuery + ['month' => $next])) ?>">›</a>

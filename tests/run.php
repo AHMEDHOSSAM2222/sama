@@ -36,6 +36,7 @@ use App\Services\Workflow;
 use App\Services\Xlsx;
 use App\Services\Mailer;
 use App\Services\Notifier;
+use App\Services\Team;
 use App\Services\SmtpClient;
 
 // ---------------------------------------------------------------- fresh database
@@ -429,6 +430,28 @@ test('migration is safe to run again', function () {
 
 
 
+
+// ================================================================= my team
+test('team: a team leader sees their direct reports, a department manager the whole department', function () use ($tl, $mgr, $member, $emp, $tlUser, $mgrUser, $hrUser, $wfDept) {
+    $quit = DB::insert('employees', ['code' => 'WF-OLD', 'first_name' => 'Left', 'last_name' => 'Company', 'team_leader_id' => $tl, 'department_id' => $wfDept, 'status' => 'inactive']);
+    assert_eq([$member], Team::memberIds($tl));
+    $mgrTeam = Team::memberIds($mgr);
+    sort($mgrTeam);
+    $expected = [$tl, $member];
+    sort($expected);
+    assert_eq($expected, $mgrTeam);                 // everyone active in the managed department, not the manager
+    assert_eq([], Team::memberIds($member));
+    assert_true(Team::canView($tlUser, $member));
+    assert_true(!Team::canView($tlUser, $mgr));     // not a direct report
+    assert_true(!Team::canView($tlUser, $quit));    // inactive
+    assert_true(!Team::canView($tlUser, $emp));     // another department
+    assert_true(Team::canView($mgrUser, $tl));
+    assert_true(Team::canView($hrUser, $emp));      // HR sees everyone
+    $days = AttendanceEngine::compute('2025-03-03', '2025-03-03', ['employee_ids' => Team::memberIds($tl)]);
+    assert_eq([$member], array_keys($days));
+    assert_eq([], AttendanceEngine::compute('2025-03-03', '2025-03-03', ['employee_ids' => []]));
+});
+
 // ================================================================= in-app notifications (the bell)
 test('in-app notifications: each approver gets a message when the request reaches them, then the employee', function () use ($member, $annual, $tlUser, $mgrUser, $hrUser, $memberUser) {
     DB::run('DELETE FROM notifications');
@@ -618,6 +641,28 @@ test('web: pages require login and POST requires a CSRF token', function () use 
     assert_true(str_contains(implode("\n", $headers), 'Location: /login'));
     [$code] = http('POST', "$base/login", 'username=x&password=y', 'application/x-www-form-urlencoded');
     assert_eq(419, $code);
+});
+
+
+test('web: a team leader can open their team and members, but not other employees', function () use ($base, $tl, $member, $emp) {
+    DB::update('users', ['username' => 'leader.web', 'password_hash' => password_hash('leader123', PASSWORD_DEFAULT)], 'employee_id = ?', [$tl]);
+    DB::update('users', ['username' => 'member.web', 'password_hash' => password_hash('member123', PASSWORD_DEFAULT)], 'employee_id = ?', [$member]);
+    $leader = web_login($base, 'leader.web', 'leader123');
+    [$code, $page] = http('GET', "$base/team?date=2025-03-05", '', 'text/plain', [$leader]);
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'Team Member'));
+    assert_true(!str_contains($page, 'Test One')); // not in the team
+    [$code] = http('GET', "$base/team/$member?month=2025-03", '', 'text/plain', [$leader]);
+    assert_eq(200, $code);
+    [$code] = http('GET', "$base/team/$emp", '', 'text/plain', [$leader]);
+    assert_eq(403, $code);
+    [$code] = http('GET', "$base/team/monthly?month=2025-03&export=1", '', 'text/plain', [$leader]);
+    assert_eq(200, $code);
+    [$code] = http('GET', "$base/employees", '', 'text/plain', [$leader]); // HR pages stay closed
+    assert_eq(403, $code);
+    $plain = web_login($base, 'member.web', 'member123');
+    [$code] = http('GET', "$base/team", '', 'text/plain', [$plain]);
+    assert_eq(403, $code);
 });
 
 stop_server($server);

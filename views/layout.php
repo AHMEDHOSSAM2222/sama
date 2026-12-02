@@ -12,6 +12,7 @@ $nav = static function (string $href, string $label, string $icon, bool $exact =
         . ($badge > 0 ? '<span class="nav-badge">' . $badge . '</span>' : '') . '</a>';
 };
 $approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
+$teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
     || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
@@ -63,6 +64,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($u && $u['employee_id']): ?>
         <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
+        <?php if ($teamSize): ?><?= $nav('/team', 'My team', 'users') ?><?php endif; ?>
         <?php if (!$staff && ($isApprover || $approvalCount)): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
         <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
         <?= $nav('/me/leaves', 'My leaves', 'leave') ?>

@@ -134,6 +134,11 @@ $r->post('/users', [C\SettingsController::class, 'saveUser']);
 $r->post('/users/{id}', [C\SettingsController::class, 'saveUser']);
 $r->post('/users/{id}/delete', [C\SettingsController::class, 'deleteUser']);
 
+// My team (team leaders / administrative managers)
+$r->get('/team', [C\TeamController::class, 'today']);
+$r->get('/team/monthly', [C\TeamController::class, 'monthly']);
+$r->get('/team/{id}', [C\TeamController::class, 'member']);
+
 // Employee self-service
 $r->get('/me', [C\MeController::class, 'today']);
 $r->get('/me/attendance', [C\MeController::class, 'attendance']);

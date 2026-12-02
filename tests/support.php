@@ -209,14 +209,32 @@ function stop_server(array $server): void
 }
 
 /** @return array{0:int,1:string,2:list<string>} */
-function http(string $method, string $url, string $body = '', string $type = 'text/plain'): array
+function http(string $method, string $url, string $body = '', string $type = 'text/plain', array $headers = []): array
 {
     $ctx = stream_context_create(['http' => [
-        'method' => $method, 'content' => $body, 'header' => "Content-Type: $type\r\n",
+        'method' => $method, 'content' => $body, 'header' => "Content-Type: $type\r\n" . implode('', array_map(static fn ($h) => "$h\r\n", $headers)),
         'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 10,
     ]]);
     $res = file_get_contents($url, false, $ctx);
     $headers = $http_response_header ?? [];
     preg_match('#^HTTP/\S+ (\d{3})#', $headers[0] ?? '', $m);
     return [(int) ($m[1] ?? 0), (string) $res, $headers];
+}
+
+/** Signs in through the login form and returns the session cookie header. */
+function web_login(string $base, string $username, string $password): string
+{
+    $cookie = static function (array $headers, string $current): string {
+        foreach ($headers as $h) {
+            if (preg_match('/^Set-Cookie:\s*(sama_hr=[^;]+)/i', $h, $m)) {
+                $current = 'Cookie: ' . $m[1];
+            }
+        }
+        return $current;
+    };
+    [, $page, $headers] = http('GET', "$base/login");
+    $jar = $cookie($headers, '');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    [, , $headers] = http('POST', "$base/login", http_build_query(['_csrf' => $m[1] ?? '', 'username' => $username, 'password' => $password]), 'application/x-www-form-urlencoded', [$jar]);
+    return $cookie($headers, $jar);
 }

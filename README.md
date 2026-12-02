@@ -15,6 +15,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
 | **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
+| **My team** | Team leaders see their team's attendance (today or any day, monthly summary and grid, Excel), each member's calendar, leave balance and open requests, plus a "My team today" card on My day. Administrative managers see the employees of the departments they manage. Nobody can open employees outside their team |
 | **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
 | **Employee documents** | Upload PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
@@ -97,7 +98,7 @@ Open http://localhost:8000. Demo logins:
 * `admin` / `admin123`
 * `hr` / `hr123456`
 * `ahmed` / `ahmed123` (employee)
-* `omar` / `omar1234` (Ahmed's team leader)
+* `omar` / `omar1234` (Ahmed's and Dina's team leader; opens **My team**)
 * `mahmoud` / `mahmoud123` (administrative manager)
 
 The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.

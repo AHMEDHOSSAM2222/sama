@@ -57,6 +57,13 @@ final class AttendanceEngine
             $where[] = 'e.id = ?';
             $params[] = $filter['employee_id'];
         }
+        if (array_key_exists('employee_ids', $filter)) {
+            if (!$filter['employee_ids']) {
+                return [];
+            }
+            $where[] = 'e.id IN (' . DB::in($filter['employee_ids']) . ')';
+            array_push($params, ...array_map('intval', $filter['employee_ids']));
+        }
         if (!empty($filter['department_id'])) {
             $where[] = 'e.department_id = ?';
             $params[] = $filter['department_id'];

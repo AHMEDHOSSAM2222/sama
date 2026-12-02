@@ -44,6 +44,20 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
   </div>
 
   <div class="stack">
+    <?php if ($team): ?>
+    <div class="card">
+      <div class="card-header"><h2><?= icon('users') ?> <?= e(__('My team today')) ?></h2><a class="btn btn-sm" href="<?= e(url('/team')) ?>"><?= e(__('Details')) ?></a></div>
+      <div class="card-body">
+        <dl class="dl">
+          <dt><span class="stat-dot" style="background:var(--ok)"></span> <?= e(__('Present')) ?></dt><dd><?= $team['present'] ?> / <?= $team['size'] ?></dd>
+          <dt><span class="stat-dot" style="background:var(--warn)"></span> <?= e(__('Late')) ?></dt><dd><?= $team['late'] ?></dd>
+          <dt><span class="stat-dot" style="background:var(--danger)"></span> <?= e(__('Absent')) ?></dt><dd><?= $team['absent'] ?></dd>
+          <dt><span class="stat-dot" style="background:var(--info)"></span> <?= e(__('On leave')) ?> / <?= e(__('Mission')) ?></dt><dd><?= $team['leave'] ?> / <?= $team['mission'] ?></dd>
+          <dt><span class="stat-dot" style="background:var(--faint)"></span> <?= e(__('Not yet in')) ?></dt><dd><?= $team['pending'] ?></dd>
+        </dl>
+      </div>
+    </div>
+    <?php endif; ?>
     <div class="card">
       <div class="card-header"><h2><?= e(__('This month')) ?></h2><a class="btn btn-sm" href="<?= e(url('/me/attendance')) ?>"><?= e(__('Details')) ?></a></div>
       <div class="card-body">

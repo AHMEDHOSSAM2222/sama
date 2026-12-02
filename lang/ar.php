@@ -813,4 +813,15 @@ return [
     ':n min ago' => 'منذ :n دقيقة',
     ':n h ago' => 'منذ :n ساعة',
     ':n d ago' => 'منذ :n يوم',
+    // ---- My team
+    'My team' => 'فريقي',
+    'My team today' => 'فريقي اليوم',
+    'Team' => 'الفريق',
+    ':n people in your team' => 'عدد أفراد فريقك: :n',
+    ':n at work right now.' => ':n في العمل الآن.',
+    'Showing' => 'المعروض',
+    'This employee is not in your team.' => 'هذا الموظف ليس من فريقك.',
+    'You are not a team leader or manager of any employees.' => 'أنت لست تيم ليدر أو مديراً لأي موظفين.',
+    'Pending and upcoming requests' => 'الطلبات المعلّقة والقادمة',
+    'No requests.' => 'لا توجد طلبات.',
 ];

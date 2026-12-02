@@ -10,6 +10,7 @@ use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
 use App\Services\RequestService;
+use App\Services\Team;
 use App\Services\Workflow;
 
 /** Employee self-service. */
@@ -44,7 +45,27 @@ final class MeController
             'ipAllowed' => ip_allowed(App::clientIp(), (string) Settings::get('punch_allowed_ips')),
             'month' => AttendanceEngine::summarize($monthData[$id]['days']),
             'balances' => LeaveService::balances($id, (int) date('Y')),
+            'team' => $this->teamToday($id),
         ]);
+    }
+
+    /** Today's status counts for a team leader's team (null when they lead nobody). */
+    private function teamToday(int $employeeId): ?array
+    {
+        $ids = Team::memberIds($employeeId);
+        if (!$ids) {
+            return null;
+        }
+        $today = today();
+        $counts = ['size' => count($ids), 'present' => 0, 'late' => 0, 'absent' => 0, 'leave' => 0, 'mission' => 0, 'pending' => 0, 'atWork' => 0];
+        foreach (AttendanceEngine::compute($today, $today, ['employee_ids' => $ids]) as $row) {
+            $d = $row['days'][$today];
+            if (isset($counts[$d['status']])) {
+                $counts[$d['status']]++;
+            }
+            $counts['atWork'] += $d['open'] ? 1 : 0;
+        }
+        return $counts;
     }
 
     public function attendance(): void
