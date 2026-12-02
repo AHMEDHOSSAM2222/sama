@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 3;
+    public const SCHEMA_VERSION = 4;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -116,7 +116,7 @@ final class Installer
             );
         }
 
-        // Version 3 only adds the email_queue table, which createSchema() above creates.
+        // Versions 3 and 4 only add tables (email_queue, notifications), which createSchema() above creates.
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

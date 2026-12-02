@@ -804,4 +804,13 @@ return [
     'Test email sent to :to. Check the inbox (and the spam folder).' => 'تم إرسال إيميل تجريبي إلى :to. راجع صندوق الوارد (والرسائل غير المرغوبة).',
     'Sending failed: :error' => 'فشل الإرسال: :error',
     'Sent: :sent, failed: :failed.' => 'تم الإرسال: :sent، فشل: :failed.',
+    // ---- In-app notifications
+    'Notifications' => 'الإشعارات',
+    'Mark all as read' => 'تحديد الكل كمقروء',
+    'No notifications yet.' => 'لا توجد إشعارات بعد.',
+    'Waiting for your approval as :role.' => 'بانتظار موافقتك بصفتك :role.',
+    'just now' => 'الآن',
+    ':n min ago' => 'منذ :n دقيقة',
+    ':n h ago' => 'منذ :n ساعة',
+    ':n d ago' => 'منذ :n يوم',
 ];

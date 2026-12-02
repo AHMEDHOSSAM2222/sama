@@ -9,23 +9,136 @@ use App\Core\Lang;
 use App\Core\Settings;
 
 /**
- * Email notifications for leave / permission / mission requests:
+ * Notifications for leave / permission / mission requests:
  *   - the approver of the current step (team leader, administrative manager, or HR) when a request reaches them;
- *   - the employee when the request is approved or rejected (optional).
+ *   - the employee when the request is approved or rejected.
+ * They always appear inside the system (the bell). Emails are sent too only when email is
+ * switched on in config ('email_notifications') and set up in Settings.
  */
 final class Notifier
 {
     /** A request is now waiting at its current step → tell the approver(s). */
     public static function stepPending(string $type, int $requestId): void
     {
-        if (!Mailer::enabled()) {
-            return;
-        }
         $step = Workflow::current($type, $requestId);
         $info = self::requestInfo($type, $requestId);
         if (!$step || !$info) {
             return;
         }
+        $data = self::data($type, $info) + ['role' => $step['role']];
+        foreach (self::approverUsers($step, (int) $info['request']['employee_id']) as $userId) {
+            self::notify($userId, 'approval_needed', $type, $requestId, $data, '/approvals');
+        }
+        if (Mailer::enabled()) {
+            self::emailApprovers($type, $requestId, $step, $info);
+        }
+    }
+
+    /** The request was approved / rejected → tell the employee. */
+    public static function decided(string $type, int $requestId, string $status): void
+    {
+        $info = self::requestInfo($type, $requestId);
+        if (!$info) {
+            return;
+        }
+        $myPage = ['leave' => '/me/leaves', 'permission' => '/me/permissions', 'mission' => '/me/missions'][$type];
+        $note = DB::val(
+            "SELECT note FROM approval_steps WHERE request_type = ? AND request_id = ? AND status IN ('approved','rejected') ORDER BY step_order DESC LIMIT 1",
+            [$type, $requestId]
+        );
+        $userId = DB::val('SELECT id FROM users WHERE employee_id = ? AND active = 1', [$info['request']['employee_id']]);
+        if ($userId) {
+            self::notify((int) $userId, 'request_decided', $type, $requestId, self::data($type, $info) + ['status' => $status, 'note' => $note], $myPage);
+        }
+        if (Mailer::enabled() && Settings::bool('notify_employee_decisions') && $info['employee']['email']) {
+            self::emailDecision($type, $requestId, $status, $info, $myPage);
+        }
+    }
+
+    // ------------------------------------------------------------------ in-app notifications
+
+    private static function notify(int $userId, string $kind, string $type, int $requestId, array $data, string $url): void
+    {
+        DB::insert('notifications', [
+            'user_id' => $userId,
+            'kind' => $kind,
+            'request_type' => $type,
+            'request_id' => $requestId,
+            'data' => json_encode($data, JSON_UNESCAPED_UNICODE),
+            'url' => $url,
+            'created_at' => now(),
+        ]);
+    }
+
+    /** @return list<int> users who may act on the step (never the requester) */
+    private static function approverUsers(array $step, int $requesterEmployeeId): array
+    {
+        $rows = $step['role'] === 'hr'
+            ? DB::all("SELECT id FROM users WHERE active = 1 AND role IN ('hr','admin') AND (employee_id IS NULL OR employee_id <> ?)", [$requesterEmployeeId])
+            : ($step['approver_id'] ? DB::all('SELECT id FROM users WHERE active = 1 AND employee_id = ?', [$step['approver_id']]) : []);
+        return array_map('intval', array_column($rows, 'id'));
+    }
+
+    /** Raw values kept with the notification; the text is built when it is shown, in the reader's language. */
+    private static function data(string $type, array $info): array
+    {
+        $r = $info['request'];
+        $base = ['name' => full_name($info['employee']), 'code' => $info['employee']['code']];
+        return $base + match ($type) {
+            'leave' => ['detail' => $r['type_name'], 'start' => $r['start_date'], 'end' => $r['end_date'], 'days' => (float) $r['days']],
+            'permission' => ['detail' => $r['kind'], 'start' => $r['permission_date'], 'from' => substr($r['from_time'], 0, 5), 'to' => substr($r['to_time'], 0, 5)],
+            'mission' => ['detail' => $r['destination'], 'start' => $r['start_date'], 'end' => $r['end_date'],
+                'from' => $r['from_time'] ? substr($r['from_time'], 0, 5) : null, 'to' => $r['to_time'] ? substr($r['to_time'], 0, 5) : null],
+        };
+    }
+
+    public static function unreadCount(int $userId): int
+    {
+        return (int) DB::val('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL', [$userId]);
+    }
+
+    /** @return list<array> latest notifications with 'title', 'body' and 'ago' ready to show */
+    public static function latest(int $userId, int $limit = 8): array
+    {
+        $rows = DB::all('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT ' . max(1, $limit), [$userId]);
+        return array_map(static fn ($n) => $n + self::text($n) + ['ago' => time_ago($n['created_at'])], $rows);
+    }
+
+    /** @return array{title:string,body:string} */
+    public static function text(array $n): array
+    {
+        $d = json_decode((string) $n['data'], true) ?: [];
+        $type = (string) $n['request_type'];
+        $typeName = self::typeName($type);
+        $summary = self::summary($type, $d);
+        if ($n['kind'] === 'approval_needed') {
+            return [
+                'title' => __('New :type request from :name', [':type' => $typeName, ':name' => $d['name'] ?? '']),
+                'body' => $summary . ' · ' . __('Waiting for your approval as :role.', [':role' => __(Workflow::ROLES[$d['role'] ?? 'hr'] ?? '')]),
+            ];
+        }
+        $approved = ($d['status'] ?? '') === 'approved';
+        return [
+            'title' => $approved ? __('Your :type request was approved', [':type' => $typeName]) : __('Your :type request was rejected', [':type' => $typeName]),
+            'body' => $summary . (!empty($d['note']) ? ' — “' . $d['note'] . '”' : ''),
+        ];
+    }
+
+    private static function summary(string $type, array $d): string
+    {
+        $dates = isset($d['start']) ? fmt_date($d['start']) . (!empty($d['end']) && $d['end'] !== $d['start'] ? ' → ' . fmt_date($d['end']) : '') : '';
+        $times = !empty($d['from']) ? $d['from'] . '–' . $d['to'] : '';
+        return implode(' · ', array_filter(match ($type) {
+            'leave' => [$d['detail'] ?? '', $dates, isset($d['days']) ? days_label($d['days']) : ''],
+            'permission' => [permission_kind((string) ($d['detail'] ?? '')), $dates, $times],
+            default => [$d['detail'] ?? '', $dates, $times ?: __('Whole day')],
+        }, static fn ($v) => $v !== ''));
+    }
+
+    // ------------------------------------------------------------------ email (hidden unless switched on in config)
+
+    private static function emailApprovers(string $type, int $requestId, array $step, array $info): void
+    {
         foreach (self::approverEmails($step) as $email => $name) {
             if (strcasecmp($email, (string) $info['employee']['email']) === 0) {
                 continue; // never ask someone to approve their own request
@@ -42,22 +155,13 @@ final class Notifier
         }
     }
 
-    /** The request was approved / rejected → tell the employee. */
-    public static function decided(string $type, int $requestId, string $status): void
+    private static function emailDecision(string $type, int $requestId, string $status, array $info, string $myPage): void
     {
-        if (!Mailer::enabled() || !Settings::bool('notify_employee_decisions')) {
-            return;
-        }
-        $info = self::requestInfo($type, $requestId);
-        if (!$info || !$info['employee']['email']) {
-            return;
-        }
-        Lang::using(self::language(), static function () use ($type, $requestId, $status, $info): void {
+        Lang::using(self::language(), static function () use ($type, $requestId, $status, $info, $myPage): void {
             $typeName = self::typeName($type);
             $subject = $status === 'approved'
                 ? __('Your :type request was approved', [':type' => $typeName])
                 : __('Your :type request was rejected', [':type' => $typeName]);
-            $myPage = ['leave' => '/me/leaves', 'permission' => '/me/permissions', 'mission' => '/me/missions'][$type];
             Mailer::queue($info['employee']['email'], full_name($info['employee']), self::prefix() . $subject,
                 self::layout($subject, '', $info, $type, $requestId, url($myPage), __('View my requests')));
         });

@@ -335,4 +335,19 @@ CREATE TABLE IF NOT EXISTS email_queue (
   KEY ix_mail_status (status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- In-app notifications (the bell): a request waiting for someone's approval, or a decision for the employee.
+CREATE TABLE IF NOT EXISTS notifications (
+  id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id      INT UNSIGNED NOT NULL,
+  kind         VARCHAR(40)  NOT NULL,               -- approval_needed | request_decided
+  request_type ENUM('leave','permission','mission') NULL,
+  request_id   INT UNSIGNED NULL,
+  data         TEXT NOT NULL,                       -- JSON; the text is built in the reader's language
+  url          VARCHAR(255) NOT NULL,
+  read_at      DATETIME NULL,
+  created_at   DATETIME NOT NULL,
+  KEY ix_notif_user (user_id, read_at, id),
+  CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 SET FOREIGN_KEY_CHECKS = 1;

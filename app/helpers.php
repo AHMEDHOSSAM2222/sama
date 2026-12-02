@@ -398,6 +398,7 @@ function icon(string $name): string
         'sync'        => '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>',
         'globe'       => '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
         'print'       => '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+        'bell'        => '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     ];
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         . ($paths[$name] ?? '') . '</svg>';
@@ -411,6 +412,7 @@ function js_strings(): array
         'This device is already registered for this employee.', 'This device has no supported fingerprint sensor.',
         'Fingerprint needs HTTPS (or localhost).', 'Something went wrong.',
         'Name this device (e.g. "Office kiosk", "My phone")', 'Touch the fingerprint sensor…', 'Welcome', 'Goodbye',
+        'No notifications yet.',
     ];
     $out = [];
     foreach ($keys as $k) {
@@ -491,4 +493,17 @@ function permission_kind(string $kind): string
 function file_size_label(int $bytes): string
 {
     return $bytes >= 1048576 ? number_format($bytes / 1048576, 1) . ' MB' : max(1, (int) round($bytes / 1024)) . ' KB';
+}
+
+/** "just now", "5 min ago", "3 h ago", "2 d ago", or the date. */
+function time_ago(string $datetime): string
+{
+    $seconds = time() - strtotime($datetime);
+    return match (true) {
+        $seconds < 60 => __('just now'),
+        $seconds < 3600 => __(':n min ago', [':n' => intdiv($seconds, 60)]),
+        $seconds < 86400 => __(':n h ago', [':n' => intdiv($seconds, 3600)]),
+        $seconds < 7 * 86400 => __(':n d ago', [':n' => intdiv($seconds, 86400)]),
+        default => fmt_date($datetime),
+    };
 }

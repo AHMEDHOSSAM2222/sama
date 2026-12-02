@@ -117,10 +117,18 @@ $r->post('/holidays/{id}/delete', [C\SetupController::class, 'deleteHoliday']);
 $r->get('/settings', [C\SettingsController::class, 'index']);
 $r->post('/settings', [C\SettingsController::class, 'save']);
 $r->post('/settings/kiosk-key', [C\SettingsController::class, 'regenerateKioskKey']);
-$r->get('/settings/email', [C\SettingsController::class, 'email']);
-$r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);
-$r->post('/settings/email/test', [C\SettingsController::class, 'testEmail']);
-$r->post('/settings/email/send', [C\SettingsController::class, 'processEmails']);
+if (App\Services\Mailer::available()) { // hidden unless 'email_notifications' => true in config
+    $r->get('/settings/email', [C\SettingsController::class, 'email']);
+    $r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);
+    $r->post('/settings/email/test', [C\SettingsController::class, 'testEmail']);
+    $r->post('/settings/email/send', [C\SettingsController::class, 'processEmails']);
+}
+
+// Notifications (the bell)
+$r->get('/notifications', [C\NotificationController::class, 'index']);
+$r->get('/notifications/poll', [C\NotificationController::class, 'poll']);
+$r->post('/notifications/read-all', [C\NotificationController::class, 'readAll']);
+$r->get('/notifications/{id}', [C\NotificationController::class, 'open']);
 $r->get('/users', [C\SettingsController::class, 'users']);
 $r->post('/users', [C\SettingsController::class, 'saveUser']);
 $r->post('/users/{id}', [C\SettingsController::class, 'saveUser']);

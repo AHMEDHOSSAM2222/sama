@@ -11,10 +11,45 @@
     el.addEventListener('click', () => document.body.classList.toggle('sidebar-open'))
   );
 
-  // Close user menu when clicking elsewhere
+  // Close the user / notification menus when clicking elsewhere
   document.addEventListener('click', (e) => {
-    $$('details.user-menu[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); });
+    $$('details.user-menu[open], details.notif-menu[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); });
   });
+
+  // Notifications bell: refresh every 30 s and pop up a message when something new arrives
+  const bell = $('[data-notifications]');
+  if (bell) {
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const toast = (n) => {
+      const el = document.createElement('a');
+      el.className = 'toast';
+      el.href = n.url;
+      el.innerHTML = `<span class="toast-icon">🔔</span><span><b>${esc(n.title)}</b><small>${esc(n.body)}</small></span>`;
+      document.body.appendChild(el);
+      requestAnimationFrame(() => el.classList.add('show'));
+      setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 9000);
+    };
+    const refresh = async () => {
+      try {
+        const res = await fetch(bell.dataset.notifications, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const count = bell.querySelector('.notif-count');
+        count.textContent = data.unread;
+        count.hidden = data.unread === 0;
+        const last = Number(bell.dataset.last || 0);
+        const fresh = data.items.filter((n) => n.id > last && n.unread).reverse();
+        fresh.slice(-3).forEach(toast);
+        if (data.items.length) bell.dataset.last = data.items[0].id;
+        const list = bell.querySelector('[data-notif-items]');
+        list.innerHTML = data.items.length
+          ? data.items.map((n) => `<a class="notif-item${n.unread ? ' unread' : ''}" href="${esc(n.url)}"><b>${esc(n.title)}</b><span>${esc(n.body)}</span><small>${esc(n.ago)}</small></a>`).join('')
+          : `<div class="notif-empty">${esc(T('No notifications yet.'))}</div>`;
+      } catch (_) { /* offline — try again later */ }
+    };
+    setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  }
 
   // Confirm before submitting dangerous forms
   document.addEventListener('submit', (e) => {

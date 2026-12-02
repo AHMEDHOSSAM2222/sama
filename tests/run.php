@@ -35,6 +35,7 @@ use App\Services\RequestService;
 use App\Services\Workflow;
 use App\Services\Xlsx;
 use App\Services\Mailer;
+use App\Services\Notifier;
 use App\Services\SmtpClient;
 
 // ---------------------------------------------------------------- fresh database
@@ -427,7 +428,40 @@ test('migration is safe to run again', function () {
 });
 
 
+
+// ================================================================= in-app notifications (the bell)
+test('in-app notifications: each approver gets a message when the request reaches them, then the employee', function () use ($member, $annual, $tlUser, $mgrUser, $hrUser, $memberUser) {
+    DB::run('DELETE FROM notifications');
+    $id = LeaveService::create($member, $annual, '2025-08-04', '2025-08-04', 'wedding');
+    assert_eq([1, 0, 0], [Notifier::unreadCount($tlUser['id']), Notifier::unreadCount($mgrUser['id']), Notifier::unreadCount($hrUser['id'])]);
+    $n = Notifier::latest($tlUser['id'])[0];
+    assert_eq('New leave request from Team Member', $n['title']);
+    assert_true(str_contains($n['body'], 'Annual leave') && str_contains($n['body'], 'Team leader'));
+    assert_eq('/approvals', $n['url']);
+    Workflow::act('leave', $id, $tlUser, true);
+    assert_eq(1, Notifier::unreadCount($mgrUser['id']));
+    Workflow::act('leave', $id, $mgrUser, true);
+    assert_eq(1, Notifier::unreadCount($hrUser['id']));
+    Workflow::act('leave', $id, $hrUser, false, 'busy month');
+    $mine = Notifier::latest($memberUser['id'])[0];
+    assert_eq(['Your leave request was rejected', '/me/leaves'], [$mine['title'], $mine['url']]);
+    assert_true(str_contains($mine['body'], 'busy month'));
+    assert_eq(1, Notifier::unreadCount($memberUser['id']));
+    // The text follows the reader's language
+    $ar = App\Core\Lang::using('ar', fn () => Notifier::text($n));
+    assert_true(str_contains($ar['title'], 'طلب إجازة جديد') && str_contains($ar['body'], 'التيم ليدر'));
+    // No email is sent while email is hidden
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM email_queue'));
+});
+
+test('in-app notifications are not sent to the requester themselves', function () use ($tl, $tlUser, $mgrUser) {
+    DB::run('DELETE FROM notifications');
+    RequestService::createPermission($tl, '2025-08-05', '15:00', '16:00', 'early_leave', null); // team leader → manager → HR
+    assert_eq([0, 1], [Notifier::unreadCount($tlUser['id']), Notifier::unreadCount($mgrUser['id'])]);
+});
+
 // ================================================================= email notifications
+App\Core\App::$config['email_notifications'] = true; // email is hidden by default; switch it on for these tests
 $smtpOut = tempnam(sys_get_temp_dir(), 'smtp');
 $smtp = start_fake_smtp($smtpOut, 'PLAIN LOGIN');
 foreach ([
@@ -527,6 +561,7 @@ test('an unreachable mail server marks emails failed for a later retry', functio
 });
 stop_server($smtp);
 @unlink($smtpOut);
+App\Core\App::$config['email_notifications'] = false;
 
 // ================================================================= ZKTeco push protocol (HTTP)
 $server = start_server();

@@ -86,7 +86,22 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?php else: ?>
           <a class="lang-switch" href="<?= e(url('/lang/ar')) ?>" lang="ar"><?= icon('globe') ?> العربية</a>
         <?php endif; ?>
-        <?php if ($u): ?>
+        <?php if ($u): $unread = \App\Services\Notifier::unreadCount((int) $u['id']); $latestNotifications = \App\Services\Notifier::latest((int) $u['id'], 8); ?>
+        <details class="notif-menu" data-notifications="<?= e(url('/notifications/poll')) ?>" data-last="<?= (int) ($latestNotifications[0]['id'] ?? 0) ?>">
+          <summary class="icon-btn" aria-label="<?= e(__('Notifications')) ?>" title="<?= e(__('Notifications')) ?>"><?= icon('bell') ?><span class="notif-count"<?= $unread ? '' : ' hidden' ?>><?= $unread ?></span></summary>
+          <div class="menu notif-panel">
+            <div class="menu-head notif-head"><span><?= e(__('Notifications')) ?></span>
+              <form method="post" action="<?= e(url('/notifications/read-all')) ?>"><?= csrf_field() ?><button class="link-btn"><?= e(__('Mark all as read')) ?></button></form></div>
+            <div data-notif-items>
+              <?php if (!$latestNotifications): ?><div class="notif-empty"><?= e(__('No notifications yet.')) ?></div><?php endif; ?>
+              <?php foreach ($latestNotifications as $n): ?>
+                <a class="notif-item<?= $n['read_at'] === null ? ' unread' : '' ?>" href="<?= e(url('/notifications/' . $n['id'])) ?>">
+                  <b><?= e($n['title']) ?></b><span><?= e($n['body']) ?></span><small><?= e($n['ago']) ?></small></a>
+              <?php endforeach; ?>
+            </div>
+            <a class="notif-all" href="<?= e(url('/notifications')) ?>"><?= e(__('View all')) ?></a>
+          </div>
+        </details>
         <details class="user-menu">
           <summary><span class="avatar"><?= e($initials) ?></span><span class="user-name"><?= e($u['username']) ?></span></summary>
           <div class="menu">

@@ -15,7 +15,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
 | **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
-| **Email notifications** | Whoever a request is waiting for (team leader, administrative manager, HR) gets an email with the details and an "Open approvals" button, and the employee is emailed when it is approved or rejected. Emails can be in Arabic or English, and are sent with a built-in SMTP client (Gmail, Outlook / Microsoft 365, company servers) or PHP `mail()` |
+| **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
 | **Employee documents** | Upload PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
@@ -171,28 +171,25 @@ A step is skipped when nobody is set, when the approver is the requester, or whe
 A rejection at any step ends the request. Each request shows a row of steps (✓ approved, ⏳ waiting, ✗ rejected) with names, times and notes.
 HR can also enter a request as already approved.
 
-## Email notifications
+## Notifications
 
-Go to **Settings → Email notifications**:
+Every user has a bell 🔔 in the top bar:
+* **Team leader / administrative manager**: a message when a request reaches their step, linking to **Approvals**.
+* **HR and admins**: a message when a request reaches the HR step.
+* **Employee**: a message when their request is approved or rejected (with the approver's note).
 
-1. Tick **Send an email when a request is waiting for someone's approval**.
-2. Fill in the mail server:
-   * **Gmail**: `smtp.gmail.com`, port `587`, STARTTLS. The username is the Gmail address and the password is an **App Password** (Google account → Security → 2-Step Verification → App passwords). The normal password does not work.
-   * **Outlook / Microsoft 365**: `smtp.office365.com`, port `587`, STARTTLS.
-   * **Company mail server / cPanel hosting**: the SMTP host, port and mailbox you got from your provider.
-3. Set the **Sender email**, optionally the **HR notification emails**, and click **Send test**.
+Messages are shown in the reader's language. Approvers need a **login** linked to their employee record (Employee page → Fingerprint & login).
 
-Team leaders and managers need an **email on their employee profile**. The page lists approvers who have none.
+### Email (hidden)
 
-Emails are queued and sent right after the page that created the request has been delivered, so saving stays fast.
-Failed emails (for example, the mail server was down) are retried by:
+Sending the same notifications by email is built in but switched off and hidden. To bring it back, add this to `config/config.php`:
 
-```bash
-php scripts/send-emails.php
+```php
+'email_notifications' => true,
 ```
 
-Schedule it every 5 minutes with cron (`*/5 * * * *`) or Windows Task Scheduler (`C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\send-emails.php`).
-The SMTP password is stored in the database settings table, so protect database access and backups.
+Then **Settings → Email notifications** appears. Fill in the SMTP server (Gmail: `smtp.gmail.com`, port 587, STARTTLS, with an App Password; Microsoft 365: `smtp.office365.com`, port 587) and click **Send test**.
+`php scripts/send-emails.php` retries emails that failed; schedule it every few minutes.
 
 ## Excel import
 

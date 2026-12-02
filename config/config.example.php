@@ -17,4 +17,8 @@ return [
     'trust_proxy' => filter_var(getenv('TRUST_PROXY') ?: false, FILTER_VALIDATE_BOOL),
 
     'debug' => filter_var(getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOL),
+
+    // Email notifications are hidden: requests notify people inside the system (the bell).
+    // Set to true to show Settings → Email notifications and also send emails.
+    'email_notifications' => filter_var(getenv('EMAIL_NOTIFICATIONS') ?: false, FILTER_VALIDATE_BOOL),
 ];

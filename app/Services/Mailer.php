@@ -18,9 +18,15 @@ final class Mailer
 
     private static bool $flushScheduled = false;
 
+    /** Email can be hidden completely with 'email_notifications' => false in config. */
+    public static function available(): bool
+    {
+        return (bool) \App\Core\App::config('email_notifications', false);
+    }
+
     public static function enabled(): bool
     {
-        if (!Settings::bool('mail_enabled')) {
+        if (!self::available() || !Settings::bool('mail_enabled')) {
             return false;
         }
         return match (Settings::get('mail_driver', 'smtp')) {
