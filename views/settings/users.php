@@ -1,3 +1,7 @@
+<?php if (\App\Services\Registration::enabled() && $withoutAccount > 0): ?>
+  <div class="alert alert-info"><?= e(__('Employees can create their own account from the sign-in page with their employee code and national ID. :n employees have no account yet.', [':n' => $withoutAccount])) ?>
+    <?php if ($missingNationalId > 0): ?><b><?= e(__(':n of them have no national ID on file, so they cannot register until you add it.', [':n' => $missingNationalId])) ?></b><?php endif; ?></div>
+<?php endif; ?>
 <div class="toolbar"><span class="hint"><?= e(__('Employee logins can also be managed from each employee page.')) ?></span><span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="user-dialog" data-action="<?= e(url('/users')) ?>" data-title="<?= e(__('New user')) ?>"><?= icon('plus') ?> <?= e(__('New user')) ?></button></div>
 <div class="card"><div class="table-wrap"><table>

@@ -10,6 +10,7 @@ final class Settings
         'timezone'               => 'Africa/Cairo',
         'currency'               => 'EGP',
         'default_shift_id'       => '',
+        'allow_registration'     => '1',    // employees create their own login (employee code + national ID)
         // Payroll
         'day_divisor'            => '30',   // daily rate = monthly salary / divisor
         'overtime_rate'          => '1.5',  // overtime minute = minute rate × this

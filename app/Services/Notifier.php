@@ -55,9 +55,18 @@ final class Notifier
         }
     }
 
+    /** An employee created their own account → tell HR and admins, so they know who has access. */
+    public static function accountCreated(int $userId, array $employee, string $username): void
+    {
+        $data = ['name' => full_name($employee), 'code' => $employee['code'], 'username' => $username];
+        foreach (DB::all("SELECT id FROM users WHERE active = 1 AND role IN ('hr','admin') AND id <> ?", [$userId]) as $row) {
+            self::notify((int) $row['id'], 'account_created', null, null, $data, '/employees/' . (int) $employee['id']);
+        }
+    }
+
     // ------------------------------------------------------------------ in-app notifications
 
-    private static function notify(int $userId, string $kind, string $type, int $requestId, array $data, string $url): void
+    private static function notify(int $userId, string $kind, ?string $type, ?int $requestId, array $data, string $url): void
     {
         DB::insert('notifications', [
             'user_id' => $userId,
@@ -108,6 +117,14 @@ final class Notifier
     public static function text(array $n): array
     {
         $d = json_decode((string) $n['data'], true) ?: [];
+        if ($n['kind'] === 'account_created') {
+            return [
+                'title' => __('New account: :name', [':name' => $d['name'] ?? '']),
+                'body' => __(':name (:code) created an account with the username :username.', [
+                    ':name' => $d['name'] ?? '', ':code' => $d['code'] ?? '', ':username' => $d['username'] ?? '',
+                ]),
+            ];
+        }
         $type = (string) $n['request_type'];
         $typeName = self::typeName($type);
         $summary = self::summary($type, $d);

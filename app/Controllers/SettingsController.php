@@ -48,7 +48,7 @@ final class SettingsController
                 Settings::set($key, (string) (float) $v);
             }
         }
-        foreach (['allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state',
+        foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state',
                   'approval_team_leader', 'approval_manager', 'approval_hr'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
@@ -159,6 +159,8 @@ final class SettingsController
                 'SELECT u.*, e.first_name, e.last_name, e.code FROM users u LEFT JOIN employees e ON e.id = u.employee_id ORDER BY u.role, u.username'
             ),
             'employees' => DB::all('SELECT e.id, e.code, e.first_name, e.last_name FROM employees e LEFT JOIN users u ON u.employee_id = e.id WHERE u.id IS NULL ORDER BY e.first_name'),
+            'withoutAccount' => \App\Services\Registration::withoutAccount(),
+            'missingNationalId' => \App\Services\Registration::missingNationalId(),
         ]);
     }
 

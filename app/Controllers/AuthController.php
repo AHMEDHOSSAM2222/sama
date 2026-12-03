@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Lang;
 use App\Services\Installer;
+use App\Services\Registration;
 
 final class AuthController
 {
@@ -66,6 +67,41 @@ final class AuthController
             exit;
         }
         redirect('/');
+    }
+
+    /** Employees create their own login (employee code + national ID). Admin is created at setup, never here. */
+    public function showRegister(): void
+    {
+        if (!Installer::hasUsers()) {
+            redirect('/login');
+        }
+        if (Auth::user()) {
+            redirect('/');
+        }
+        view('auth/register', ['title' => __('Create an account'), 'open' => Registration::enabled()], 'layout_guest');
+    }
+
+    public function register(): void
+    {
+        if (!Installer::hasUsers()) {
+            redirect('/login');
+        }
+        $result = Registration::register(
+            (string) input('employee_code', ''),
+            (string) input('national_id', ''),
+            (string) input('username', ''),
+            (string) ($_POST['password'] ?? ''),
+            (string) ($_POST['confirm_password'] ?? ''),
+        );
+        if (!$result['ok']) {
+            flash('error', $result['error']);
+            $_SESSION['old'] = ['employee_code' => (string) input('employee_code', ''), 'username' => (string) input('username', '')];
+            redirect('/register');
+        }
+        unset($_SESSION['old']);
+        Auth::login($result['user_id']);
+        flash('success', __('Welcome, :name! Your account is ready.', [':name' => $result['employee']['first_name']]));
+        redirect('/me');
     }
 
     public function logout(): void

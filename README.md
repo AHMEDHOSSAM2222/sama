@@ -100,10 +100,26 @@ Open http://localhost:8000. Demo logins:
 * `laila` / `laila123` (team leader of Sales), `youssef` / `youssef123` (team leader of Operations)
 * `mahmoud` / `mahmoud123` (administrative manager)
 * `ahmed` / `ahmed123` (employee)
+* To try registration, open **Create an account** on the sign-in page with employee code `E010` and national ID `28103150110645` (Dina has no login yet)
 
 The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.
 
 Configuration can also come from environment variables: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `APP_URL`, `TRUST_PROXY`, `APP_DEBUG`.
+
+## Accounts and registration
+
+The admin account is created once, on the setup page (or with `database/install.php`). Everyone else creates their own account:
+
+1. HR adds the employee (or imports them from Excel) with their **employee code** and **national ID**.
+2. The employee opens **Create an account** on the sign-in page, enters the code and national ID, and picks a username and password.
+3. The account is ready right away, with the employee role. HR and admins get a notification in the bell.
+
+Team leaders and administrative managers need nothing extra: those come from the department and employee settings. To make someone HR, change their role on the **Users** page.
+
+* National IDs are compared on digits only, so spaces and Arabic numerals work.
+* After 5 wrong national IDs for one employee code (or 10 failed tries from one address), registration is locked for 15 minutes.
+* An employee who already has an account cannot register again; HR resets forgotten passwords from the Users page.
+* Registration can be switched off in **Settings → Accounts**. The Users page shows how many employees have no account yet, and how many cannot register because their national ID is missing.
 
 ## Fingerprint option 1: ZKTeco terminals (ADMS push)
 

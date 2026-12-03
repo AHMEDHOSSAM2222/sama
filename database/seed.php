@@ -85,6 +85,7 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
         'code' => $code, 'first_name' => $first, 'last_name' => $last,
         'email' => strtolower($first) . '.' . strtolower($last) . '@example.com',
         'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
+        'national_id' => '2' . (90 - $i) . '0315' . '01' . sprintf('%04d', 1001 + $i * 7) . '5', // demo IDs; E010 Dina: 28103150110645
         'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
         'hire_date' => $i === 11 ? add_days(today(), -20) : add_days(today(), -mt_rand(200, 1500)),
         'base_salary' => $salary, 'allowances' => $allow, 'device_pin' => (string) ($i + 1),

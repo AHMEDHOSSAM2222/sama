@@ -18,6 +18,8 @@ foreach (['', '.aspx'] as $x) {
 $r->get('/login', [C\AuthController::class, 'showLogin']);
 $r->post('/login', [C\AuthController::class, 'login']);
 $r->post('/setup', [C\AuthController::class, 'setup']);
+$r->get('/register', [C\AuthController::class, 'showRegister']);
+$r->post('/register', [C\AuthController::class, 'register']);
 $r->post('/logout', [C\AuthController::class, 'logout']);
 $r->get('/lang/{code}', [C\AuthController::class, 'lang']);
 $r->get('/account', [C\AuthController::class, 'account']);

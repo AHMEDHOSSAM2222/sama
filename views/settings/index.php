@@ -14,6 +14,12 @@
             <select name="default_shift_id"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?></option><?php endforeach; ?></select></div>
         </div></div>
 
+      <div class="card"><div class="card-header"><h2><?= icon('user') ?> <?= e(__('Accounts')) ?></h2></div>
+        <div class="card-body stack" style="gap:12px">
+          <label class="check"><input type="checkbox" name="allow_registration" value="1"<?= $chk('allow_registration') ?>> <span><?= e(__('Let employees create their own account (employee code + national ID)')) ?></span></label>
+          <p class="hint" style="margin:0"><?= e(__('New accounts are employee accounts. To make someone HR, change their role on the Users page.')) ?></p>
+        </div></div>
+
       <div class="card"><div class="card-header"><h2><?= e(__('Payroll rules')) ?></h2></div>
         <div class="card-body form-grid">
           <div class="field"><label><?= e(__('Day divisor')) ?> <span class="hint"><?= e(__('daily rate = salary ÷ this')) ?></span></label><input type="number" name="day_divisor" value="<?= e($s['day_divisor']) ?>" min="1" max="31" step="1"></div>

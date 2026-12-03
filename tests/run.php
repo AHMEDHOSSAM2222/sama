@@ -27,6 +27,7 @@ use App\Services\Cbor;
 use App\Services\Installer;
 use App\Services\LeaveService;
 use App\Services\PayrollService;
+use App\Services\Registration;
 use App\Services\WebAuthn;
 use App\Services\WebAuthnException;
 use App\Services\DocumentService;
@@ -689,6 +690,113 @@ test('HR has the same full access as admin (settings and users)', function () us
         [$code] = http('GET', $base . $path, '', 'text/plain', [$hr]);
         assert_eq(200, $code);
     }
+});
+
+test('registration: employee code + national ID create an employee account and tell HR', function () {
+    DB::run("DELETE FROM login_attempts WHERE username LIKE 'register:%'");
+    $id = DB::insert('employees', ['code' => 'REG1', 'first_name' => 'Reg', 'last_name' => 'One', 'national_id' => '29001010101234', 'hire_date' => '2025-01-01']);
+    $admins = array_map('intval', array_column(DB::all("SELECT id FROM users WHERE active = 1 AND role IN ('hr','admin')"), 'id'));
+    assert_true(count($admins) > 0);
+
+    $wrong = Registration::register('REG1', '29001010101239', 'reg.one', 'secret123', 'secret123');
+    assert_true(!$wrong['ok'] && str_contains($wrong['error'], 'national ID is incorrect'));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM login_attempts WHERE username = 'register:REG1'"));
+
+    // Arabic numerals, spaces and lower-case code are accepted
+    $ok = Registration::register('reg1', '٢٩٠٠ ١٠١٠ ١٠١٢ ٣٤', 'reg.one', 'secret123', 'secret123');
+    assert_true($ok['ok']);
+    $user = DB::one('SELECT * FROM users WHERE id = ?', [$ok['user_id']]);
+    assert_eq('employee', $user['role']);
+    assert_eq($id, (int) $user['employee_id']);
+    assert_true(password_verify('secret123', $user['password_hash']));
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM login_attempts WHERE username = 'register:REG1'"));
+
+    $n = DB::one("SELECT * FROM notifications WHERE kind = 'account_created' AND user_id = ? ORDER BY id DESC", [$admins[0]]);
+    assert_true($n !== null);
+    assert_eq('New account: Reg One', Notifier::text($n)['title']);
+    assert_true(str_contains(Notifier::text($n)['body'], 'reg.one'));
+
+    $again = Registration::register('REG1', '29001010101234', 'reg.two', 'secret123', 'secret123');
+    assert_true(!$again['ok'] && str_contains($again['error'], 'already have an account'));
+});
+
+test('registration: refuses taken usernames, weak passwords, missing IDs and inactive employees; accounts are employee role', function () {
+    DB::insert('employees', ['code' => 'REG2', 'first_name' => 'Reg', 'last_name' => 'Two', 'national_id' => '28512120105678', 'hire_date' => '2025-01-01']);
+    DB::insert('employees', ['code' => 'REG3', 'first_name' => 'No', 'last_name' => 'Id', 'hire_date' => '2025-01-01']);
+    DB::insert('employees', ['code' => 'REG4', 'first_name' => 'Gone', 'last_name' => 'Away', 'national_id' => '28001010101111', 'status' => 'inactive', 'hire_date' => '2025-01-01']);
+
+    $err = static fn (array $r): string => $r['ok'] ? '' : $r['error'];
+    assert_true(str_contains($err(Registration::register('REG2', '28512120105678', 'reg.one', 'secret123', 'secret123')), 'taken'));
+    assert_true(str_contains($err(Registration::register('REG2', '28512120105678', 'reg two', 'secret123', 'secret123')), 'Username must be'));
+    assert_true(str_contains($err(Registration::register('REG2', '28512120105678', 'reg.two', 'short', 'short')), 'at least 8'));
+    assert_true(str_contains($err(Registration::register('REG2', '28512120105678', 'reg.two', 'secret123', 'secret124')), 'do not match'));
+    assert_true(str_contains($err(Registration::register('REG3', '', 'no.id', 'secret123', 'secret123')), 'Enter your employee code'));
+    assert_true(str_contains($err(Registration::register('REG3', '123', 'no.id', 'secret123', 'secret123')), 'incorrect'));
+    assert_true(str_contains($err(Registration::register('REG4', '28001010101111', 'gone', 'secret123', 'secret123')), 'incorrect'));
+    assert_true(str_contains($err(Registration::register('NOPE', '28001010101111', 'nope', 'secret123', 'secret123')), 'incorrect'));
+
+    Settings::set('allow_registration', '0');
+    assert_true(str_contains($err(Registration::register('REG2', '28512120105678', 'reg.two', 'secret123', 'secret123')), 'closed'));
+    Settings::set('allow_registration', '1');
+
+    $ok = Registration::register('REG2', '28512120105678', 'reg.two', 'secret123', 'secret123');
+    assert_true($ok['ok']);
+    assert_eq('employee', DB::val('SELECT role FROM users WHERE id = ?', [$ok['user_id']]));
+    DB::run("DELETE FROM login_attempts WHERE username LIKE 'register:%'");
+});
+
+test('registration: too many wrong national IDs lock that employee code', function () {
+    DB::insert('employees', ['code' => 'REG5', 'first_name' => 'Brute', 'last_name' => 'Force', 'national_id' => '29505050101010', 'hire_date' => '2025-01-01']);
+    for ($i = 0; $i < 5; $i++) {
+        assert_true(!Registration::register('REG5', '2950505010100' . $i, 'brute', 'secret123', 'secret123')['ok']);
+    }
+    $locked = Registration::register('REG5', '29505050101010', 'brute', 'secret123', 'secret123');
+    assert_true(!$locked['ok'] && str_contains($locked['error'], 'Too many'));
+    assert_eq(null, DB::val("SELECT id FROM users WHERE username = 'brute'"));
+    DB::run("DELETE FROM login_attempts WHERE username LIKE 'register:%'");
+    assert_true(Registration::register('REG5', '29505050101010', 'brute', 'secret123', 'secret123')['ok']);
+});
+
+test('web: an employee registers from the sign-in page and is signed in', function () use ($base) {
+    DB::insert('employees', ['code' => 'REGW', 'first_name' => 'Web', 'last_name' => 'Joiner', 'national_id' => '29707070102020', 'hire_date' => '2025-01-01']);
+    [, $login] = http('GET', "$base/login");
+    assert_true(str_contains($login, '/register'));
+
+    [$code, $page, $headers] = http('GET', "$base/register");
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'name="national_id"'));
+    $jar = '';
+    foreach ($headers as $h) {
+        if (preg_match('/^Set-Cookie:\s*(sama_hr=[^;]+)/i', $h, $m)) {
+            $jar = 'Cookie: ' . $m[1];
+        }
+    }
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $form = ['_csrf' => $m[1], 'employee_code' => 'REGW', 'national_id' => '29707070102020', 'username' => 'web.joiner', 'password' => 'joiner123', 'confirm_password' => 'joiner123'];
+
+    [$code] = http('POST', "$base/register", http_build_query(['_csrf' => ''] + $form), 'application/x-www-form-urlencoded', [$jar]);
+    assert_true($code >= 400, 'POST without CSRF must fail');
+
+    [$code, , $headers] = http('POST', "$base/register", http_build_query($form), 'application/x-www-form-urlencoded', [$jar]);
+    assert_eq(302, $code);
+    assert_true((bool) preg_grep('#^Location: .*/me$#i', $headers));
+    foreach ($headers as $h) {
+        if (preg_match('/^Set-Cookie:\s*(sama_hr=[^;]+)/i', $h, $m2)) {
+            $jar = 'Cookie: ' . $m2[1];
+        }
+    }
+    [$code, $me] = http('GET', "$base/me", '', 'text/plain', [$jar]);
+    assert_eq(200, $code);
+    assert_true(str_contains($me, 'Web'));
+    // the new account can sign in with the chosen password, and it is not staff
+    $cookie = web_login($base, 'web.joiner', 'joiner123');
+    [$code] = http('GET', "$base/settings", '', 'text/plain', [$cookie]);
+    assert_eq(403, $code);
+
+    Settings::set('allow_registration', '0');
+    [, $login] = http('GET', "$base/login");
+    assert_true(!str_contains($login, '/register'));
+    Settings::set('allow_registration', '1');
 });
 
 stop_server($server);

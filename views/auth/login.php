@@ -17,4 +17,7 @@
     </div>
     <button class="btn btn-primary" type="submit"><?= e(__('Sign in')) ?></button>
   </form>
+  <?php if (\App\Services\Registration::enabled()): ?>
+    <p class="auth-switch"><?= e(__("Don't have an account?")) ?> <a href="<?= e(url('/register')) ?>"><?= e(__('Create an account')) ?></a></p>
+  <?php endif; ?>
 </div>
