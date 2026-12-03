@@ -430,7 +430,7 @@ function status_badge(string $status): string
         'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave',
         'weekend' => 'Weekend', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
         'not_hired' => '—', 'mission' => 'Mission', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
-        'draft' => 'Draft', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive',
+        'draft' => 'Draft', 'submitted' => 'Waiting for Finance', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive',
         'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed',
     ];
     $label = $labels[$status] ?? ucfirst($status);
@@ -467,6 +467,7 @@ function icon(string $name): string
         'calendar'    => '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
         'money'       => '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 10v4M18 10v4"/>',
         'device'      => '<rect x="5" y="2" width="14" height="20" rx="2"/><rect x="8" y="5" width="8" height="5" rx="1"/><circle cx="12" cy="16" r="2.5"/>',
+        'bank'        => '<path d="M12 3 3 8h18z"/><path d="M5 11v7M9.5 11v7M14.5 11v7M19 11v7M3 21h18"/>',
         'building'    => '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
         'settings'    => '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
         'fingerprint' => '<path d="M12 11a2 2 0 0 0-2 2c0 3-.5 5.5-1.5 7.5"/><path d="M14 13c0 3.5-.4 6-1.2 8"/><path d="M6.5 7.5A7 7 0 0 1 19 12c0 1.5-.1 3-.3 4.5"/><path d="M5 12a7 7 0 0 1 .4-2.3M5 15.5c.3-1 .5-2.2.5-3.5"/><path d="M8.5 4.2A9 9 0 0 1 21 12"/><path d="M3.2 9.5A9 9 0 0 1 5.5 5.6"/><path d="M10 13c0 2.6-.4 4.6-1 6.2M16.5 15.5c-.1 1.6-.4 3.2-.8 4.5"/>',
@@ -596,6 +597,103 @@ function time_ago(string $datetime): string
 /** Role names. HR and admin have the same full access; "long" adds that hint for role pickers. */
 function role_label(string $role, bool $long = false): string
 {
-    $label = __(['admin' => 'Admin', 'hr' => 'HR', 'employee' => 'Employee'][$role] ?? ucfirst($role));
-    return $long && in_array($role, ['admin', 'hr'], true) ? $label . ' — ' . __('full access') : $label;
+    $label = __(['admin' => 'Admin', 'hr' => 'HR', 'finance' => 'Finance', 'employee' => 'Employee'][$role] ?? ucfirst($role));
+    return match (true) {
+        $long && in_array($role, ['admin', 'hr'], true) => $label . ' — ' . __('full access'),
+        $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
+        default => $label,
+    };
+}
+
+// ---------------------------------------------------------------- companies, banks and their branches
+
+/** @return list<array{id:int,name:string,kind:string}> */
+function company_list(): array
+{
+    return \App\Core\DB::all('SELECT id, name, kind FROM companies ORDER BY name');
+}
+
+/** Branches with their company (our own offices first), optionally only one company's. */
+function branch_list(?int $companyId = null): array
+{
+    return \App\Core\DB::all(
+        'SELECT b.id, b.name, b.company_id, c.name AS company FROM branches b LEFT JOIN companies c ON c.id = b.company_id'
+        . ($companyId ? ' WHERE b.company_id = ' . $companyId : '')
+        . ' ORDER BY c.name IS NOT NULL, c.name, b.name'
+    );
+}
+
+function company_kind(string $kind): string
+{
+    // Own keys, because the plain "Company" key is the settings title ("الشركة") and a type badge needs "شركة"
+    $label = $kind === 'bank' ? __('kind:bank') : __('kind:company');
+    return str_starts_with($label, 'kind:') ? ($kind === 'bank' ? 'Bank' : 'Company') : $label;
+}
+
+/** "CIB · Smart Village", or just the branch or company name. */
+function org_label(?string $company, ?string $branch): string
+{
+    return implode(' · ', array_filter([$company, $branch], static fn ($v) => $v !== null && $v !== ''));
+}
+
+/** <option>s for a branch select, grouped by company. Each option carries its company for the employee form. */
+function branch_options(array $branches, mixed $selected): string
+{
+    $grouped = (bool) array_filter(array_column($branches, 'company_id'));
+    $html = '';
+    $current = false;
+    foreach ($branches as $b) {
+        $company = $b['company'] ?? null;
+        if ($grouped && $company !== $current) {
+            $html .= ($current !== false ? '</optgroup>' : '') . '<optgroup label="' . e($company ?? \App\Core\Settings::get('company_name')) . '">';
+            $current = $company;
+        }
+        $html .= '<option value="' . (int) $b['id'] . '" data-company="' . (int) ($b['company_id'] ?? 0) . '"' . selected($selected, $b['id']) . '>' . e($b['name']) . '</option>';
+    }
+    return $html . ($grouped && $current !== false ? '</optgroup>' : '');
+}
+
+function company_options(array $companies, mixed $selected): string
+{
+    $html = '';
+    foreach ($companies as $c) {
+        $html .= '<option value="' . (int) $c['id'] . '"' . selected($selected, $c['id']) . '>' . e($c['name']) . '</option>';
+    }
+    return $html;
+}
+
+/**
+ * Company / branch filter from the query string. "none" (when allowed) means "not set".
+ * A branch that is not one of the chosen company's branches is ignored.
+ * @return array{company_id:int|string|null,branch_id:int|string|null}
+ */
+function org_filter(bool $allowNone = false): array
+{
+    $read = static function (string $key) use ($allowNone): int|string|null {
+        $v = (string) input($key, '');
+        return $allowNone && $v === 'none' ? 'none' : (ctype_digit($v) && (int) $v > 0 ? (int) $v : null);
+    };
+    $company = $read('company_id');
+    $branch = $read('branch_id');
+    if (is_int($company) && is_int($branch)
+        && (int) \App\Core\DB::val('SELECT COALESCE(company_id, 0) FROM branches WHERE id = ?', [$branch]) !== $company) {
+        $branch = null;
+    }
+    return ['company_id' => $company, 'branch_id' => $branch];
+}
+
+/** SQL conditions for org_filter() on the employees table aliased $e. @return array{0:list<string>,1:list<int>} */
+function org_where(array $filter, string $e = 'e'): array
+{
+    $where = [];
+    $params = [];
+    foreach (['company_id', 'branch_id'] as $key) {
+        if ($filter[$key] === 'none') {
+            $where[] = "$e.$key IS NULL";
+        } elseif (is_int($filter[$key])) {
+            $where[] = "$e.$key = ?";
+            $params[] = $filter[$key];
+        }
+    }
+    return [$where, $params];
 }

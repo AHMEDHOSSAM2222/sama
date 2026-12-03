@@ -1,24 +1,64 @@
-<?php $draft = $run['status'] === 'draft'; [, $periodEnd] = month_bounds($run['period']); ?>
+<?php
+$draft = $run['status'] === 'draft';
+$submitted = $run['status'] === 'submitted';
+$edit = $draft && $canPrepare;
+[, $periodEnd] = month_bounds($run['period']);
+$base = '/payroll/' . $run['id'];
+?>
 <div class="toolbar">
   <a class="btn btn-ghost" href="<?= e(url('/payroll')) ?>">← <?= e(__('Payroll')) ?></a>
   <?= status_badge($run['status']) ?>
-  <?php if ($branches): ?>
-  <form method="get" action="<?= e(url('/payroll/' . $run['id'])) ?>">
-    <select name="branch_id" data-autosubmit>
-      <option value=""><?= e(__('All branches')) ?></option>
-      <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($branch, $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
-    </select>
+  <?php if ($branches || $companies): ?>
+  <form class="toolbar" style="margin:0" method="get" action="<?= e(url($base)) ?>">
+    <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'filter' => $filter]) ?>
   </form>
   <?php endif; ?>
   <span class="spacer"></span>
-  <?php if ($draft): ?>
-    <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/recalculate')) ?>"><?= csrf_field() ?><button class="btn"><?= icon('sync') ?> <?= e(__('Recalculate')) ?></button></form>
-    <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this draft payroll?')) ?>"><?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button></form>
-    <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/finalize')) ?>" data-confirm="<?= e(__('Finalize payroll? It will be locked and employees will see their payslips.')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= icon('check') ?> <?= e(__('Finalize')) ?></button></form>
+  <?php if ($edit): ?>
+    <form method="post" action="<?= e(url($base . '/recalculate')) ?>"><?= csrf_field() ?><button class="btn"><?= icon('sync') ?> <?= e(__('Recalculate')) ?></button></form>
+    <form method="post" action="<?= e(url($base . '/delete')) ?>" data-confirm="<?= e(__('Delete this draft payroll?')) ?>"><?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button></form>
+    <?php if ($financeApproval): ?>
+      <form method="post" action="<?= e(url($base . '/submit')) ?>" data-confirm="<?= e(__('Send this payroll to Finance? You cannot change it while Finance reviews it.')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= icon('check') ?> <?= e(__('Send to Finance')) ?></button></form>
+    <?php else: ?>
+      <form method="post" action="<?= e(url($base . '/finalize')) ?>" data-confirm="<?= e(__('Finalize payroll? It will be locked and employees will see their payslips.')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= icon('check') ?> <?= e(__('Finalize')) ?></button></form>
+    <?php endif; ?>
+  <?php elseif ($submitted && $canPrepare): ?>
+    <form method="post" action="<?= e(url($base . '/withdraw')) ?>" data-confirm="<?= e(__('Take this payroll back from Finance to change it?')) ?>"><?= csrf_field() ?><button class="btn"><?= e(__('Take back')) ?></button></form>
   <?php endif; ?>
-  <a class="btn" href="<?= e(url('/payroll/' . $run['id'] . '/export', $branch ? ['branch_id' => $branch] : [])) ?>"><?= icon('download') ?> Excel</a>
+  <a class="btn" href="<?= e(url($base . '/export', array_filter($filter))) ?>"><?= icon('download') ?> Excel</a>
 </div>
-<?php if ($draft && $periodEnd >= today()): ?>
+
+<?php if ($draft && $run['finance_note']): ?>
+  <div class="alert alert-warn"><b><?= e(__('Finance returned this payroll:')) ?></b> “<?= e($run['finance_note']) ?>”</div>
+<?php endif; ?>
+<?php if ($edit && $financeApproval && !$financeUsers): ?>
+  <div class="alert alert-info"><?= e(__('There is no Finance user yet. Add one on the Users page with the role "Finance"; until then an admin approves the payroll.')) ?>
+    <a href="<?= e(url('/users')) ?>"><?= e(__('Users')) ?></a></div>
+<?php endif; ?>
+<?php if ($submitted): ?>
+  <div class="card finance-card">
+    <div class="card-body">
+      <p style="margin:0 0 10px"><?= icon('clock') ?> <b><?= e(__('Waiting for Finance approval')) ?></b>
+        <small class="muted"> · <?= e(__('Sent by :user on :date', [':user' => $run['submitted_by_name'] ?? '—', ':date' => fmt_date($run['submitted_at'])])) ?></small></p>
+      <?php if ($canApprove): ?>
+      <form method="post" action="<?= e(url($base . '/approve')) ?>" class="stack" style="gap:10px">
+        <?= csrf_field() ?>
+        <textarea name="note" maxlength="500" rows="2" placeholder="<?= e(__('Note (required when returning it to HR)')) ?>"></textarea>
+        <div class="form-actions" style="margin:0">
+          <button class="btn btn-primary" data-confirm-click="<?= e(__('Approve this payroll? Employees will see their payslips.')) ?>"><?= icon('check') ?> <?= e(__('Approve payroll')) ?></button>
+          <button class="btn" formaction="<?= e(url($base . '/return')) ?>"><?= icon('x') ?> <?= e(__('Return to HR')) ?></button>
+        </div>
+      </form>
+      <?php else: ?>
+      <p class="hint" style="margin:0"><?= e(__('You can still take it back to change it. Employees see their payslips only after Finance approves.')) ?></p>
+      <?php endif; ?>
+    </div>
+  </div>
+<?php elseif ($run['status'] === 'finalized' && !empty($run['approved_by_name'])): ?>
+  <div class="alert alert-success"><?= e(__('Approved by :user on :date.', [':user' => $run['approved_by_name'], ':date' => fmt_date($run['finalized_at'])])) ?>
+    <?= $run['finance_note'] ? ' “' . e($run['finance_note']) . '”' : '' ?></div>
+<?php endif; ?>
+<?php if ($edit && $periodEnd >= today()): ?>
   <div class="alert alert-warn"><?= e(__('This month is not over yet — absences are only counted up to today.')) ?></div>
 <?php endif; ?>
 
@@ -52,7 +92,7 @@
       <td class="right num"><?= e(money($s['other_deductions'], false)) ?></td>
       <td class="right num"><b><?= e(money($s['net_pay'], false)) ?></b></td>
       <td class="actions">
-        <?php if ($draft): ?><button type="button" class="link-btn" data-open="adjust-dialog" data-action="<?= e(url('/payslips/' . $s['id'])) ?>" data-title="<?= e(full_name($s)) ?>"
+        <?php if ($edit): ?><button type="button" class="link-btn" data-open="adjust-dialog" data-action="<?= e(url('/payslips/' . $s['id'])) ?>" data-title="<?= e(full_name($s)) ?>"
           data-values="<?= e(json_encode(['bonus' => (float) $s['bonus'], 'other_deductions' => (float) $s['other_deductions'], 'note' => $s['note'] ?? ''])) ?>"><?= e(__('Adjust')) ?></button> &nbsp;<?php endif; ?>
         <a href="<?= e(url('/payslips/' . $s['id'])) ?>"><?= e(__('Payslip')) ?></a>
       </td>

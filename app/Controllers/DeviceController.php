@@ -16,12 +16,12 @@ final class DeviceController
         view('devices/index', [
             'title' => __('Fingerprint terminals'),
             'devices' => DB::all(
-                "SELECT d.*, b.name AS branch,
+                "SELECT d.*, b.name AS branch, c.name AS company,
                         (SELECT COUNT(*) FROM device_commands c WHERE c.device_id = d.id AND c.status = 'pending') AS pending_cmds,
                         (SELECT MAX(punch_time) FROM attendance_logs a WHERE a.device_id = d.id) AS last_punch
-                   FROM devices d LEFT JOIN branches b ON b.id = d.branch_id ORDER BY d.approved, d.name"
+                   FROM devices d LEFT JOIN branches b ON b.id = d.branch_id LEFT JOIN companies c ON c.id = b.company_id ORDER BY d.approved, d.name"
             ),
-            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
+            'branches' => branch_list(),
             'serverHost' => parse_url(App::origin(), PHP_URL_HOST),
             'serverPort' => parse_url(App::origin(), PHP_URL_PORT) ?: (App::isHttps() ? 443 : 80),
         ]);
@@ -59,7 +59,7 @@ final class DeviceController
         view('devices/show', [
             'title' => $device['name'],
             'device' => $device,
-            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
+            'branches' => branch_list(),
             'commands' => DB::all('SELECT * FROM device_commands WHERE device_id = ? ORDER BY id DESC LIMIT 200', [$device['id']]),
             'punches' => DB::all(
                 'SELECT a.*, e.first_name, e.last_name, e.code FROM attendance_logs a LEFT JOIN employees e ON e.id = a.employee_id

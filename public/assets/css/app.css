@@ -161,6 +161,8 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .badge-late, .badge-pending, .badge-draft, .badge-sent { background: var(--warn-soft); color: var(--warn); }
 .badge-absent, .badge-rejected, .badge-failed, .badge-offline { background: var(--danger-soft); color: var(--danger); }
 .badge-leave, .badge-holiday, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
+.badge-neutral { background: var(--neutral-soft); color: var(--muted); }
+.badge-submitted { background: var(--info-soft); color: var(--info); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 
 /* ---------- Buttons ---------- */
@@ -184,7 +186,8 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 /* ---------- Forms ---------- */
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 16px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
-.field.full { grid-column: 1 / -1; }
+.field.full, .form-grid > .full { grid-column: 1 / -1; }
+.check small.hint { display: block; font-weight: 400; margin-top: 2px; }
 label, .label { font-size: 13px; font-weight: 600; color: var(--text); }
 .hint { font-size: 12px; color: var(--muted); font-weight: 400; }
 .error-text { font-size: 12px; color: var(--danger); }
@@ -429,3 +432,8 @@ body.print-page { background: var(--bg); padding: 24px; }
 .attach-link { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .attach-link .icon { width: 15px; height: 15px; }
 [data-attachment-field][hidden] { display: none; }
+
+/* ---------- Payroll: Finance approval ---------- */
+tr.row-highlight td { background: var(--primary-soft); }
+.finance-card { border-color: color-mix(in srgb, var(--info) 35%, var(--border)); margin-bottom: 16px; }
+.finance-card textarea { width: 100%; }

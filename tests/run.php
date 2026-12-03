@@ -495,6 +495,55 @@ test('branches: attendance filter, branch managers see their branch as their tea
     assert_eq(null, DB::val('SELECT branch_id FROM employees WHERE id = ?', [$a]));
 });
 
+// ================================================================= companies and banks
+test('companies: two banks may have a branch with the same name; attendance and the filter follow the company', function () {
+    $bankA = DB::insert('companies', ['name' => 'Test Bank', 'kind' => 'bank']);
+    $bankB = DB::insert('companies', ['name' => 'Other Bank', 'kind' => 'bank']);
+    $a = DB::insert('branches', ['company_id' => $bankA, 'name' => 'Maadi']);
+    $b = DB::insert('branches', ['company_id' => $bankB, 'name' => 'Maadi']);
+    assert_throws(fn () => DB::insert('branches', ['company_id' => $bankA, 'name' => 'Maadi']), PDOException::class);
+    $x = DB::insert('employees', ['code' => 'CO-X', 'first_name' => 'Bank', 'last_name' => 'A', 'hire_date' => '2024-01-01', 'company_id' => $bankA, 'branch_id' => $a]);
+    $y = DB::insert('employees', ['code' => 'CO-Y', 'first_name' => 'Bank', 'last_name' => 'B', 'hire_date' => '2024-01-01', 'company_id' => $bankB, 'branch_id' => $b]);
+    $rows = AttendanceEngine::compute('2025-03-03', '2025-03-03', ['company_id' => $bankA]);
+    assert_eq([$x], array_keys($rows));
+    assert_eq(['Test Bank', 'Maadi'], [$rows[$x]['employee']['company'], $rows[$x]['employee']['branch']]);
+    assert_true(!isset(AttendanceEngine::compute('2025-03-03', '2025-03-03', ['company_id' => $bankB, 'branch_id' => $a])[$y]));
+
+    $_GET = ['company_id' => (string) $bankA, 'branch_id' => (string) $b]; // another bank's branch is ignored
+    assert_eq(['company_id' => $bankA, 'branch_id' => null], org_filter());
+    $_GET = ['company_id' => 'none', 'branch_id' => 'none'];
+    assert_eq(['company_id' => 'none', 'branch_id' => 'none'], org_filter(true));
+    assert_eq(['company_id' => null, 'branch_id' => null], org_filter());
+    assert_eq([['e.company_id IS NULL', 'e.branch_id IS NULL'], []], org_where(org_filter(true)));
+    $_GET = [];
+
+    $html = branch_options(branch_list($bankA), $a);
+    assert_true(str_contains($html, '<optgroup label="Test Bank">') && str_contains($html, 'data-company="' . $bankA . '" selected'));
+    assert_true(!str_contains(branch_options(branch_list($bankA), ''), 'Other Bank'));
+});
+
+test('companies: the import reads a "Company / bank" column and puts new branches under it', function () {
+    $r = Importer::employees([
+        ['Code', 'Name', 'البنك', 'Branch'],
+        ['CO-1', 'Import One', 'Import Bank', 'Maadi'],
+        ['CO-2', 'Import Two', 'Import Bank', 'Maadi'],
+        ['CO-3', 'Import Three', '', 'Maadi'],          // three banks have a "Maadi" now: ambiguous
+        ['CO-4', 'Import Four', 'Import Services', 'Zamalek'],
+    ]);
+    assert_eq(4, $r['created']);
+    assert_true(str_contains($r['errors'][0]['message'] ?? '', 'more than one company'));
+    $bank = DB::one("SELECT * FROM companies WHERE name = 'Import Bank'");
+    assert_eq('bank', $bank['kind']);
+    assert_eq('company', DB::val("SELECT kind FROM companies WHERE name = 'Import Services'"));
+    $one = DB::one("SELECT e.company_id, b.company_id AS branch_company, b.name FROM employees e JOIN branches b ON b.id = e.branch_id WHERE e.code = 'CO-1'");
+    assert_eq([(string) $bank['id'], (string) $bank['id'], 'Maadi'], [(string) $one['company_id'], (string) $one['branch_company'], $one['name']]);
+    assert_eq(DB::val("SELECT branch_id FROM employees WHERE code = 'CO-1'"), DB::val("SELECT branch_id FROM employees WHERE code = 'CO-2'"));
+    assert_eq(null, DB::val("SELECT branch_id FROM employees WHERE code = 'CO-3'"));
+    // a branch name that exists once decides the company
+    $r = Importer::employees([['Code', 'Name', 'Branch'], ['CO-5', 'Import Five', 'Zamalek']]);
+    assert_eq(DB::val("SELECT id FROM companies WHERE name = 'Import Services'"), DB::val("SELECT company_id FROM employees WHERE code = 'CO-5'"));
+});
+
 test('migration is safe to run again', function () {
     Installer::migrate();
     Installer::migrate();
@@ -950,6 +999,99 @@ test('web: HR manages branches and filters attendance, employees and payroll by 
     [$code] = http('POST', "$base/branches/$giza/delete", http_build_query(['_csrf' => $m[1]]), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq(302, $code);
     assert_eq(null, DB::val("SELECT branch_id FROM employees WHERE code = 'T1'"));
+});
+
+test('web: HR places an employee in a bank branch; a branch of another bank is refused', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [$code, $page] = http('GET', "$base/companies", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $csrf = $m[1];
+    [$code] = http('POST', "$base/companies", http_build_query(['_csrf' => $csrf, 'name' => 'Web Bank', 'kind' => 'bank']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $bank = (int) DB::val("SELECT id FROM companies WHERE name = 'Web Bank'");
+    http('POST', "$base/branches", http_build_query(['_csrf' => $csrf, 'company_id' => $bank, 'name' => 'Heliopolis']), 'application/x-www-form-urlencoded', [$hr]);
+    $branch = (int) DB::val('SELECT id FROM branches WHERE company_id = ? AND name = ?', [$bank, 'Heliopolis']);
+    assert_true($branch > 0);
+    $other = (int) DB::val("SELECT id FROM companies WHERE name = 'Other Bank'");
+
+    $form = ['_csrf' => $csrf, 'code' => 'WEB-B1', 'first_name' => 'Branch', 'last_name' => 'Placed', 'status' => 'active', 'branch_id' => $branch, 'company_id' => $other];
+    [$code, $page] = http('POST', "$base/employees", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_true($code === 200 && str_contains($page, 'This branch belongs to another company or bank.'));
+    [$code] = http('POST', "$base/employees", http_build_query(['company_id' => ''] + $form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    assert_eq([$bank, $branch], array_map('intval', array_values(DB::one("SELECT company_id, branch_id FROM employees WHERE code = 'WEB-B1'"))));
+
+    [$code, $page] = http('GET', "$base/employees?company_id=$bank", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($page, 'WEB-B1') && !str_contains($page, '>T1<'));
+    [, $page] = http('GET', "$base/employees/" . DB::val("SELECT id FROM employees WHERE code = 'WEB-B1'"), '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Web Bank · Heliopolis'));
+
+    [$code] = http('POST', "$base/companies/$bank/delete", http_build_query(['_csrf' => $csrf]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq($bank, (int) DB::val('SELECT id FROM companies WHERE id = ?', [$bank]), 'A company with active employees is not deleted');
+});
+
+test('web: HR sends payroll to Finance; Finance returns it with a note, then approves; payslips appear only after', function () use ($base, $member) {
+    Settings::set('payroll_finance_approval', '1');
+    $finUser = DB::insert('users', ['username' => 'fin.web', 'password_hash' => password_hash('finance123', PASSWORD_DEFAULT), 'role' => 'finance']);
+    $hrUser = (int) DB::val("SELECT id FROM users WHERE username = 'hr.full'");
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $fin = web_login($base, 'fin.web', 'finance123');
+    $emp = web_login($base, 'member.web', 'member123');
+    $run = PayrollService::generate('2025-05', $hrUser);
+    $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $member]);
+    $token = static function (string $cookie) use ($base): string {
+        [, $page] = http('GET', "$base/payroll", '', 'text/plain', [$cookie]);
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        return $m[1] ?? '';
+    };
+    $post = static fn (string $cookie, string $path, array $data = []) =>
+        http('POST', $base . $path, http_build_query(['_csrf' => $token($cookie)] + $data), 'application/x-www-form-urlencoded', [$cookie])[0];
+    $status = static fn () => DB::val('SELECT status FROM payroll_runs WHERE id = ?', [$run]);
+
+    // Finance sees payroll but nothing else of HR's, and cannot prepare it
+    [$code, $page] = http('GET', "$base/payroll/$run", '', 'text/plain', [$fin]);
+    assert_true($code === 200 && !str_contains($page, '/recalculate'));
+    assert_eq(403, http('GET', "$base/employees", '', 'text/plain', [$fin])[0]);
+    assert_eq(403, $post($fin, '/payroll', ['period' => '2025-07']));
+    [, , $headers] = http('GET', "$base/", '', 'text/plain', [$fin]);
+    assert_true((bool) preg_grep('#^Location: .*/payroll$#i', $headers), 'A Finance user without an employee lands on Payroll');
+
+    assert_eq(403, $post($hr, "/payroll/$run/finalize")); // HR cannot skip Finance
+    assert_eq(302, $post($hr, "/payroll/$run/submit"));
+    assert_eq('submitted', $status());
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payroll_submitted'", [$finUser]));
+    assert_eq(400, $post($hr, "/payslips/$slip", ['bonus' => '100'])); // locked while Finance reviews
+    assert_eq(400, $post($hr, "/payroll/$run/recalculate"));
+    assert_throws(fn () => PayrollService::generate('2025-05', null), DomainException::class, 'waiting for Finance');
+    assert_eq(403, $post($hr, "/payroll/$run/approve"));
+    [, $page] = http('GET', "$base/payroll", '', 'text/plain', [$fin]);
+    assert_true(str_contains($page, 'nav-badge'), 'Finance sees a badge for payroll waiting');
+
+    $post($fin, "/payroll/$run/return"); // a note is required
+    assert_eq('submitted', $status());
+    $post($fin, "/payroll/$run/return", ['note' => 'Check the overtime']);
+    assert_eq(['draft', 'Check the overtime'], array_values(DB::one('SELECT status, finance_note FROM payroll_runs WHERE id = ?', [$run])));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payroll_returned'", [$hrUser]));
+    [, $page] = http('GET', "$base/payroll/$run", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Check the overtime'));
+    assert_eq(404, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
+
+    $post($hr, "/payroll/$run/submit");
+    $post($hr, "/payroll/$run/withdraw"); // HR can take it back
+    assert_eq('draft', $status());
+    $post($hr, "/payroll/$run/submit");
+    assert_eq(302, $post($fin, "/payroll/$run/approve", ['note' => 'OK']));
+    assert_eq(['finalized', $finUser], [$status(), (int) DB::val('SELECT approved_by FROM payroll_runs WHERE id = ?', [$run])]);
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payroll_approved'", [$hrUser]));
+    assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
+    assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$fin])[0]);
+
+    Settings::set('payroll_finance_approval', '0'); // turned off: HR finalizes directly
+    $run2 = PayrollService::generate('2025-06', $hrUser);
+    assert_eq(302, $post($hr, "/payroll/$run2/finalize"));
+    assert_eq('finalized', DB::val('SELECT status FROM payroll_runs WHERE id = ?', [$run2]));
+    Settings::set('payroll_finance_approval', '1');
 });
 
 stop_server($server);

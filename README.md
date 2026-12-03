@@ -11,7 +11,8 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
 | **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments that work normally that day |
-| **Branches (الفروع)** | Each employee and each fingerprint terminal belongs to a branch (address, phone, branch manager). Attendance, employees and payroll can be filtered and exported per branch. A branch manager sees the branch's employees under My team |
+| **Companies and banks (الشركات والبنوك)** | The banks and companies you place staff at (for example CIB, Banque Misr), each with its own branches and employees. HR chooses every employee's company, branch and department on the employee page; a branch of another company is refused. Two companies can have a branch with the same name. Employees with no company are your own staff |
+| **Branches (الفروع)** | Each branch belongs to a company or bank (or to your own offices) and has an address, phone and branch manager. Each employee and each fingerprint terminal belongs to a branch. Attendance, employees and payroll can be filtered and exported per company and per branch. A branch manager sees the branch's employees under My team |
 | **Employees** | Profiles, branches, departments, shifts, team leader, salary and allowances, device PIN, RFID card, login accounts. The employee page has tabs for everything: overview, attendance, leaves, permissions, missions, salary history, documents, fingerprints and login |
 | **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked. **Sick leave needs a photo of the medical report**: the employee picks or takes a photo on the phone (shrunk automatically before upload), and the approvers and HR open it from the request. Any leave type can be set to require an attachment |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
@@ -20,9 +21,9 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
 | **Employee documents** | HR uploads PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Only HR and admin can see or add them; employees don't have a documents page. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
-| **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
+| **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, Excel export, printable payslips. **Finance approves it**: HR prepares the month and sends it to Finance, Finance approves it or returns it to HR with a note, and employees see their payslips only after approval (can be turned off in Settings) |
 | **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave (with the medical report photo for sick leave), permissions and missions |
-| **Roles** | **HR** (full access, same as `admin`: everything including Settings and Users), **team leader** (one per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second), **employee** (self-service). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
+| **Roles** | **HR** (full access, same as `admin`: everything including Settings and Users), **Finance** (reviews and approves payroll; can also be an employee with self-service), **team leader** (one per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second), **employee** (self-service). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
 
 ## Requirements
 
@@ -101,9 +102,10 @@ Open http://localhost:8000. Demo logins:
 * `laila` / `laila123` (team leader of Sales and manager of the Alexandria branch), `youssef` / `youssef123` (team leader of Operations)
 * `mahmoud` / `mahmoud123` (administrative manager)
 * `ahmed` / `ahmed123` (employee)
+* `nour` / `nour1234` (Finance: approves payroll)
 * To try registration, open **Create an account** on the sign-in page with employee code `E010` and national ID `28103150110645` (Dina has no login yet)
 
-The seed adds 12 employees, 6 weeks of punches, leaves and a finalized payroll for last month.
+The seed adds two banks (CIB, Banque Misr) and a company (Delta Insurance) with their branches, 12 employees, 6 weeks of punches, leaves and a payroll for last month approved by Finance.
 
 Configuration can also come from environment variables: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `APP_URL`, `TRUST_PROXY`, `APP_DEBUG`.
 
@@ -214,6 +216,7 @@ Then **Settings → Email notifications** appears. Fill in the SMTP server (Gmai
 Go to **Import from Excel** and download a template. Column titles can be in English or Arabic, in any order:
 
 * **Employees**: `Code` (الكود), `Name` (الاسم), `Branch` (الفرع), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
+  Optional `Company / bank` (الشركة / البنك) column: the branch is looked up inside that company, and missing companies are created. It is needed when two companies have a branch with the same name.
   Rows are matched by code (existing employees are updated), and missing branches and departments are created.
 * **Attendance**: `Code` or `Device PIN`, plus either `Date` + `Check in` / `Check out`, `Date` + `Time` (one row per punch), or one date-time column.
   Punches that already exist are skipped.
@@ -249,7 +252,8 @@ net          = gross − deductions
 ```
 
 All the multipliers can be changed in **Settings**. Recalculating a draft payroll keeps your manual bonuses and deductions.
-Once finalized, a payroll is locked and employees can see their payslips.
+
+Approval: **HR** runs the month (draft), adjusts bonuses and deductions, and clicks **Send to Finance**. While Finance reviews it the payroll is locked, and HR can **Take back** to change it. **Finance** (users with the role *Finance* on the Users page) gets a notification and a badge, then clicks **Approve payroll** or **Return to HR** with a note. After approval the payroll is locked and employees can see their payslips. If there is no Finance user, an admin approves. Turn off *Finance approves the payroll* in **Settings** to let HR finalize directly.
 
 ## Tests
 
@@ -264,7 +268,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, branches, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, companies and branches (placing employees, filters), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 

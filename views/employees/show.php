@@ -19,7 +19,7 @@ if ($tab === 'access') {
 <div class="toolbar">
   <div class="person">
     <span class="avatar" style="width:44px;height:44px;font-size:15px"><?= e(mb_strtoupper(mb_substr($emp['first_name'], 0, 1) . mb_substr($emp['last_name'], 0, 1))) ?></span>
-    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['branch'] ? ' · ' . e($emp['branch']) : '' ?></small></div>
+    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'])) : '' ?></small></div>
   </div>
   <span class="spacer"></span>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
@@ -46,6 +46,7 @@ if ($tab === 'access') {
           <dt><?= e(__('Phone')) ?></dt><dd><?= e($emp['phone'] ?: '—') ?></dd>
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
+          <dt><?= e(__('Company / bank')) ?></dt><dd><?= e($emp['company'] ?: __('Our own staff')) ?></dd>
           <dt><?= e(__('Branch')) ?></dt><dd><?= e($emp['branch'] ?: '—') ?></dd>
           <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_name'] ? '<a href="' . e(url('/employees/' . $emp['effective_team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' . ($emp['team_leader_id'] ? '' : ' <small class="muted">(' . e(__('department')) . ')</small>') : '—' ?></dd>
           <dt><?= e(__('Administrative manager')) ?></dt><dd><?= e($manager ?: '—') ?></dd>
@@ -276,6 +277,7 @@ if ($tab === 'access') {
       <div class="field"><label><?= e(__('Role')) ?></label>
         <select name="role">
           <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(role_label('employee')) ?></option>
+          <option value="finance"<?= selected($user['role'] ?? '', 'finance') ?>><?= e(role_label('finance', true)) ?></option>
           <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
           <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
         </select></div>

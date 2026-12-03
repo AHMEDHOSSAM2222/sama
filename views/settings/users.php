@@ -29,7 +29,7 @@
     <div class="card-body form-grid">
       <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" required autocomplete="off"></div>
       <div class="field"><label><?= e(__('Password')) ?> <span class="hint"><?= e(__('empty = keep current')) ?></span></label><input type="password" name="password" autocomplete="new-password"></div>
-      <div class="field"><label><?= e(__('Role')) ?></label><select name="role"><option value="employee"><?= e(role_label('employee')) ?></option><option value="hr"><?= e(role_label('hr', true)) ?></option><option value="admin"><?= e(role_label('admin', true)) ?></option></select></div>
+      <div class="field"><label><?= e(__('Role')) ?></label><select name="role"><option value="employee"><?= e(role_label('employee')) ?></option><option value="finance"><?= e(role_label('finance', true)) ?></option><option value="hr"><?= e(role_label('hr', true)) ?></option><option value="admin"><?= e(role_label('admin', true)) ?></option></select></div>
       <div class="field"><label><?= e(__('Link to employee')) ?> <span class="hint"><?= e(__('new users only')) ?></span></label>
         <select name="employee_id"><option value="">—</option><?php foreach ($employees as $e): ?><option value="<?= (int) $e['id'] ?>"><?= e(full_name($e)) ?> (<?= e($e['code']) ?>)</option><?php endforeach; ?></select></div>
       <label class="check full"><input type="checkbox" name="active" value="1" checked> <?= e(__('Account active')) ?></label>

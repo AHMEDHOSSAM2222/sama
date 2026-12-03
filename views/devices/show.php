@@ -50,7 +50,7 @@
       <div class="card-body stack" style="gap:10px">
         <div class="field"><label><?= e(__('Name')) ?></label><input type="text" name="name" value="<?= e($device['name']) ?>" required></div>
         <div class="field"><label><?= e(__('Location')) ?></label><input type="text" name="location" value="<?= e($device['location']) ?>"></div>
-        <?php if ($branches): ?><div class="field"><label><?= e(__('Branch')) ?></label><select name="branch_id"><option value="">—</option><?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($device['branch_id'] ?? '', $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?></select></div><?php endif; ?>
+        <?php if ($branches): ?><div class="field"><label><?= e(__('Branch')) ?></label><select name="branch_id"><option value="">—</option><?= branch_options($branches, $device['branch_id'] ?? '') ?></select></div><?php endif; ?>
         <dl class="dl">
           <dt><?= e(__('Serial number')) ?></dt><dd class="mono"><?= e($device['serial_number']) ?></dd>
           <dt><?= e(__('Firmware')) ?></dt><dd><?= e($device['firmware'] ?? '—') ?></dd>

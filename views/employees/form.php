@@ -31,10 +31,12 @@ $isNew = !isset($emp['id']);
           <select name="department_id"><option value="">—</option>
             <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
           </select><?= $err('department_id') ?></div>
+        <div class="<?= $cls('company_id') ?>"><label><?= e(__('Company / bank')) ?> <span class="hint"><?= e(__('empty = our own staff')) ?></span></label>
+          <select name="company_id" data-company-select><option value="">—</option><?= company_options($companies, $emp['company_id'] ?? '') ?></select><?= $err('company_id') ?>
+          <?php if (!$companies): ?><small class="hint"><a href="<?= e(url('/companies')) ?>"><?= e(__('Add companies and banks')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('branch_id') ?>"><label><?= e(__('Branch')) ?></label>
-          <select name="branch_id"><option value="">—</option>
-            <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($emp['branch_id'] ?? '', $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
-          </select><?= $err('branch_id') ?><?php if (!$branches): ?><small class="hint"><a href="<?= e(url('/branches')) ?>"><?= e(__('Add branches first')) ?></a></small><?php endif; ?></div>
+          <select name="branch_id" data-branch-select><option value="">—</option><?= branch_options($branches, $emp['branch_id'] ?? '') ?></select><?= $err('branch_id') ?>
+          <?php if (!$branches): ?><small class="hint"><a href="<?= e(url('/branches')) ?>"><?= e(__('Add branches first')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('shift_id') ?>"><label><?= e(__('Shift')) ?></label>
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
             <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
@@ -69,6 +71,7 @@ $isNew = !isset($emp['id']);
         <div class="field"><label><?= e(__('Role')) ?></label>
           <select name="role">
             <option value="employee"><?= e(role_label('employee')) ?></option>
+            <option value="finance"<?= selected($emp['role'] ?? '', 'finance') ?>><?= e(role_label('finance', true)) ?></option>
             <option value="hr"<?= selected($emp['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
             <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($emp['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
           </select></div>

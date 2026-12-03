@@ -12,6 +12,8 @@ $nav = static function (string $href, string $label, string $icon, bool $exact =
         . ($badge > 0 ? '<span class="nav-badge">' . $badge . '</span>' : '') . '</a>';
 };
 $approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
+$payrollWaiting = $u && in_array($u['role'], ['finance', 'admin'], true)
+    ? (int) \App\Core\DB::val("SELECT COUNT(*) FROM payroll_runs WHERE status = 'submitted'") : 0; // waiting for Finance
 $teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
@@ -41,7 +43,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/employees', 'Employees', 'users') ?>
         <?= $nav('/attendance', 'Attendance', 'clock') ?>
         <?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?>
-        <?= $nav('/payroll', 'Payroll', 'money') ?>
+        <?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?>
         <?= $nav('/devices', 'Fingerprint terminals', 'device') ?>
         <?= $nav('/import', 'Import from Excel', 'download') ?>
         <div class="nav-section"><?= e(__('Requests')) ?></div>
@@ -49,6 +51,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/permissions', 'Permissions', 'clock') ?>
         <?= $nav('/missions', 'Missions', 'globe') ?>
         <div class="nav-section"><?= e(__('Organization')) ?></div>
+        <?= $nav('/companies', 'Companies and banks', 'bank') ?>
         <?= $nav('/branches', 'Branches', 'pin') ?>
         <?= $nav('/departments', 'Departments', 'building') ?>
         <?= $nav('/shifts', 'Shifts', 'clock') ?>
@@ -59,8 +62,12 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
           <?= $nav('/settings', 'Settings', 'settings') ?>
         <?php endif; ?>
       <?php endif; ?>
+      <?php if ($u && $u['role'] === 'finance'): ?>
+        <div class="nav-section"><?= e(__('Finance')) ?></div>
+        <?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?>
+      <?php endif; ?>
       <?php if ($u && $u['employee_id']): ?>
-        <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
+        <?php if ($staff || $u['role'] === 'finance'): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
         <?php if ($teamSize): ?><?= $nav('/team', 'My team', 'users') ?><?php endif; ?>
         <?php if (!$staff && ($isApprover || $approvalCount)): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>

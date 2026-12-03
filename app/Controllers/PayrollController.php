@@ -5,26 +5,34 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\Notifier;
 use App\Services\PayrollService;
 
 final class PayrollController
 {
+    /** Who prepares payroll (HR) and who may approve it (Finance; admin can do both). */
+    private const PREPARE = ['admin', 'hr'];
+    private const APPROVE = ['admin', 'finance'];
+    private const VIEW = ['admin', 'hr', 'finance'];
+
     public function index(): void
     {
-        Auth::requireRole('admin', 'hr');
+        $user = Auth::requireRole(...self::VIEW);
         view('payroll/index', [
             'title' => __('Payroll'),
             'runs' => DB::all(
                 'SELECT r.*, u.username, COUNT(p.id) AS employees, COALESCE(SUM(p.net_pay), 0) AS total_net, COALESCE(SUM(p.gross_pay), 0) AS total_gross
                    FROM payroll_runs r LEFT JOIN payslips p ON p.run_id = r.id LEFT JOIN users u ON u.id = r.created_by
-                  GROUP BY r.id ORDER BY r.period DESC'
+                  GROUP BY r.id ORDER BY r.status = \'submitted\' DESC, r.period DESC'
             ),
+            'canPrepare' => in_array($user['role'], self::PREPARE, true),
+            'financeApproval' => PayrollService::needsFinance(),
         ]);
     }
 
     public function generate(): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requireRole(...self::PREPARE);
         $period = (string) input('period', '');
         if (!valid_month($period)) {
             flash('error', __('Choose a month.'));
@@ -42,67 +50,134 @@ final class PayrollController
 
     public function show(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        $user = Auth::requireRole(...self::VIEW);
         $run = $this->run((int) $id);
-        $branch = input_int('branch_id');
-        $slips = $this->slips((int) $run['id'], $branch);
+        $filter = org_filter();
+        $slips = $this->slips((int) $run['id'], $filter);
         $totals = [];
         foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'gross_pay', 'total_deductions', 'net_pay'] as $k) {
             $totals[$k] = array_sum(array_map('floatval', array_column($slips, $k)));
         }
+        $people = DB::one(
+            // The person's name when the login belongs to an employee, else the username
+            "SELECT COALESCE(TRIM(CONCAT(se.first_name, ' ', se.last_name)), s.username) AS submitted_by_name,
+                    COALESCE(TRIM(CONCAT(ae.first_name, ' ', ae.last_name)), a.username) AS approved_by_name
+               FROM payroll_runs r
+               LEFT JOIN users s ON s.id = r.submitted_by LEFT JOIN employees se ON se.id = s.employee_id
+               LEFT JOIN users a ON a.id = r.approved_by LEFT JOIN employees ae ON ae.id = a.employee_id
+              WHERE r.id = ?",
+            [$run['id']]
+        );
         view('payroll/show', [
-            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run, 'slips' => $slips, 'totals' => $totals,
-            'branches' => DB::all('SELECT * FROM branches ORDER BY name'), 'branch' => $branch,
+            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals,
+            'companies' => company_list(), 'branches' => branch_list(), 'filter' => $filter,
+            'canPrepare' => in_array($user['role'], self::PREPARE, true),
+            'canApprove' => in_array($user['role'], self::APPROVE, true),
+            'financeApproval' => PayrollService::needsFinance(),
+            'financeUsers' => (int) DB::val("SELECT COUNT(*) FROM users WHERE role = 'finance' AND active = 1"),
         ]);
     }
 
     public function recalculate(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
-        $run = $this->run((int) $id);
-        if ($run['status'] !== 'draft') {
-            abort(400, __('Finalized payroll cannot be changed.'));
-        }
+        Auth::requireRole(...self::PREPARE);
+        $run = $this->draft((int) $id);
         DB::tx(static fn () => PayrollService::calculate((int) $run['id'], $run['period']));
         flash('success', __('Payroll recalculated from the latest attendance.'));
         redirect('/payroll/' . $id);
     }
 
+    /** Without Finance approval (turned off in Settings), HR finalizes directly. */
     public function finalize(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
-        DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now()], "id = ? AND status = 'draft'", [(int) $id]);
+        $user = Auth::requireRole(...self::PREPARE);
+        if (PayrollService::needsFinance() && $user['role'] !== 'admin') {
+            abort(403, __('Finance approves the payroll. Send it to Finance instead.'));
+        }
+        DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id']], "id = ? AND status IN ('draft','submitted')", [(int) $id]);
         flash('success', __('Payroll finalized. Employees can now see their payslips.'));
+        redirect('/payroll/' . $id);
+    }
+
+    public function submit(string $id): void
+    {
+        $user = Auth::requireRole(...self::PREPARE);
+        $run = $this->draft((int) $id);
+        DB::update('payroll_runs', ['status' => 'submitted', 'submitted_by' => $user['id'], 'submitted_at' => now(), 'finance_note' => null], "id = ? AND status = 'draft'", [$run['id']]);
+        Notifier::payroll('submitted', $run, $user);
+        flash('success', __('Payroll sent to Finance for approval.'));
+        redirect('/payroll/' . $id);
+    }
+
+    /** HR takes a payroll back from Finance to change it. */
+    public function withdraw(string $id): void
+    {
+        Auth::requireRole(...self::PREPARE);
+        DB::update('payroll_runs', ['status' => 'draft'], "id = ? AND status = 'submitted'", [(int) $id]);
+        flash('success', __('Payroll taken back from Finance. You can change it and send it again.'));
+        redirect('/payroll/' . $id);
+    }
+
+    public function approve(string $id): void
+    {
+        $user = Auth::requireRole(...self::APPROVE);
+        $run = $this->run((int) $id);
+        $note = mb_substr(trim((string) input('note', '')), 0, 500) ?: null;
+        $n = DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id'], 'finance_note' => $note],
+            "id = ? AND status = 'submitted'", [$run['id']]);
+        if (!$n) {
+            flash('error', __('This payroll is not waiting for Finance approval.'));
+            redirect('/payroll/' . $id);
+        }
+        Notifier::payroll('approved', $run, $user, $note);
+        flash('success', __('Payroll approved. Employees can now see their payslips.'));
+        redirect('/payroll/' . $id);
+    }
+
+    public function sendBack(string $id): void
+    {
+        $user = Auth::requireRole(...self::APPROVE);
+        $run = $this->run((int) $id);
+        $note = mb_substr(trim((string) input('note', '')), 0, 500);
+        if ($note === '') {
+            flash('error', __('Write what HR should change.'));
+            redirect('/payroll/' . $id);
+        }
+        $n = DB::update('payroll_runs', ['status' => 'draft', 'finance_note' => $note], "id = ? AND status = 'submitted'", [$run['id']]);
+        if ($n) {
+            Notifier::payroll('returned', $run, $user, $note);
+            flash('success', __('Payroll returned to HR with your note.'));
+        }
         redirect('/payroll/' . $id);
     }
 
     public function destroy(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requireRole(...self::PREPARE);
         $n = DB::run("DELETE FROM payroll_runs WHERE id = ? AND status = 'draft'", [(int) $id])->rowCount();
-        flash($n ? 'success' : 'error', $n ? __('Draft payroll deleted.') : __('Finalized payroll cannot be deleted.'));
+        flash($n ? 'success' : 'error', $n ? __('Draft payroll deleted.') : __('Only a draft payroll can be deleted.'));
         redirect('/payroll');
     }
 
     public function export(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requireRole(...self::VIEW);
         $run = $this->run((int) $id);
         excel_download('payroll-' . $run['period'] . '.xlsx',
-            ['Code', 'Employee', 'Department', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
+            ['Code', 'Employee', 'Department', 'Company / bank', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
              'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
              'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],
             array_map(static fn ($s) => [
-                $s['code'], full_name($s), $s['department'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
+                $s['code'], full_name($s), $s['department'], $s['company'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
                 $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], $s['overtime_minutes'],
                 $s['overtime_pay'], $s['bonus'], $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
                 $s['gross_pay'], $s['total_deductions'], $s['net_pay'], $s['note'],
-            ], $this->slips((int) $run['id'], input_int('branch_id'))));
+            ], $this->slips((int) $run['id'], org_filter())));
     }
 
     public function payslip(string $id): void
     {
-        Auth::requireLogin();
+        $user = Auth::requireLogin();
         $slip = DB::one(
             'SELECT p.*, r.period, r.status AS run_status, e.code, e.first_name, e.last_name, e.job_title, e.hire_date, e.national_id,
                     d.name AS department
@@ -111,7 +186,7 @@ final class PayrollController
             [(int) $id]
         );
         $own = $slip && (int) $slip['employee_id'] === Auth::employeeId() && $slip['run_status'] === 'finalized';
-        if (!$slip || (!Auth::isStaff() && !$own)) {
+        if (!$slip || (!in_array($user['role'], self::VIEW, true) && !$own)) {
             abort(404, __('Payslip not found.'));
         }
         view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip], 'layout_print');
@@ -119,10 +194,10 @@ final class PayrollController
 
     public function adjust(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requireRole(...self::PREPARE);
         $slip = DB::one('SELECT p.*, r.status FROM payslips p JOIN payroll_runs r ON r.id = p.run_id WHERE p.id = ?', [(int) $id]);
         if (!$slip || $slip['status'] !== 'draft') {
-            abort(400, __('Finalized payroll cannot be changed.'));
+            abort(400, __('Only a draft payroll can be changed.'));
         }
         $bonus = (string) input('bonus', '0');
         $other = (string) input('other_deductions', '0');
@@ -149,14 +224,28 @@ final class PayrollController
         return $run;
     }
 
-    private function slips(int $runId, ?int $branchId = null): array
+    /** A payroll HR can still change: not sent to Finance and not final. */
+    private function draft(int $id): array
     {
+        $run = $this->run($id);
+        if ($run['status'] !== 'draft') {
+            abort(400, $run['status'] === 'submitted'
+                ? __('This payroll is waiting for Finance. Take it back first to change it.')
+                : __('Finalized payroll cannot be changed.'));
+        }
+        return $run;
+    }
+
+    private function slips(int $runId, array $filter = ['company_id' => null, 'branch_id' => null]): array
+    {
+        [$where, $params] = org_where($filter);
         return DB::all(
-            'SELECT p.*, e.code, e.first_name, e.last_name, d.name AS department, b.name AS branch FROM payslips p
+            'SELECT p.*, e.code, e.first_name, e.last_name, d.name AS department, c.name AS company, b.name AS branch FROM payslips p
                JOIN employees e ON e.id = p.employee_id LEFT JOIN departments d ON d.id = e.department_id
+               LEFT JOIN companies c ON c.id = e.company_id
                LEFT JOIN branches b ON b.id = e.branch_id
-              WHERE p.run_id = ?' . ($branchId ? ' AND e.branch_id = ' . (int) $branchId : '') . ' ORDER BY e.first_name, e.last_name',
-            [$runId]
+              WHERE p.run_id = ?' . ($where ? ' AND ' . implode(' AND ', $where) : '') . ' ORDER BY e.first_name, e.last_name',
+            [$runId, ...$params]
         );
     }
 }

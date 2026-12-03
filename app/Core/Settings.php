@@ -17,6 +17,7 @@ final class Settings
         'overtime_min_minutes'   => '30',   // overtime below this many minutes per day is ignored
         'late_deduction_rate'    => '1',    // late / early-leave minute deduction multiplier
         'absence_deduction_rate' => '1',    // absent day deduction multiplier
+        'payroll_finance_approval' => '1',  // HR sends the month's payroll to Finance, which approves it before payslips are released
         // Browser fingerprint punching
         'allow_self_punch'       => '1',
         'punch_allowed_ips'      => '',     // e.g. "192.168.1.0/24, 10.0.0.5" — empty = anywhere

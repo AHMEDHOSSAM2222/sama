@@ -64,6 +64,26 @@ final class Notifier
         }
     }
 
+    /**
+     * Payroll between HR and Finance: 'submitted' tells Finance (or the admins when there is no Finance user yet);
+     * 'approved' and 'returned' tell HR.
+     */
+    public static function payroll(string $event, array $run, array $actor, ?string $note = null): void
+    {
+        $person = !empty($actor['employee_id']) ? DB::one('SELECT first_name, last_name FROM employees WHERE id = ?', [(int) $actor['employee_id']]) : null;
+        $data = ['period' => $run['period'], 'by' => $person ? full_name($person) : $actor['username'], 'note' => $note];
+        $recipients = match ($event) {
+            'submitted' => DB::all("SELECT id FROM users WHERE active = 1 AND role = 'finance'")
+                ?: DB::all("SELECT id FROM users WHERE active = 1 AND role = 'admin'"),
+            default => DB::all("SELECT id FROM users WHERE active = 1 AND (role IN ('hr','admin') OR id = ?)", [(int) ($run['submitted_by'] ?? 0)]),
+        };
+        foreach ($recipients as $row) {
+            if ((int) $row['id'] !== (int) $actor['id']) {
+                self::notify((int) $row['id'], 'payroll_' . $event, null, null, $data, '/payroll/' . (int) $run['id']);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ in-app notifications
 
     private static function notify(int $userId, string $kind, ?string $type, ?int $requestId, array $data, string $url): void
@@ -124,6 +144,18 @@ final class Notifier
                     ':name' => $d['name'] ?? '', ':code' => $d['code'] ?? '', ':username' => $d['username'] ?? '',
                 ]),
             ];
+        }
+        if (str_starts_with((string) $n['kind'], 'payroll_')) {
+            $period = (string) ($d['period'] ?? '');
+            $note = !empty($d['note']) ? ' — “' . $d['note'] . '”' : '';
+            return match ($n['kind']) {
+                'payroll_submitted' => ['title' => __('Payroll :p is waiting for your approval', [':p' => $period]),
+                    'body' => __(':user sent the payroll to Finance.', [':user' => $d['by'] ?? ''])],
+                'payroll_approved' => ['title' => __('Finance approved payroll :p', [':p' => $period]),
+                    'body' => __('Approved by :user. Employees can now see their payslips.', [':user' => $d['by'] ?? '']) . $note],
+                default => ['title' => __('Finance returned payroll :p', [':p' => $period]),
+                    'body' => __('Returned by :user.', [':user' => $d['by'] ?? '']) . $note],
+            };
         }
         $type = (string) $n['request_type'];
         $typeName = self::typeName($type);

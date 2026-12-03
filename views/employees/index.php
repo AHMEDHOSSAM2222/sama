@@ -6,15 +6,7 @@
       <option value="<?= (int) $d['id'] ?>"<?= selected($filters['department_id'], $d['id']) ?>><?= e($d['name']) ?></option>
     <?php endforeach; ?>
   </select>
-  <?php if ($branches): ?>
-  <select name="branch_id" data-autosubmit>
-    <option value=""><?= e(__('All branches')) ?></option>
-    <?php foreach ($branches as $b): ?>
-      <option value="<?= (int) $b['id'] ?>"<?= selected($filters['branch_id'], $b['id']) ?>><?= e($b['name']) ?></option>
-    <?php endforeach; ?>
-    <option value="none"<?= selected($filters['branch_id'], 'none') ?>><?= e(__('No branch')) ?></option>
-  </select>
-  <?php endif; ?>
+  <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'filter' => $filters, 'none' => true]) ?>
   <select name="status" data-autosubmit>
     <option value="active"<?= selected($filters['status'], 'active') ?>><?= e(__('Active')) ?></option>
     <option value="inactive"<?= selected($filters['status'], 'inactive') ?>><?= e(__('Inactive')) ?></option>
@@ -41,7 +33,7 @@
       <tr>
         <td><div class="person"><span class="avatar"><?= e(mb_strtoupper(mb_substr($e['first_name'], 0, 1) . mb_substr($e['last_name'], 0, 1))) ?></span>
           <div><a href="<?= e(url('/employees/' . $e['id'])) ?>"><b><?= e(full_name($e)) ?></b></a><small><?= e($e['code']) ?></small></div></div></td>
-        <td><?= e($e['department'] ?? '—') ?><?= $branches && $e['branch'] ? '<br><small class="muted">' . icon('pin') . ' ' . e($e['branch']) . '</small>' : '' ?></td>
+        <td><?= e($e['department'] ?? '—') ?><?= $e['company'] || $e['branch'] ? '<br><small class="muted">' . icon('pin') . ' ' . e(org_label($e['company'], $e['branch'])) . '</small>' : '' ?></td>
         <td><?= e($e['job_title'] ?? '—') ?></td>
         <td><?= e($e['shift_name'] ?? __('Default')) ?></td>
         <td class="mono"><?= e($e['device_pin'] ?? '—') ?></td>

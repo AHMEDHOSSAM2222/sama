@@ -18,12 +18,21 @@ use App\Core\Settings;
  */
 final class PayrollService
 {
+    /** Payroll goes to Finance for approval before payslips are released (Settings → Payroll rules). */
+    public static function needsFinance(): bool
+    {
+        return Settings::get('payroll_finance_approval', '1') === '1';
+    }
+
     public static function generate(string $period, ?int $userId): int
     {
         return DB::tx(static function () use ($period, $userId): int {
             $run = DB::one('SELECT * FROM payroll_runs WHERE period = ?', [$period]);
             if ($run && $run['status'] === 'finalized') {
                 throw new \DomainException(__('Payroll for :p is already finalized.', [':p' => $period]));
+            }
+            if ($run && $run['status'] === 'submitted') {
+                throw new \DomainException(__('Payroll for :p is waiting for Finance. Take it back first to change it.', [':p' => $period]));
             }
             $runId = $run ? (int) $run['id'] : DB::insert('payroll_runs', ['period' => $period, 'created_by' => $userId]);
             self::calculate($runId, $period);

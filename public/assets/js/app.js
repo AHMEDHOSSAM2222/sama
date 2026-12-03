@@ -53,7 +53,7 @@
 
   // Confirm before submitting dangerous forms
   document.addEventListener('submit', (e) => {
-    const msg = e.target.getAttribute('data-confirm');
+    const msg = e.submitter?.getAttribute('data-confirm-click') || e.target.getAttribute('data-confirm'); // per button, or per form
     if (msg && !window.confirm(msg)) e.preventDefault();
   });
 
@@ -70,7 +70,7 @@
       const form = $('form', dlg);
       if (form) {
         if (btn.dataset.action) form.action = btn.dataset.action;
-        if (!btn.dataset.values) form.reset();
+        form.reset(); // then apply this button's values, so nothing is left over from the last edit
         const values = btn.dataset.values ? JSON.parse(btn.dataset.values) : {};
         Object.entries(values).forEach(([name, value]) => {
           const fields = $$(`[name="${name}"], [name="${name}[]"]`, form);
@@ -102,6 +102,28 @@
     };
     select.addEventListener('change', sync);
     sync();
+  });
+
+  // Employee form: the branch list follows the chosen company / bank, and picking a branch picks its company
+  $$('select[data-company-select]').forEach((company) => {
+    const branch = $('select[data-branch-select]', company.form);
+    if (!branch) return;
+    const filter = () => {
+      const id = company.value;
+      $$('option[data-company]', branch).forEach((o) => {
+        const show = id === '' || o.dataset.company === id;
+        o.hidden = !show;
+        o.disabled = !show;
+      });
+      $$('optgroup', branch).forEach((g) => { g.hidden = !$$('option', g).some((o) => !o.hidden); });
+      if (branch.selectedOptions[0]?.disabled) branch.value = '';
+    };
+    company.addEventListener('change', filter);
+    branch.addEventListener('change', () => {
+      const owner = branch.selectedOptions[0]?.dataset.company;
+      if (owner && owner !== '0' && company.value !== owner) { company.value = owner; filter(); }
+    });
+    filter();
   });
 
   // Phone photos are often 4–8 MB: shrink them (max 2000 px, JPEG) before upload so they stay under the server limit

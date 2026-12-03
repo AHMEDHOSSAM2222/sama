@@ -10,13 +10,27 @@ CREATE TABLE IF NOT EXISTS settings (
   `value` TEXT        NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Client companies and banks (e.g. a bank with many branches). Each has its own employees.
+CREATE TABLE IF NOT EXISTS companies (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name         VARCHAR(120) NOT NULL UNIQUE,
+  kind         ENUM('bank','company') NOT NULL DEFAULT 'company',
+  contact_name VARCHAR(120) NULL,
+  phone        VARCHAR(40)  NULL,
+  address      VARCHAR(255) NULL,
+  created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS branches (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  name       VARCHAR(120) NOT NULL UNIQUE,
+  company_id INT UNSIGNED NULL,                     -- the bank / company the branch belongs to (empty = our own office)
+  name       VARCHAR(120) NOT NULL,
   address    VARCHAR(255) NULL,
   phone      VARCHAR(40)  NULL,
   manager_id INT UNSIGNED NULL,                     -- branch manager: sees the attendance of everyone in the branch
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_branch_name (company_id, name),
+  CONSTRAINT fk_branch_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
   CONSTRAINT fk_branch_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -50,6 +64,7 @@ CREATE TABLE IF NOT EXISTS employees (
   national_id      VARCHAR(40)  NULL,
   job_title        VARCHAR(120) NULL,
   department_id    INT UNSIGNED NULL,
+  company_id       INT UNSIGNED NULL,
   branch_id        INT UNSIGNED NULL,
   shift_id         INT UNSIGNED NULL,
   team_leader_id   INT UNSIGNED NULL,               -- first approver of the employee's requests
@@ -63,6 +78,7 @@ CREATE TABLE IF NOT EXISTS employees (
   created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_emp_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+  CONSTRAINT fk_emp_company    FOREIGN KEY (company_id)    REFERENCES companies(id)   ON DELETE SET NULL,
   CONSTRAINT fk_emp_branch     FOREIGN KEY (branch_id)     REFERENCES branches(id)    ON DELETE SET NULL,
   CONSTRAINT fk_emp_shift      FOREIGN KEY (shift_id)      REFERENCES shifts(id)      ON DELETE SET NULL,
   CONSTRAINT fk_emp_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id)  ON DELETE SET NULL
@@ -72,7 +88,7 @@ CREATE TABLE IF NOT EXISTS users (
   id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   username      VARCHAR(60)  NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
-  role          ENUM('admin','hr','employee') NOT NULL DEFAULT 'employee',
+  role          ENUM('admin','hr','finance','employee') NOT NULL DEFAULT 'employee',
   employee_id   INT UNSIGNED NULL UNIQUE,
   active        TINYINT(1) NOT NULL DEFAULT 1,
   last_login_at DATETIME NULL,
@@ -218,11 +234,17 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 CREATE TABLE IF NOT EXISTS payroll_runs (
   id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   period       CHAR(7) NOT NULL UNIQUE,             -- YYYY-MM
-  status       ENUM('draft','finalized') NOT NULL DEFAULT 'draft',
+  status       ENUM('draft','submitted','finalized') NOT NULL DEFAULT 'draft', -- submitted = waiting for Finance
   created_by   INT UNSIGNED NULL,
   created_at   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  submitted_by INT UNSIGNED NULL,
+  submitted_at DATETIME NULL,
+  approved_by  INT UNSIGNED NULL,                   -- Finance user who approved it
+  finance_note VARCHAR(500) NULL,                   -- Finance's note when approving or returning it
   finalized_at DATETIME NULL,
-  CONSTRAINT fk_run_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  CONSTRAINT fk_run_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_run_submitter FOREIGN KEY (submitted_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_run_approver FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS payslips (

@@ -6,12 +6,7 @@
     <option value=""><?= e(__('All departments')) ?></option>
     <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($filters['department_id'], $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
   </select>
-  <?php if ($branches): ?>
-  <select name="branch_id" data-autosubmit>
-    <option value=""><?= e(__('All branches')) ?></option>
-    <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($filters['branch_id'], $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
-  </select>
-  <?php endif; ?>
+  <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'filter' => $filters]) ?>
   <span class="spacer"></span>
   <a class="btn" href="<?= e(url('/attendance/monthly', ['month' => $month, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
 </form>

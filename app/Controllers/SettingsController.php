@@ -49,7 +49,7 @@ final class SettingsController
             }
         }
         foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state',
-                  'approval_team_leader', 'approval_manager', 'approval_hr'] as $key) {
+                  'approval_team_leader', 'approval_manager', 'approval_hr', 'payroll_finance_approval'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         Settings::set('webauthn_attachment', input('webauthn_attachment') === 'any' ? 'any' : 'platform');
@@ -181,7 +181,7 @@ final class SettingsController
             $error = __('This username is taken.');
         } elseif ((!$existing || $password !== '') && strlen($password) < 8) {
             $error = __('Password must be at least 8 characters.');
-        } elseif (!in_array($role, ['admin', 'hr', 'employee'], true)) {
+        } elseif (!in_array($role, ['admin', 'hr', 'finance', 'employee'], true)) {
             $error = __('Invalid role.');
         }
         if ($error) {

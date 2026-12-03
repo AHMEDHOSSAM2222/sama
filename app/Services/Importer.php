@@ -21,6 +21,7 @@ final class Importer
         'national_id' => ['national id', 'nid', 'id number', 'national number', 'الرقم القومي', 'رقم البطاقة'],
         'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
         'department'  => ['department', 'dept', 'القسم', 'الإدارة'],
+        'company'     => ['company', 'company / bank', 'company name', 'bank', 'client', 'الشركة', 'البنك', 'الشركة / البنك', 'العميل', 'جهة العمل'],
         'branch'      => ['branch', 'branch name', 'location', 'site', 'الفرع', 'فرع', 'اسم الفرع'],
         'shift'       => ['shift', 'الوردية', 'الشيفت'],
         'hire_date'   => ['hire date', 'hiring date', 'joining date', 'join date', 'start date', 'date of joining', 'تاريخ التعيين', 'تاريخ الالتحاق'],
@@ -55,7 +56,13 @@ final class Importer
             return $result;
         }
         $departments = array_column(DB::all('SELECT id, name FROM departments'), 'id', 'name');
-        $branches = array_column(DB::all('SELECT id, name FROM branches'), 'id', 'name');
+        $companies = array_column(DB::all('SELECT id, name FROM companies'), 'id', 'name');
+        $branches = [];   // "companyId|name" => branch id (0 = our own offices)
+        $branchNames = []; // name => list of [branch id, company id|null]
+        foreach (DB::all('SELECT id, name, company_id FROM branches') as $b) {
+            $branches[(int) $b['company_id'] . '|' . $b['name']] = (int) $b['id'];
+            $branchNames[$b['name']][] = [(int) $b['id'], $b['company_id'] ? (int) $b['company_id'] : null];
+        }
         $shifts = [];
         foreach (DB::all('SELECT id, name FROM shifts') as $s) {
             $shifts[self::norm($s['name'])] = (int) $s['id'];
@@ -94,10 +101,31 @@ final class Importer
                 $departments[$dept] ??= DB::insert('departments', ['name' => $dept]);
                 $data['department_id'] = $departments[$dept];
             }
-            if ($get('branch') !== '') { // a new branch name creates the branch, like departments
+            $companyId = null;
+            if ($get('company') !== '') { // a new company / bank name creates it, like departments
+                $company = mb_substr($get('company'), 0, 120);
+                $companies[$company] ??= DB::insert('companies', ['name' => $company, 'kind' => preg_match('/bank|بنك|مصرف/iu', $company) ? 'bank' : 'company']);
+                $companyId = (int) $companies[$company];
+                $data['company_id'] = $companyId;
+            }
+            if ($get('branch') !== '') { // a new branch name creates the branch (under the row's company)
                 $branch = mb_substr($get('branch'), 0, 120);
-                $branches[$branch] ??= DB::insert('branches', ['name' => $branch]);
-                $data['branch_id'] = $branches[$branch];
+                $known = $branchNames[$branch] ?? [];
+                if ($companyId === null && count($known) === 1) { // the only branch with that name decides the company
+                    [$data['branch_id'], $owner] = $known[0];
+                    if ($owner) {
+                        $data['company_id'] = $owner;
+                    }
+                } elseif ($companyId === null && count($known) > 1) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Branch ":b" exists in more than one company — add a "Company / bank" column.', [':b' => $branch])];
+                } else {
+                    $key = ($companyId ?? 0) . '|' . $branch;
+                    if (!isset($branches[$key])) {
+                        $branches[$key] = DB::insert('branches', ['company_id' => $companyId, 'name' => $branch]);
+                        $branchNames[$branch][] = [$branches[$key], $companyId];
+                    }
+                    $data['branch_id'] = $branches[$key];
+                }
             }
             if ($get('shift') !== '') {
                 if (!isset($shifts[self::norm($get('shift'))])) {
@@ -366,11 +394,11 @@ final class Importer
             ]]];
         }
         return [['name' => 'Employees', 'headers' => [
-            'Code', 'Name', 'Department', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
+            'Code', 'Name', 'Department', 'Company / bank', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
             'National ID', 'Device PIN', 'Shift', 'Team leader code',
         ], 'rows' => [
-            ['E001', 'Ahmed Hassan', 'Engineering', 'Head office', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
-            ['E002', 'Mona Adel', 'Engineering', 'Head office', 'QA Engineer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
+            ['E001', 'Ahmed Hassan', 'Engineering', '', 'Head office', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
+            ['E002', 'Mona Adel', 'Collection', 'CIB', 'Smart Village', 'Collection Officer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
         ]]];
     }
 }

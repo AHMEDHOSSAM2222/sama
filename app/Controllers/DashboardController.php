@@ -14,7 +14,7 @@ final class DashboardController
     {
         $user = Auth::requireLogin();
         if (!Auth::isStaff()) {
-            redirect('/me');
+            redirect($user['role'] === 'finance' && !$user['employee_id'] ? '/payroll' : '/me');
         }
         $today = today();
         $data = AttendanceEngine::compute($today, $today);

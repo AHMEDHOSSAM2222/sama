@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 6;
+    public const SCHEMA_VERSION = 7;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -136,7 +136,36 @@ final class Installer
             self::addColumn('leave_requests', 'attachment_mime', 'VARCHAR(60) NULL AFTER attachment_name');
         }
 
+        if ($version < 7) { // companies & banks above branches (table created above), Finance approval of payroll
+            self::addColumn('branches', 'company_id', 'INT UNSIGNED NULL AFTER id');
+            if (self::hasIndex('branches', 'name')) { // branch names are now unique per company
+                DB::pdo()->exec('ALTER TABLE branches DROP INDEX `name`');
+            }
+            if (!self::hasIndex('branches', 'uq_branch_name')) {
+                DB::pdo()->exec('ALTER TABLE branches ADD UNIQUE KEY uq_branch_name (company_id, name)');
+            }
+            self::addForeignKey('branches', 'fk_branch_company', 'company_id', 'companies(id) ON DELETE CASCADE');
+            self::addColumn('employees', 'company_id', 'INT UNSIGNED NULL AFTER department_id');
+            self::addForeignKey('employees', 'fk_emp_company', 'company_id', 'companies(id) ON DELETE SET NULL');
+            DB::pdo()->exec("ALTER TABLE users MODIFY role ENUM('admin','hr','finance','employee') NOT NULL DEFAULT 'employee'");
+            DB::pdo()->exec("ALTER TABLE payroll_runs MODIFY status ENUM('draft','submitted','finalized') NOT NULL DEFAULT 'draft'");
+            self::addColumn('payroll_runs', 'submitted_by', 'INT UNSIGNED NULL AFTER created_at');
+            self::addColumn('payroll_runs', 'submitted_at', 'DATETIME NULL AFTER submitted_by');
+            self::addColumn('payroll_runs', 'approved_by', 'INT UNSIGNED NULL AFTER submitted_at');
+            self::addColumn('payroll_runs', 'finance_note', 'VARCHAR(500) NULL AFTER approved_by');
+            self::addForeignKey('payroll_runs', 'fk_run_submitter', 'submitted_by', 'users(id) ON DELETE SET NULL');
+            self::addForeignKey('payroll_runs', 'fk_run_approver', 'approved_by', 'users(id) ON DELETE SET NULL');
+        }
+
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
+    }
+
+    private static function hasIndex(string $table, string $index): bool
+    {
+        return (bool) DB::val(
+            'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1',
+            [$table, $index]
+        );
     }
 
     private static function hasColumn(string $table, string $column): bool

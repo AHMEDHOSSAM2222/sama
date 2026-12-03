@@ -11,7 +11,7 @@
       <tbody>
       <?php foreach ($devices as $d): $online = DeviceService::isOnline($d['last_seen_at']); ?>
         <tr>
-          <td><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a><br><small class="mono muted"><?= e($d['serial_number']) ?></small><?= $d['location'] || $d['branch'] ? '<br><small class="muted">' . ($d['branch'] ? icon('pin') . ' ' . e($d['branch']) . ($d['location'] ? ' · ' : '') : '') . e($d['location'] ?? '') . '</small>' : '' ?></td>
+          <td><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a><br><small class="mono muted"><?= e($d['serial_number']) ?></small><?= $d['location'] || $d['branch'] ? '<br><small class="muted">' . ($d['branch'] ? icon('pin') . ' ' . e(org_label($d['company'], $d['branch'])) . ($d['location'] ? ' · ' : '') : '') . e($d['location'] ?? '') . '</small>' : '' ?></td>
           <td>
             <?php if (!$d['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
             <?php else: ?><span class="badge <?= $online ? 'badge-online' : 'badge-offline' ?>"><span class="dot"></span> <?= e(__($online ? 'Online' : 'Offline')) ?></span><?php endif; ?>
@@ -62,7 +62,7 @@
       <div class="field full"><label><?= e(__('Serial number')) ?> <span class="hint"><?= e(__('Menu → System Info → Device Info')) ?></span></label><input type="text" name="serial_number" required maxlength="64" pattern="[A-Za-z0-9_\-]+"></div>
       <div class="field"><label><?= e(__('Name')) ?></label><input type="text" name="name" required maxlength="120" placeholder="<?= e(__('Main entrance')) ?>"></div>
       <div class="field"><label><?= e(__('Location')) ?></label><input type="text" name="location" maxlength="120"></div>
-      <?php if ($branches): ?><div class="field"><label><?= e(__('Branch')) ?></label><select name="branch_id"><option value="">—</option><?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected('', $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?></select></div><?php endif; ?>
+      <?php if ($branches): ?><div class="field"><label><?= e(__('Branch')) ?></label><select name="branch_id"><option value="">—</option><?= branch_options($branches, '') ?></select></div><?php endif; ?>
     </div>
     <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
   </form>

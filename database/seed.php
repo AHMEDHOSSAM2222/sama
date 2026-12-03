@@ -38,7 +38,7 @@ if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
         exit("Employees already exist. Use --force to wipe them and reseed.\n");
     }
     DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches'] as $t) {
+    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches', 'companies'] as $t) {
         DB::pdo()->exec("TRUNCATE TABLE `$t`");
     }
     DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
@@ -59,11 +59,22 @@ foreach (['Engineering', 'Human Resources', 'Sales', 'Operations', 'Finance'] as
     $dept[$name] = DB::insert('departments', ['name' => $name]);
 }
 
-// Branches: Sales and Operations work in Alexandria, everyone else at the head office in Cairo
-$branch = [];
-foreach ([['Head office', 'Nasr City, Cairo', '0222600000'], ['Alexandria', 'Smouha, Alexandria', '0334200000']] as [$name, $address, $phone]) {
-    $branch[$name] = DB::insert('branches', ['name' => $name, 'address' => $address, 'phone' => $phone]);
+// Client banks and companies, each with its branches. Our own staff work at the head office (no company).
+$company = [];
+foreach ([['CIB', 'bank', 'Hesham Fouad', '0224700000'], ['Banque Misr', 'bank', 'Amira Lotfy', '0223900000'], ['Delta Insurance', 'company', 'Tamer Nabil', '0225800000']] as [$name, $kind, $contact, $phone]) {
+    $company[$name] = DB::insert('companies', ['name' => $name, 'kind' => $kind, 'contact_name' => $contact, 'phone' => $phone]);
 }
+$branch = [];
+foreach ([
+    'Head office' => [null, 'Nasr City, Cairo', '0222600000'],
+    'Alexandria' => ['CIB', 'Smouha, Alexandria', '0334200000'],
+    'Smart Village' => ['CIB', 'Smart Village, Giza', '0235350000'],
+    'Downtown' => ['Banque Misr', 'Mohamed Farid St, Cairo', '0223910000'],
+] as $name => [$owner, $address, $phone]) {
+    $branch[$name] = DB::insert('branches', ['company_id' => $owner ? $company[$owner] : null, 'name' => $name, 'address' => $address, 'phone' => $phone]);
+}
+// Sales staff work at CIB Alexandria, operations staff at Banque Misr Downtown, everyone else at our head office
+$placement = ['Sales' => ['CIB', 'Alexandria'], 'Operations' => ['Banque Misr', 'Downtown']];
 
 // Shifts
 $general = (int) Settings::get('default_shift_id');
@@ -93,7 +104,8 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
         'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
         'national_id' => '2' . (90 - $i) . '0315' . '01' . sprintf('%04d', 1001 + $i * 7) . '5', // demo IDs; E010 Dina: 28103150110645
         'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
-        'branch_id' => $branch[in_array($d, ['Sales', 'Operations'], true) ? 'Alexandria' : 'Head office'],
+        'company_id' => isset($placement[$d]) ? $company[$placement[$d][0]] : null,
+        'branch_id' => $branch[$placement[$d][1] ?? 'Head office'],
         'hire_date' => $i === 11 ? add_days(today(), -20) : add_days(today(), -mt_rand(200, 1500)),
         'base_salary' => $salary, 'allowances' => $allow, 'device_pin' => (string) ($i + 1),
     ]);
@@ -103,6 +115,7 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
 DB::insert('users', ['username' => 'hr', 'password_hash' => password_hash('hr123456', PASSWORD_DEFAULT), 'role' => 'hr', 'employee_id' => $emps[1]['id']]);
 DB::insert('users', ['username' => 'ahmed', 'password_hash' => password_hash('ahmed123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[0]['id']]);
 DB::insert('users', ['username' => 'omar', 'password_hash' => password_hash('omar1234', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[2]['id']]);
+DB::insert('users', ['username' => 'nour', 'password_hash' => password_hash('nour1234', PASSWORD_DEFAULT), 'role' => 'finance', 'employee_id' => $emps[5]['id']]);
 DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('mahmoud123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[10]['id']]);
 
 DB::insert('users', ['username' => 'laila', 'password_hash' => password_hash('laila123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[7]['id']]);
@@ -113,7 +126,7 @@ foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources'
     DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
-DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages the Alexandria branch
+DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages CIB's Alexandria branch
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
 
 // Holidays (sample — adjust to the official calendar)
@@ -211,7 +224,7 @@ Workflow::act('leave', $ahmedLeave, ['id' => $omarUser, 'role' => 'employee', 'e
 // Payroll for last month (finalized) so employees can see a payslip
 $lastMonth = gmdate('Y-m', strtotime('first day of last month'));
 $runId = PayrollService::generate($lastMonth, null);
-DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now], 'id = ?', [$runId]);
+DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now, 'approved_by' => DB::val("SELECT id FROM users WHERE username = 'nour'")], 'id = ?', [$runId]); // approved by Finance
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
 echo "Logins: hr / hr123456 (HR, full access), ahmed / ahmed123 (employee), omar / omar1234 (Engineering team leader),\n"

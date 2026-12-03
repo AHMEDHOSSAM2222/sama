@@ -88,6 +88,10 @@ $r->post('/payroll', [C\PayrollController::class, 'generate']);
 $r->get('/payroll/{id}', [C\PayrollController::class, 'show']);
 $r->post('/payroll/{id}/recalculate', [C\PayrollController::class, 'recalculate']);
 $r->post('/payroll/{id}/finalize', [C\PayrollController::class, 'finalize']);
+$r->post('/payroll/{id}/submit', [C\PayrollController::class, 'submit']);
+$r->post('/payroll/{id}/withdraw', [C\PayrollController::class, 'withdraw']);
+$r->post('/payroll/{id}/approve', [C\PayrollController::class, 'approve']);
+$r->post('/payroll/{id}/return', [C\PayrollController::class, 'sendBack']);
 $r->post('/payroll/{id}/delete', [C\PayrollController::class, 'destroy']);
 $r->get('/payroll/{id}/export', [C\PayrollController::class, 'export']);
 $r->get('/payslips/{id}', [C\PayrollController::class, 'payslip']);
@@ -103,6 +107,10 @@ $r->post('/devices/{id}/delete', [C\DeviceController::class, 'destroy']);
 $r->post('/devices/{id}/command', [C\DeviceController::class, 'command']);
 
 // Organisation setup
+$r->get('/companies', [C\SetupController::class, 'companies']);
+$r->post('/companies', [C\SetupController::class, 'saveCompany']);
+$r->post('/companies/{id}', [C\SetupController::class, 'saveCompany']);
+$r->post('/companies/{id}/delete', [C\SetupController::class, 'deleteCompany']);
 $r->get('/branches', [C\SetupController::class, 'branches']);
 $r->post('/branches', [C\SetupController::class, 'saveBranch']);
 $r->post('/branches/{id}', [C\SetupController::class, 'saveBranch']);
