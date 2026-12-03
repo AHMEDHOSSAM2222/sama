@@ -38,7 +38,7 @@ if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
         exit("Employees already exist. Use --force to wipe them and reseed.\n");
     }
     DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments'] as $t) {
+    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches'] as $t) {
         DB::pdo()->exec("TRUNCATE TABLE `$t`");
     }
     DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
@@ -57,6 +57,12 @@ if ((int) DB::val('SELECT COUNT(*) FROM users') === 0) {
 $dept = [];
 foreach (['Engineering', 'Human Resources', 'Sales', 'Operations', 'Finance'] as $name) {
     $dept[$name] = DB::insert('departments', ['name' => $name]);
+}
+
+// Branches: Sales and Operations work in Alexandria, everyone else at the head office in Cairo
+$branch = [];
+foreach ([['Head office', 'Nasr City, Cairo', '0222600000'], ['Alexandria', 'Smouha, Alexandria', '0334200000']] as [$name, $address, $phone]) {
+    $branch[$name] = DB::insert('branches', ['name' => $name, 'address' => $address, 'phone' => $phone]);
 }
 
 // Shifts
@@ -87,6 +93,7 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
         'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
         'national_id' => '2' . (90 - $i) . '0315' . '01' . sprintf('%04d', 1001 + $i * 7) . '5', // demo IDs; E010 Dina: 28103150110645
         'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
+        'branch_id' => $branch[in_array($d, ['Sales', 'Operations'], true) ? 'Alexandria' : 'Head office'],
         'hire_date' => $i === 11 ? add_days(today(), -20) : add_days(today(), -mt_rand(200, 1500)),
         'base_salary' => $salary, 'allowances' => $allow, 'device_pin' => (string) ($i + 1),
     ]);
@@ -106,6 +113,7 @@ foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources'
     DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
+DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages the Alexandria branch
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
 
 // Holidays (sample — adjust to the official calendar)
@@ -123,7 +131,7 @@ foreach ([
 
 // Terminal
 $device = DB::insert('devices', [
-    'serial_number' => 'DEMO0001', 'name' => 'Main entrance', 'location' => 'Head office', 'approved' => 1,
+    'serial_number' => 'DEMO0001', 'name' => 'Main entrance', 'location' => 'Ground floor', 'branch_id' => $branch['Head office'], 'approved' => 1,
     'firmware' => 'Ver 6.60 (demo)', 'push_version' => '2.4.1', 'last_seen_at' => $now, 'last_ip' => '192.168.1.201',
     'user_count' => count($emps), 'fp_count' => count($emps), 'log_count' => 0,
 ]);

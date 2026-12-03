@@ -18,6 +18,10 @@ return [
 
     'debug' => filter_var(getenv('APP_DEBUG') ?: false, FILTER_VALIDATE_BOOL),
 
+    // Folder for uploaded employee documents and leave attachments (medical reports). Empty = the "storage" folder.
+    // It must not be inside "public".
+    'storage_path' => getenv('STORAGE_PATH') ?: '',
+
     // Email notifications are hidden: requests notify people inside the system (the bell).
     // Set to true to show Settings → Email notifications and also send emails.
     'email_notifications' => filter_var(getenv('EMAIL_NOTIFICATIONS') ?: false, FILTER_VALIDATE_BOOL),

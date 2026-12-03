@@ -10,6 +10,16 @@ CREATE TABLE IF NOT EXISTS settings (
   `value` TEXT        NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS branches (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name       VARCHAR(120) NOT NULL UNIQUE,
+  address    VARCHAR(255) NULL,
+  phone      VARCHAR(40)  NULL,
+  manager_id INT UNSIGNED NULL,                     -- branch manager: sees the attendance of everyone in the branch
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_branch_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS departments (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name       VARCHAR(120) NOT NULL UNIQUE,
@@ -40,6 +50,7 @@ CREATE TABLE IF NOT EXISTS employees (
   national_id      VARCHAR(40)  NULL,
   job_title        VARCHAR(120) NULL,
   department_id    INT UNSIGNED NULL,
+  branch_id        INT UNSIGNED NULL,
   shift_id         INT UNSIGNED NULL,
   team_leader_id   INT UNSIGNED NULL,               -- first approver of the employee's requests
   hire_date        DATE NULL,
@@ -52,6 +63,7 @@ CREATE TABLE IF NOT EXISTS employees (
   created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_emp_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+  CONSTRAINT fk_emp_branch     FOREIGN KEY (branch_id)     REFERENCES branches(id)    ON DELETE SET NULL,
   CONSTRAINT fk_emp_shift      FOREIGN KEY (shift_id)      REFERENCES shifts(id)      ON DELETE SET NULL,
   CONSTRAINT fk_emp_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id)  ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -98,6 +110,7 @@ CREATE TABLE IF NOT EXISTS devices (
   serial_number VARCHAR(64)  NOT NULL UNIQUE,
   name          VARCHAR(120) NOT NULL,
   location      VARCHAR(120) NULL,
+  branch_id     INT UNSIGNED NULL,
   approved      TINYINT(1)   NOT NULL DEFAULT 0,
   last_seen_at  DATETIME NULL,
   last_ip       VARCHAR(45)  NULL,
@@ -108,7 +121,8 @@ CREATE TABLE IF NOT EXISTS devices (
   log_count     INT NULL,
   attlog_stamp  VARCHAR(30)  NULL,
   operlog_stamp VARCHAR(30)  NULL,
-  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_device_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS device_commands (
@@ -175,6 +189,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
   days_per_year DECIMAL(5,1) NULL,                  -- NULL = unlimited
   paid          TINYINT(1) NOT NULL DEFAULT 1,
   waiting_months TINYINT UNSIGNED NOT NULL DEFAULT 0, -- months of service before this leave can be used
+  requires_attachment TINYINT(1) NOT NULL DEFAULT 0,  -- e.g. sick leave needs a photo of the medical report
   color         VARCHAR(7) NOT NULL DEFAULT '#2563eb'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -186,6 +201,9 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   end_date      DATE NOT NULL,
   days          DECIMAL(5,1) NOT NULL,
   reason        VARCHAR(500) NULL,
+  attachment    VARCHAR(80)  NULL,                  -- stored file name in storage/leave-attachments/{employee}
+  attachment_name VARCHAR(255) NULL,
+  attachment_mime VARCHAR(60)  NULL,
   status        ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
   reviewed_by   INT UNSIGNED NULL,
   reviewed_at   DATETIME NULL,

@@ -17,6 +17,17 @@ putenv('DB_NAME=' . (getenv('DB_NAME') ?: 'sama_hr_test'));
 if (!str_contains((string) getenv('DB_NAME'), 'test')) {
     exit("Refusing to run: DB_NAME must contain 'test' because the database is wiped.\n");
 }
+// Uploaded files go to a throw-away folder, never next to real documents (the test web server inherits this).
+$testStorage = sys_get_temp_dir() . '/sama-test-storage-' . getmypid();
+putenv('STORAGE_PATH=' . $testStorage);
+register_shutdown_function(static function () use ($testStorage): void {
+    if (is_dir($testStorage)) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($testStorage, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) {
+            $f->isDir() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+        }
+        rmdir($testStorage);
+    }
+});
 require dirname(__DIR__) . '/app/bootstrap.php';
 require __DIR__ . '/support.php';
 
@@ -423,6 +434,67 @@ test('documents: PDFs are stored outside the web root, fake PDFs are refused', f
     unlink($pdf);
 });
 
+// ================================================================= sick-leave attachments
+$sick = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Sick leave'");
+$jpgFile = tempnam(sys_get_temp_dir(), 'j');
+file_put_contents($jpgFile, "\xFF\xD8\xFF\xE0" . str_repeat('x', 64));
+
+test('sick leave needs a photo of the medical report; HR may record it without one', function () use ($member, $sick, $hrUser) {
+    assert_eq('1', (string) DB::val('SELECT requires_attachment FROM leave_types WHERE id = ?', [$sick]));
+    assert_throws(fn () => LeaveService::create($member, $sick, '2025-11-03', '2025-11-03', 'flu'), DomainException::class, 'attachment');
+    $id = LeaveService::create($member, $sick, '2025-11-04', '2025-11-04', 'flu', 'approved', $hrUser['id'], null, false);
+    assert_eq(null, DB::val('SELECT attachment FROM leave_requests WHERE id = ?', [$id]));
+});
+
+test('sick leave: the photo is stored outside the web root; fake files are refused', function () use ($member, $sick, $jpgFile) {
+    $fake = tempnam(sys_get_temp_dir(), 'f');
+    file_put_contents($fake, '<?php echo 1;');
+    assert_throws(fn () => LeaveService::create($member, $sick, '2025-11-05', '2025-11-05', null, attachment: ['tmp' => $fake, 'name' => 'x.jpg', 'upload' => false]), DomainException::class, 'Only PDF');
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND start_date = '2025-11-05'", [$member]));
+    unlink($fake);
+
+    $id = LeaveService::create($member, $sick, '2025-11-05', '2025-11-05', null, attachment: ['tmp' => $jpgFile, 'name' => 'C:\\phone\\report.jpg', 'upload' => false]);
+    $leave = DB::one('SELECT * FROM leave_requests WHERE id = ?', [$id]);
+    assert_eq(['report.jpg', 'image/jpeg'], [$leave['attachment_name'], $leave['attachment_mime']]);
+    $path = LeaveService::attachmentPath($leave);
+    assert_true(is_file($path) && !str_contains($path, '/public/') && str_ends_with($path, '.jpg'));
+});
+
+test('sick leave: the photo is visible to the employee, their approvers and HR only', function () use ($member, $tl, $memberUser, $tlUser, $mgrUser, $hrUser, $userFor) {
+    $leave = DB::one("SELECT * FROM leave_requests WHERE employee_id = ? AND start_date = '2025-11-05'", [$member]);
+    foreach ([$memberUser, $tlUser, $mgrUser, $hrUser] as $u) {
+        assert_true(LeaveService::canViewAttachment($u, $leave), 'Expected access for ' . $u['role'] . ' #' . $u['employee_id']);
+    }
+    $stranger = DB::insert('employees', ['code' => 'SICK-X', 'first_name' => 'Not', 'last_name' => 'Related', 'hire_date' => '2024-01-01']);
+    assert_true(!LeaveService::canViewAttachment($userFor($stranger), $leave));
+    assert_true(!LeaveService::canViewAttachment(['role' => 'employee', 'employee_id' => null], $leave));
+});
+
+// ================================================================= branches
+test('branches: attendance filter, branch managers see their branch as their team, import creates branches', function () {
+    $cairo = DB::insert('branches', ['name' => 'Cairo HQ']);
+    $alex = DB::insert('branches', ['name' => 'Alex']);
+    $boss = DB::insert('employees', ['code' => 'BR-M', 'first_name' => 'Branch', 'last_name' => 'Boss', 'hire_date' => '2024-01-01', 'branch_id' => $alex]);
+    $a = DB::insert('employees', ['code' => 'BR-A', 'first_name' => 'Alex', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'branch_id' => $alex]);
+    $c = DB::insert('employees', ['code' => 'BR-C', 'first_name' => 'Cairo', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'branch_id' => $cairo]);
+    DB::update('branches', ['manager_id' => $boss], 'id = ?', [$alex]);
+
+    $rows = AttendanceEngine::compute('2025-03-03', '2025-03-03', ['branch_id' => $alex]);
+    assert_eq([$a, $boss], array_keys($rows)); // by name
+    assert_eq('Alex', $rows[$a]['employee']['branch']);
+    assert_eq([$a], Team::memberIds($boss));
+    assert_true(!in_array($c, Team::memberIds($boss), true));
+
+    $r = Importer::employees([['Code', 'Name', 'Branch'], ['BR-I', 'Imported Person', 'Mansoura'], ['BR-J', 'Second Person', 'Mansoura'], ['BR-C', 'Cairo Worker', 'Alex']]);
+    assert_eq([2, 1], [$r['created'], $r['updated']]);
+    $mansoura = (int) DB::val("SELECT id FROM branches WHERE name = 'Mansoura'");
+    assert_eq(2, (int) DB::val('SELECT COUNT(*) FROM employees WHERE branch_id = ?', [$mansoura]));
+    assert_eq($alex, (int) DB::val("SELECT branch_id FROM employees WHERE code = 'BR-C'"));
+
+    DB::run('DELETE FROM branches WHERE id = ?', [$alex]); // employees stay, without a branch
+    assert_eq(null, DB::val('SELECT branch_id FROM employees WHERE id = ?', [$a]));
+});
+
 test('migration is safe to run again', function () {
     Installer::migrate();
     Installer::migrate();
@@ -797,6 +869,87 @@ test('web: an employee registers from the sign-in page and is signed in', functi
     [, $login] = http('GET', "$base/login");
     assert_true(!str_contains($login, '/register'));
     Settings::set('allow_registration', '1');
+});
+
+test('web: employees have no documents pages; only HR opens employee documents', function () use ($base, $member) {
+    $cookie = web_login($base, 'member.web', 'member123');
+    [$code] = http('GET', "$base/me/documents", '', 'text/plain', [$cookie]);
+    assert_eq(404, $code);
+    [, $page] = http('GET', "$base/me", '', 'text/plain', [$cookie]);
+    assert_true(!str_contains($page, '/me/documents'));
+    $pdf = tempnam(sys_get_temp_dir(), 'p');
+    file_put_contents($pdf, "%PDF-1.4\n%own\n");
+    $doc = DocumentService::store($member, $pdf, 'contract.pdf', '', null, null, null, false);
+    unlink($pdf);
+    [$code] = http('GET', "$base/documents/$doc", '', 'text/plain', [$cookie]);
+    assert_eq(403, $code);
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [$code, $body, $headers] = http('GET', "$base/documents/$doc", '', 'text/plain', [$hr]);
+    assert_eq([200, true], [$code, str_starts_with($body, '%PDF')]);
+    assert_true((bool) preg_grep('/^X-Content-Type-Options: nosniff/i', $headers));
+});
+
+test('web: an employee sends sick leave with a photo; the employee, their leader and HR can open it, others cannot', function () use ($base, $member, $sick, $jpgFile) {
+    $cookie = web_login($base, 'member.web', 'member123');
+    [, $page] = http('GET', "$base/me/leaves", '', 'text/plain', [$cookie]);
+    assert_true(str_contains($page, 'enctype="multipart/form-data"') && str_contains($page, 'data-requires-attachment="1"'));
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $send = static function (?string $file) use ($base, $cookie, $sick, $m): void {
+        $b = '----sama' . bin2hex(random_bytes(6));
+        $body = '';
+        foreach (['_csrf' => $m[1], 'leave_type_id' => $sick, 'start_date' => '2025-11-10', 'end_date' => '2025-11-11', 'reason' => 'flu'] as $k => $v) {
+            $body .= "--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n";
+        }
+        $body .= "--$b\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"" . ($file === null ? '' : 'report.jpg') . "\"\r\n"
+            . "Content-Type: " . ($file === null ? 'application/octet-stream' : 'image/jpeg') . "\r\n\r\n" . ($file === null ? '' : file_get_contents($file)) . "\r\n--$b--\r\n";
+        [$code] = http('POST', "$base/me/leaves", $body, "multipart/form-data; boundary=$b", [$cookie]);
+        assert_eq(302, $code);
+    };
+    $send(null);
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND start_date = '2025-11-10'", [$member]));
+    [, $page] = http('GET', "$base/me/leaves", '', 'text/plain', [$cookie]);
+    assert_true(str_contains($page, 'needs an attachment'));
+
+    $send($jpgFile);
+    $id = (int) DB::val("SELECT id FROM leave_requests WHERE employee_id = ? AND start_date = '2025-11-10'", [$member]);
+    assert_true($id > 0, 'The sick leave with a photo should be saved');
+
+    [$code, $body, $headers] = http('GET', "$base/leaves/$id/attachment", '', 'text/plain', [$cookie]);
+    assert_eq([200, file_get_contents($jpgFile)], [$code, $body]);
+    assert_true((bool) preg_grep('#^Content-Type: image/jpeg#i', $headers));
+    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['web.joiner', 'joiner123', 404]] as [$user, $pass, $expected]) {
+        [$code] = http('GET', "$base/leaves/$id/attachment", '', 'text/plain', [web_login($base, $user, $pass)]);
+        assert_eq($expected, $code);
+    }
+    [, $inbox] = http('GET', "$base/approvals", '', 'text/plain', [web_login($base, 'leader.web', 'leader123')]);
+    assert_true(str_contains($inbox, "/leaves/$id/attachment"));
+});
+
+test('web: HR manages branches and filters attendance, employees and payroll by branch', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [$code, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    [$code] = http('POST', "$base/branches", http_build_query(['_csrf' => $m[1], 'name' => 'Giza', 'address' => 'Dokki', 'phone' => '0100']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $giza = (int) DB::val("SELECT id FROM branches WHERE name = 'Giza'");
+    assert_true($giza > 0);
+    DB::update('employees', ['branch_id' => $giza], "code = 'T1'");
+    [$t1, $t2] = [(int) DB::val("SELECT id FROM employees WHERE code = 'T1'"), (int) DB::val("SELECT id FROM employees WHERE code = 'T2'")];
+    foreach (["/attendance?date=2025-03-03&branch_id=$giza" => '/attendance/employee/', "/attendance/monthly?month=2025-03&branch_id=$giza" => '/attendance/employee/', "/employees?branch_id=$giza" => '/employees/'] as $path => $link) {
+        [$code, $page] = http('GET', $base . $path, '', 'text/plain', [$hr]);
+        assert_eq(200, $code);
+        assert_true(str_contains($page, "href=\"$link$t1") && !str_contains($page, "href=\"$link$t2"), "Branch filter on $path");
+    }
+    $run = (int) DB::val("SELECT id FROM payroll_runs WHERE period = '2025-04'");
+    $slip = static fn (int $e) => '/payslips/' . DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $e]) . '"';
+    [$code, $page] = http('GET', "$base/payroll/$run?branch_id=$giza", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($page, $slip($t1)) && !str_contains($page, $slip($t2)), 'Branch filter on payroll');
+    [$code, $page] = http('GET', "$base/employees?branch_id=none", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($page, "href=\"/employees/$t2\"") && !str_contains($page, "href=\"/employees/$t1\""));
+    [$code] = http('POST', "$base/branches/$giza/delete", http_build_query(['_csrf' => $m[1]]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    assert_eq(null, DB::val("SELECT branch_id FROM employees WHERE code = 'T1'"));
 });
 
 stop_server($server);

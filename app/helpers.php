@@ -31,6 +31,65 @@ function asset(string $path): string
     return url('/assets/' . $path) . '?v=' . $v;
 }
 
+/**
+ * The file uploaded in $field as ['tmp' => …, 'name' => …], or null when none was chosen.
+ * @throws \DomainException when the upload failed (too large, interrupted …)
+ */
+function uploaded_file(string $field): ?array
+{
+    $f = $_FILES[$field] ?? null;
+    if (!is_array($f) || (int) ($f['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    $error = \App\Services\DocumentService::uploadError((int) $f['error']);
+    if ($error === null && !is_uploaded_file((string) $f['tmp_name'])) {
+        $error = __('The upload failed. Please try again.');
+    }
+    if ($error !== null) {
+        throw new \DomainException($error);
+    }
+    return ['tmp' => (string) $f['tmp_name'], 'name' => (string) $f['name']];
+}
+
+/** Sends a stored PDF / image to the browser (inline, or as a download) and stops. */
+function send_file(string $path, string $mime, string $name, bool $download = false): never
+{
+    $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name);
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . filesize($path));
+    header('Content-Disposition: ' . ($download ? 'attachment' : 'inline') . "; filename=\"$ascii\"; filename*=UTF-8''" . rawurlencode($name));
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    header_remove('X-Frame-Options');
+    header('X-Frame-Options: SAMEORIGIN');
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    readfile($path);
+    exit;
+}
+
+/** Link to the photo / PDF sent with a leave request ('' when there is none). */
+function leave_attachment(array $leave): string
+{
+    if (empty($leave['attachment'])) {
+        return '';
+    }
+    return '<a class="attach-link" href="' . e(url('/leaves/' . (int) $leave['id'] . '/attachment')) . '" target="_blank" rel="noopener">'
+        . icon('clip') . '<span>' . e(__('Attachment')) . '</span></a>';
+}
+
+/** <option>s for a leave type <select>; types that need an attachment are marked for the form script. */
+function leave_type_options(array $types): string
+{
+    $html = '';
+    foreach ($types as $t) {
+        $html .= '<option value="' . (int) $t['id'] . '"' . (!empty($t['requires_attachment']) ? ' data-requires-attachment="1"' : '') . '>'
+            . e($t['name']) . (!empty($t['requires_attachment']) ? ' 📎' : '') . '</option>';
+    }
+    return $html;
+}
+
 /** Browser-tab icon, home-screen icon and theme colour, shared by every layout. */
 function brand_head(): string
 {
@@ -422,6 +481,8 @@ function icon(string $name): string
         'sync'        => '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>',
         'globe'       => '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
         'print'       => '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+        'pin'         => '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+        'clip'        => '<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
         'bell'        => '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     ];
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'

@@ -54,6 +54,7 @@ $r->get('/attendance/employee/{id}', [C\AttendanceController::class, 'employee']
 // Leaves
 $r->get('/leaves', [C\LeaveController::class, 'index']);
 $r->post('/leaves', [C\LeaveController::class, 'store']);
+$r->get('/leaves/{id}/attachment', [C\LeaveController::class, 'attachment']);
 $r->post('/leaves/{id}/approve', [C\LeaveController::class, 'approve']);
 $r->post('/leaves/{id}/reject', [C\LeaveController::class, 'reject']);
 $r->get('/leaves/balances', [C\LeaveController::class, 'balances']);
@@ -102,6 +103,10 @@ $r->post('/devices/{id}/delete', [C\DeviceController::class, 'destroy']);
 $r->post('/devices/{id}/command', [C\DeviceController::class, 'command']);
 
 // Organisation setup
+$r->get('/branches', [C\SetupController::class, 'branches']);
+$r->post('/branches', [C\SetupController::class, 'saveBranch']);
+$r->post('/branches/{id}', [C\SetupController::class, 'saveBranch']);
+$r->post('/branches/{id}/delete', [C\SetupController::class, 'deleteBranch']);
 $r->get('/departments', [C\SetupController::class, 'departments']);
 $r->post('/departments', [C\SetupController::class, 'saveDepartment']);
 $r->post('/departments/{id}', [C\SetupController::class, 'saveDepartment']);
@@ -154,8 +159,6 @@ $r->post('/me/permissions/{id}/cancel', [C\MeController::class, 'cancelPermissio
 $r->get('/me/missions', [C\MeController::class, 'missions']);
 $r->post('/me/missions', [C\MeController::class, 'requestMission']);
 $r->post('/me/missions/{id}/cancel', [C\MeController::class, 'cancelMission']);
-$r->get('/me/documents', [C\DocumentController::class, 'mine']);
-$r->post('/me/documents', [C\DocumentController::class, 'uploadOwn']);
 $r->get('/me/fingerprint', [C\MeController::class, 'fingerprint']);
 
 // Browser fingerprint (WebAuthn) JSON API

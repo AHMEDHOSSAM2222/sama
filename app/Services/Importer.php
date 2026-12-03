@@ -21,6 +21,7 @@ final class Importer
         'national_id' => ['national id', 'nid', 'id number', 'national number', 'الرقم القومي', 'رقم البطاقة'],
         'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
         'department'  => ['department', 'dept', 'القسم', 'الإدارة'],
+        'branch'      => ['branch', 'branch name', 'location', 'site', 'الفرع', 'فرع', 'اسم الفرع'],
         'shift'       => ['shift', 'الوردية', 'الشيفت'],
         'hire_date'   => ['hire date', 'hiring date', 'joining date', 'join date', 'start date', 'date of joining', 'تاريخ التعيين', 'تاريخ الالتحاق'],
         'base_salary' => ['base salary', 'salary', 'basic salary', 'basic', 'الراتب', 'الراتب الأساسي', 'المرتب', 'المرتب الأساسي', 'الأساسي'],
@@ -54,6 +55,7 @@ final class Importer
             return $result;
         }
         $departments = array_column(DB::all('SELECT id, name FROM departments'), 'id', 'name');
+        $branches = array_column(DB::all('SELECT id, name FROM branches'), 'id', 'name');
         $shifts = [];
         foreach (DB::all('SELECT id, name FROM shifts') as $s) {
             $shifts[self::norm($s['name'])] = (int) $s['id'];
@@ -91,6 +93,11 @@ final class Importer
                 $dept = mb_substr($get('department'), 0, 120);
                 $departments[$dept] ??= DB::insert('departments', ['name' => $dept]);
                 $data['department_id'] = $departments[$dept];
+            }
+            if ($get('branch') !== '') { // a new branch name creates the branch, like departments
+                $branch = mb_substr($get('branch'), 0, 120);
+                $branches[$branch] ??= DB::insert('branches', ['name' => $branch]);
+                $data['branch_id'] = $branches[$branch];
             }
             if ($get('shift') !== '') {
                 if (!isset($shifts[self::norm($get('shift'))])) {
@@ -359,11 +366,11 @@ final class Importer
             ]]];
         }
         return [['name' => 'Employees', 'headers' => [
-            'Code', 'Name', 'Department', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
+            'Code', 'Name', 'Department', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
             'National ID', 'Device PIN', 'Shift', 'Team leader code',
         ], 'rows' => [
-            ['E001', 'Ahmed Hassan', 'Engineering', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
-            ['E002', 'Mona Adel', 'Engineering', 'QA Engineer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
+            ['E001', 'Ahmed Hassan', 'Engineering', 'Head office', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
+            ['E002', 'Mona Adel', 'Engineering', 'Head office', 'QA Engineer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
         ]]];
     }
 }

@@ -44,12 +44,16 @@ final class PayrollController
     {
         Auth::requireRole('admin', 'hr');
         $run = $this->run((int) $id);
-        $slips = $this->slips((int) $run['id']);
+        $branch = input_int('branch_id');
+        $slips = $this->slips((int) $run['id'], $branch);
         $totals = [];
         foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'gross_pay', 'total_deductions', 'net_pay'] as $k) {
             $totals[$k] = array_sum(array_map('floatval', array_column($slips, $k)));
         }
-        view('payroll/show', ['title' => __('Payroll') . ' ' . $run['period'], 'run' => $run, 'slips' => $slips, 'totals' => $totals]);
+        view('payroll/show', [
+            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run, 'slips' => $slips, 'totals' => $totals,
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'), 'branch' => $branch,
+        ]);
     }
 
     public function recalculate(string $id): void
@@ -85,15 +89,15 @@ final class PayrollController
         Auth::requireRole('admin', 'hr');
         $run = $this->run((int) $id);
         excel_download('payroll-' . $run['period'] . '.xlsx',
-            ['Code', 'Employee', 'Department', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
+            ['Code', 'Employee', 'Department', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
              'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
              'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],
             array_map(static fn ($s) => [
-                $s['code'], full_name($s), $s['department'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
+                $s['code'], full_name($s), $s['department'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
                 $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], $s['overtime_minutes'],
                 $s['overtime_pay'], $s['bonus'], $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
                 $s['gross_pay'], $s['total_deductions'], $s['net_pay'], $s['note'],
-            ], $this->slips((int) $run['id'])));
+            ], $this->slips((int) $run['id'], input_int('branch_id'))));
     }
 
     public function payslip(string $id): void
@@ -145,12 +149,13 @@ final class PayrollController
         return $run;
     }
 
-    private function slips(int $runId): array
+    private function slips(int $runId, ?int $branchId = null): array
     {
         return DB::all(
-            'SELECT p.*, e.code, e.first_name, e.last_name, d.name AS department FROM payslips p
+            'SELECT p.*, e.code, e.first_name, e.last_name, d.name AS department, b.name AS branch FROM payslips p
                JOIN employees e ON e.id = p.employee_id LEFT JOIN departments d ON d.id = e.department_id
-              WHERE p.run_id = ? ORDER BY e.first_name, e.last_name',
+               LEFT JOIN branches b ON b.id = e.branch_id
+              WHERE p.run_id = ?' . ($branchId ? ' AND e.branch_id = ' . (int) $branchId : '') . ' ORDER BY e.first_name, e.last_name',
             [$runId]
         );
     }

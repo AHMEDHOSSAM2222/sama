@@ -2,13 +2,21 @@
 <div class="toolbar">
   <a class="btn btn-ghost" href="<?= e(url('/payroll')) ?>">← <?= e(__('Payroll')) ?></a>
   <?= status_badge($run['status']) ?>
+  <?php if ($branches): ?>
+  <form method="get" action="<?= e(url('/payroll/' . $run['id'])) ?>">
+    <select name="branch_id" data-autosubmit>
+      <option value=""><?= e(__('All branches')) ?></option>
+      <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($branch, $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
+    </select>
+  </form>
+  <?php endif; ?>
   <span class="spacer"></span>
   <?php if ($draft): ?>
     <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/recalculate')) ?>"><?= csrf_field() ?><button class="btn"><?= icon('sync') ?> <?= e(__('Recalculate')) ?></button></form>
     <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this draft payroll?')) ?>"><?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button></form>
     <form method="post" action="<?= e(url('/payroll/' . $run['id'] . '/finalize')) ?>" data-confirm="<?= e(__('Finalize payroll? It will be locked and employees will see their payslips.')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= icon('check') ?> <?= e(__('Finalize')) ?></button></form>
   <?php endif; ?>
-  <a class="btn" href="<?= e(url('/payroll/' . $run['id'] . '/export')) ?>"><?= icon('download') ?> Excel</a>
+  <a class="btn" href="<?= e(url('/payroll/' . $run['id'] . '/export', $branch ? ['branch_id' => $branch] : [])) ?>"><?= icon('download') ?> Excel</a>
 </div>
 <?php if ($draft && $periodEnd >= today()): ?>
   <div class="alert alert-warn"><?= e(__('This month is not over yet — absences are only counted up to today.')) ?></div>

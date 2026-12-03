@@ -114,7 +114,8 @@ final class MeController
                 (int) input_int('leave_type_id'),
                 (string) input('start_date'),
                 (string) input('end_date'),
-                (string) input('reason', '')
+                (string) input('reason', ''),
+                attachment: uploaded_file('attachment'),
             );
             flash('success', __('Leave request sent for approval.'));
         } catch (\DomainException $e) {

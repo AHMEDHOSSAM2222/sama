@@ -11,6 +11,12 @@ $total = array_sum($counts);
     <option value=""><?= e(__('All departments')) ?></option>
     <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($filters['department_id'], $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
   </select>
+  <?php if ($branches): ?>
+  <select name="branch_id" data-autosubmit>
+    <option value=""><?= e(__('All branches')) ?></option>
+    <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($filters['branch_id'], $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
+  </select>
+  <?php endif; ?>
   <input type="hidden" name="status" value="<?= e($filters['status']) ?>">
   <span class="spacer"></span>
   <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
@@ -19,7 +25,7 @@ $total = array_sum($counts);
 
 <div class="chips" style="margin-bottom:14px">
   <?php foreach ($chips as $key => $label): $n = $key === '' ? $total : ($counts[$key] ?? 0); if ($key !== '' && !$n) continue; ?>
-    <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
+    <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'branch_id' => $filters['branch_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
   <?php endforeach; ?>
 </div>
 

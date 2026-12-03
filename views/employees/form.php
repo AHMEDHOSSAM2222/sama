@@ -31,6 +31,10 @@ $isNew = !isset($emp['id']);
           <select name="department_id"><option value="">—</option>
             <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
           </select><?= $err('department_id') ?></div>
+        <div class="<?= $cls('branch_id') ?>"><label><?= e(__('Branch')) ?></label>
+          <select name="branch_id"><option value="">—</option>
+            <?php foreach ($branches as $b): ?><option value="<?= (int) $b['id'] ?>"<?= selected($emp['branch_id'] ?? '', $b['id']) ?>><?= e($b['name']) ?></option><?php endforeach; ?>
+          </select><?= $err('branch_id') ?><?php if (!$branches): ?><small class="hint"><a href="<?= e(url('/branches')) ?>"><?= e(__('Add branches first')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('shift_id') ?>"><label><?= e(__('Shift')) ?></label>
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
             <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>

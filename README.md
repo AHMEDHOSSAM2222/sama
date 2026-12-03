@@ -11,16 +11,17 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
 | **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments that work normally that day |
-| **Employees** | Profiles, departments, shifts, team leader, salary and allowances, device PIN, RFID card, login accounts. The employee page has tabs for everything: overview, attendance, leaves, permissions, missions, salary history, documents, fingerprints and login |
-| **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked |
+| **Branches (الفروع)** | Each employee and each fingerprint terminal belongs to a branch (address, phone, branch manager). Attendance, employees and payroll can be filtered and exported per branch. A branch manager sees the branch's employees under My team |
+| **Employees** | Profiles, branches, departments, shifts, team leader, salary and allowances, device PIN, RFID card, login accounts. The employee page has tabs for everything: overview, attendance, leaves, permissions, missions, salary history, documents, fingerprints and login |
+| **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked. **Sick leave needs a photo of the medical report**: the employee picks or takes a photo on the phone (shrunk automatically before upload), and the approvers and HR open it from the request. Any leave type can be set to require an attachment |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
 | **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
 | **My team** | Team leaders see their team's attendance (today or any day, monthly summary and grid, Excel), each member's calendar, leave balance and open requests, plus a "My team today" card on My day. Administrative managers see the employees of the departments they manage. Nobody can open employees outside their team |
 | **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
-| **Employee documents** | Upload PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Files are stored outside the web root and their content type is checked |
+| **Employee documents** | HR uploads PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Only HR and admin can see or add them; employees don't have a documents page. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, finalize/lock, CSV export, printable payslips |
-| **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave |
+| **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave (with the medical report photo for sick leave), permissions and missions |
 | **Roles** | **HR** (full access, same as `admin`: everything including Settings and Users), **team leader** (one per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second), **employee** (self-service). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
 
 ## Requirements
@@ -97,7 +98,7 @@ Open http://localhost:8000. Demo logins:
 
 * `admin` / `admin123` and `hr` / `hr123456` (both full access)
 * `omar` / `omar1234` (team leader of Engineering: Ahmed and Dina)
-* `laila` / `laila123` (team leader of Sales), `youssef` / `youssef123` (team leader of Operations)
+* `laila` / `laila123` (team leader of Sales and manager of the Alexandria branch), `youssef` / `youssef123` (team leader of Operations)
 * `mahmoud` / `mahmoud123` (administrative manager)
 * `ahmed` / `ahmed123` (employee)
 * To try registration, open **Create an account** on the sign-in page with employee code `E010` and national ID `28103150110645` (Dina has no login yet)
@@ -212,8 +213,8 @@ Then **Settings → Email notifications** appears. Fill in the SMTP server (Gmai
 
 Go to **Import from Excel** and download a template. Column titles can be in English or Arabic, in any order:
 
-* **Employees**: `Code` (الكود), `Name` (الاسم), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
-  Rows are matched by code (existing employees are updated), and missing departments are created.
+* **Employees**: `Code` (الكود), `Name` (الاسم), `Branch` (الفرع), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
+  Rows are matched by code (existing employees are updated), and missing branches and departments are created.
 * **Attendance**: `Code` or `Device PIN`, plus either `Date` + `Check in` / `Check out`, `Date` + `Time` (one row per punch), or one date-time column.
   Punches that already exist are skipped.
 
@@ -263,7 +264,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, Excel reading/writing and imports, document uploads, email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, branches, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 
@@ -290,6 +291,6 @@ lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
 scripts/         simulate-device.php (ZKTeco simulator), send-emails.php (email queue worker)
-storage/         uploaded employee documents (not web-accessible)
+storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```

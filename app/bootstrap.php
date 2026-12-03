@@ -18,6 +18,9 @@ $configFile = is_file(BASE_PATH . '/config/config.php')
     ? BASE_PATH . '/config/config.php'
     : BASE_PATH . '/config/config.example.php';
 App\Core\App::$config = require $configFile;
+if ((string) getenv('STORAGE_PATH') !== '') { // also for a config.php copied before this setting existed
+    App\Core\App::$config['storage_path'] = (string) getenv('STORAGE_PATH');
+}
 
 // Until settings are loaded from the database.
 date_default_timezone_set('Africa/Cairo');

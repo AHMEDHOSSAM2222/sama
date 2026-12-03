@@ -17,6 +17,22 @@ final class DocumentService
         'Employment contract', 'Social insurance (Form 1)', 'Medical certificate', 'Personal photo', 'CV', 'Other',
     ];
 
+    /** The real upload limit: 10 MB, or less when PHP's upload_max_filesize / post_max_size are lower. */
+    public static function maxBytes(): int
+    {
+        $limit = self::MAX_BYTES;
+        foreach (['upload_max_filesize', 'post_max_size'] as $key) {
+            $v = trim((string) ini_get($key));
+            if ($v === '' || $v === '0') {
+                continue;
+            }
+            $n = (int) $v;
+            $n *= match (strtolower(substr($v, -1))) { 'g' => 1073741824, 'm' => 1048576, 'k' => 1024, default => 1 };
+            $limit = min($limit, $n);
+        }
+        return $limit;
+    }
+
     public static function dir(): string
     {
         return rtrim((string) (App::config('storage_path') ?: BASE_PATH . '/storage'), '/\\') . '/documents';
@@ -88,7 +104,7 @@ final class DocumentService
     }
 
     /** Checks the file content, not its name. @return array{0:?string,1:string} */
-    private static function detect(string $path): array
+    public static function detect(string $path): array
     {
         $head = (string) file_get_contents($path, false, null, 0, 8);
         return match (true) {
@@ -103,7 +119,7 @@ final class DocumentService
     {
         return match ($code) {
             UPLOAD_ERR_OK => null,
-            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => __('The file is too large (maximum :n MB).', [':n' => self::MAX_BYTES / 1048576]),
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => __('The file is too large (maximum :n MB).', [':n' => round(self::maxBytes() / 1048576, 1)]),
             UPLOAD_ERR_NO_FILE => __('Please choose a file.'),
             default => __('The upload failed. Please try again.'),
         };

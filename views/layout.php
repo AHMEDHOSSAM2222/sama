@@ -49,6 +49,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/permissions', 'Permissions', 'clock') ?>
         <?= $nav('/missions', 'Missions', 'globe') ?>
         <div class="nav-section"><?= e(__('Organization')) ?></div>
+        <?= $nav('/branches', 'Branches', 'pin') ?>
         <?= $nav('/departments', 'Departments', 'building') ?>
         <?= $nav('/shifts', 'Shifts', 'clock') ?>
         <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
@@ -68,7 +69,6 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/me/permissions', 'My permissions', 'clock') ?>
         <?= $nav('/me/missions', 'My missions', 'globe') ?>
         <?= $nav('/me/payslips', 'My payslips', 'money') ?>
-        <?= $nav('/me/documents', 'My documents', 'print') ?>
         <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
       <?php endif; ?>
     </nav>

@@ -68,15 +68,20 @@ final class AttendanceEngine
             $where[] = 'e.department_id = ?';
             $params[] = $filter['department_id'];
         }
+        if (!empty($filter['branch_id'])) {
+            $where[] = 'e.branch_id = ?';
+            $params[] = $filter['branch_id'];
+        }
         if (empty($filter['include_inactive']) && empty($filter['employee_id'])) {
             $where[] = "e.status = 'active'";
         }
         $rows = DB::all(
-            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.base_salary,
-                    e.allowances, e.status, d.name AS department,
+            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.branch_id, e.base_salary,
+                    e.allowances, e.status, d.name AS department, b.name AS branch,
                     s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
+               LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
               WHERE ' . implode(' AND ', $where) . '
               ORDER BY e.first_name, e.last_name',

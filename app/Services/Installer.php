@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 5;
+    public const SCHEMA_VERSION = 6;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -70,13 +70,13 @@ final class Installer
         }
         if (!DB::val('SELECT COUNT(*) FROM leave_types')) {
             foreach ([
-                ['Annual leave', 21, 1, '#2563eb'],
-                ['Casual leave', 6, 1, '#7c3aed'],
-                ['Sick leave', null, 1, '#dc2626'],
-                ['Unpaid leave', null, 0, '#64748b'],
-            ] as [$name, $days, $paid, $color]) {
+                ['Annual leave', 21, 1, '#2563eb', 0],
+                ['Casual leave', 6, 1, '#7c3aed', 0],
+                ['Sick leave', null, 1, '#dc2626', 1], // needs a photo of the medical report
+                ['Unpaid leave', null, 0, '#64748b', 0],
+            ] as [$name, $days, $paid, $color, $attachment]) {
                 DB::insert('leave_types', [
-                    'name' => $name, 'days_per_year' => $days, 'paid' => $paid, 'color' => $color,
+                    'name' => $name, 'days_per_year' => $days, 'paid' => $paid, 'color' => $color, 'requires_attachment' => $attachment,
                     'waiting_months' => $days === null ? 0 : 3, // annual / casual leave after 3 months of service
                 ]);
             }
@@ -121,6 +121,19 @@ final class Installer
         if ($version < 5) {
             self::addColumn('departments', 'team_leader_id', 'INT UNSIGNED NULL AFTER name');
             self::addForeignKey('departments', 'fk_dept_team_leader', 'team_leader_id', 'employees(id) ON DELETE SET NULL');
+        }
+
+        if ($version < 6) { // branches (table created above), sick-leave attachments
+            self::addColumn('employees', 'branch_id', 'INT UNSIGNED NULL AFTER department_id');
+            self::addForeignKey('employees', 'fk_emp_branch', 'branch_id', 'branches(id) ON DELETE SET NULL');
+            self::addColumn('devices', 'branch_id', 'INT UNSIGNED NULL AFTER location');
+            self::addForeignKey('devices', 'fk_device_branch', 'branch_id', 'branches(id) ON DELETE SET NULL');
+            if (self::addColumn('leave_types', 'requires_attachment', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER waiting_months')) {
+                DB::run("UPDATE leave_types SET requires_attachment = 1 WHERE name LIKE '%sick%' OR name LIKE '%مرض%'");
+            }
+            self::addColumn('leave_requests', 'attachment', 'VARCHAR(80) NULL AFTER reason');
+            self::addColumn('leave_requests', 'attachment_name', 'VARCHAR(255) NULL AFTER attachment');
+            self::addColumn('leave_requests', 'attachment_mime', 'VARCHAR(60) NULL AFTER attachment_name');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

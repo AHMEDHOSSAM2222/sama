@@ -12,6 +12,7 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
         <span><span class="dot" style="color:<?= e($r['color']) ?>"></span> <?= e($r['type_name']) ?><?= $r['paid'] ? '' : ' (' . e(__('unpaid')) . ')' ?></span>
         <span><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></span>
         <span><b><?= e(days_label($r['days'])) ?></b></span>
+        <?php if (!empty($r['attachment'])): ?><span><?= leave_attachment($r) ?></span><?php endif; ?>
         <?php foreach ($balances[$item['employee_id']] ?? [] as $b): if ((int) $b['type']['id'] !== (int) $r['leave_type_id'] || $b['remaining'] === null) continue; ?>
           <span><?= e(__('Balance after approval')) ?>: <b><?= e((float) $b['remaining']) ?></b></span>
         <?php endforeach; ?>

@@ -16,11 +16,12 @@ final class DeviceController
         view('devices/index', [
             'title' => __('Fingerprint terminals'),
             'devices' => DB::all(
-                "SELECT d.*,
+                "SELECT d.*, b.name AS branch,
                         (SELECT COUNT(*) FROM device_commands c WHERE c.device_id = d.id AND c.status = 'pending') AS pending_cmds,
                         (SELECT MAX(punch_time) FROM attendance_logs a WHERE a.device_id = d.id) AS last_punch
-                   FROM devices d ORDER BY d.approved, d.name"
+                   FROM devices d LEFT JOIN branches b ON b.id = d.branch_id ORDER BY d.approved, d.name"
             ),
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
             'serverHost' => parse_url(App::origin(), PHP_URL_HOST),
             'serverPort' => parse_url(App::origin(), PHP_URL_PORT) ?: (App::isHttps() ? 443 : 80),
         ]);
@@ -43,6 +44,7 @@ final class DeviceController
             'serial_number' => $sn,
             'name' => mb_substr($name, 0, 120),
             'location' => mb_substr((string) input('location', ''), 0, 120) ?: null,
+            'branch_id' => $this->branchInput(),
             'approved' => 1,
         ]);
         DeviceService::syncAll($id);
@@ -57,6 +59,7 @@ final class DeviceController
         view('devices/show', [
             'title' => $device['name'],
             'device' => $device,
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
             'commands' => DB::all('SELECT * FROM device_commands WHERE device_id = ? ORDER BY id DESC LIMIT 200', [$device['id']]),
             'punches' => DB::all(
                 'SELECT a.*, e.first_name, e.last_name, e.code FROM attendance_logs a LEFT JOIN employees e ON e.id = a.employee_id
@@ -77,6 +80,7 @@ final class DeviceController
             DB::update('devices', [
                 'name' => mb_substr($name, 0, 120),
                 'location' => mb_substr((string) input('location', ''), 0, 120) ?: null,
+                'branch_id' => $this->branchInput(),
             ], 'id = ?', [$device['id']]);
             flash('success', __('Terminal updated.'));
         }
@@ -137,6 +141,12 @@ final class DeviceController
                 flash('error', __('Unknown command.'));
         }
         back('/devices/' . $id);
+    }
+
+    private function branchInput(): ?int
+    {
+        $id = input_int('branch_id');
+        return $id && DB::val('SELECT id FROM branches WHERE id = ?', [$id]) ? $id : null;
     }
 
     private function find(int $id): array

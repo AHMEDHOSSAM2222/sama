@@ -15,7 +15,7 @@ use App\Services\Workflow;
 final class EmployeeController
 {
     private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'job_title',
-        'department_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
+        'department_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
 
     public const TABS = ['overview', 'attendance', 'leaves', 'permissions', 'missions', 'payroll', 'documents', 'access'];
 
@@ -24,6 +24,7 @@ final class EmployeeController
         Auth::requireRole('admin', 'hr');
         $q = (string) input('q', '');
         $dept = input_int('department_id');
+        $branch = (string) input('branch_id', ''); // a branch id, or "none" for employees without a branch
         $status = (string) input('status', 'active');
 
         $where = ['1=1'];
@@ -36,16 +37,23 @@ final class EmployeeController
             $where[] = 'e.department_id = ?';
             $params[] = $dept;
         }
+        if ($branch === 'none') {
+            $where[] = 'e.branch_id IS NULL';
+        } elseif (ctype_digit($branch)) {
+            $where[] = 'e.branch_id = ?';
+            $params[] = (int) $branch;
+        }
         if (in_array($status, ['active', 'inactive'], true)) {
             $where[] = 'e.status = ?';
             $params[] = $status;
         }
         $employees = DB::all(
-            'SELECT e.*, d.name AS department, s.name AS shift_name, u.username, u.role,
+            'SELECT e.*, d.name AS department, b.name AS branch, s.name AS shift_name, u.username, u.role,
                     (SELECT COUNT(*) FROM webauthn_credentials c WHERE c.employee_id = e.id) AS passkeys,
                     (SELECT COUNT(*) FROM fingerprint_templates t WHERE t.employee_id = e.id) AS templates
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
+               LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
                LEFT JOIN users u ON u.employee_id = e.id
               WHERE ' . implode(' AND ', $where) . '
@@ -54,15 +62,16 @@ final class EmployeeController
         );
         if (input('export')) {
             excel_download('employees.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'Job title', 'Department', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
-                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['job_title'],
-                    $e['department'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
+                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
+                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
+                    $e['department'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
         }
         view('employees/index', [
             'title' => __('Employees'),
             'employees' => $employees,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
-            'filters' => ['q' => $q, 'department_id' => $dept, 'status' => $status],
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
+            'filters' => ['q' => $q, 'department_id' => $dept, 'branch_id' => $branch, 'status' => $status],
         ]);
     }
 
@@ -187,7 +196,7 @@ final class EmployeeController
         excel_download_sheets('employee-' . preg_replace('/[^A-Za-z0-9_-]/', '', $emp['code']) . "-$year.xlsx", [
             ['name' => 'Profile', 'headers' => ['Field', 'Value'], 'rows' => [
                 [__('Employee code'), $emp['code']], [__('Name'), full_name($emp)], [__('Job title'), $emp['job_title']],
-                [__('Department'), $emp['department']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
+                [__('Department'), $emp['department']], [__('Branch'), $emp['branch']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
                 [__('Hire date'), $emp['hire_date']], [__('Base salary'), $emp['base_salary']], [__('Allowances'), $emp['allowances']],
                 [__('Phone'), $emp['phone']], [__('Email'), $emp['email']], [__('National ID'), $emp['national_id']],
                 [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
@@ -266,6 +275,7 @@ final class EmployeeController
             redirect('/employees/' . $id);
         }
         DocumentService::deleteAllFor((int) $emp['id']);
+        \App\Services\LeaveService::deleteAttachmentsFor((int) $emp['id']);
         DB::run('DELETE FROM employees WHERE id = ?', [$emp['id']]);
         if ($emp['device_pin']) {
             DeviceService::syncEmployee(['device_pin' => $emp['device_pin'], 'status' => 'inactive']);
@@ -353,12 +363,13 @@ final class EmployeeController
     private function find(int $id): array
     {
         $emp = DB::one(
-            "SELECT e.*, d.name AS department, s.name AS shift_name, d.manager_id,
+            "SELECT e.*, d.name AS department, br.name AS branch, s.name AS shift_name, d.manager_id,
                     COALESCE(e.team_leader_id, d.team_leader_id) AS effective_team_leader_id,
                     CONCAT(tl.first_name, ' ', tl.last_name) AS team_leader_name,
                     CONCAT(m.first_name, ' ', m.last_name) AS manager_name
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN shifts s ON s.id = e.shift_id
+               LEFT JOIN branches br ON br.id = e.branch_id
                LEFT JOIN employees tl ON tl.id = COALESCE(e.team_leader_id, d.team_leader_id) AND tl.id <> e.id
                LEFT JOIN employees m ON m.id = d.manager_id
               WHERE e.id = ?",
@@ -377,6 +388,7 @@ final class EmployeeController
             'emp' => $employee,
             'errors' => $errors,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
             'shifts' => DB::all('SELECT * FROM shifts ORDER BY name'),
             'leaders' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' AND id <> ? ORDER BY first_name", [(int) ($employee['id'] ?? 0)]),
         ]);
@@ -423,13 +435,13 @@ final class EmployeeController
         if ($d['team_leader_id'] !== '' && ((int) $d['team_leader_id'] === $id || !DB::val('SELECT id FROM employees WHERE id = ?', [(int) $d['team_leader_id']]))) {
             $e['team_leader_id'] = __('Invalid selection.');
         }
-        foreach (['department_id' => 'departments', 'shift_id' => 'shifts'] as $f => $table) {
+        foreach (['department_id' => 'departments', 'branch_id' => 'branches', 'shift_id' => 'shifts'] as $f => $table) {
             if ($d[$f] !== '' && !DB::val("SELECT id FROM `$table` WHERE id = ?", [(int) $d[$f]])) {
                 $e[$f] = __('Invalid selection.');
             }
         }
         $d['status'] = $d['status'] === 'inactive' ? 'inactive' : 'active';
-        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'shift_id', 'team_leader_id'] as $f) {
+        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;
             }

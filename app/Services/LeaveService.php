@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\App;
 use App\Core\DB;
 
 final class LeaveService
@@ -74,7 +75,12 @@ final class LeaveService
      *
      * @throws \DomainException with a user-facing message
      */
-    public static function create(int $employeeId, int $typeId, string $start, string $end, ?string $reason, string $status = 'pending', ?int $reviewer = null): int
+    /**
+     * @param array{tmp:string,name:string,upload?:bool}|null $attachment photo / PDF sent with the request (e.g. a medical report)
+     * @param bool $requireAttachment false when HR records a leave and may have the paper already
+     */
+    public static function create(int $employeeId, int $typeId, string $start, string $end, ?string $reason, string $status = 'pending', ?int $reviewer = null,
+        ?array $attachment = null, bool $requireAttachment = true): int
     {
         if (!valid_date($start) || !valid_date($end)) {
             throw new \DomainException(__('Please enter valid dates.'));
@@ -85,6 +91,10 @@ final class LeaveService
         $type = DB::one('SELECT * FROM leave_types WHERE id = ?', [$typeId]);
         if (!$type) {
             throw new \DomainException(__('Please choose a leave type.'));
+        }
+        $file = $attachment !== null ? self::checkAttachment($attachment['tmp']) : null;
+        if ($file === null && $type['requires_attachment'] && $requireAttachment) {
+            throw new \DomainException(__(':type needs an attachment, such as a photo of the medical report.', [':type' => $type['name']]));
         }
         $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
         $availableFrom = self::availableFrom($hire, (int) $type['waiting_months']);
@@ -114,7 +124,7 @@ final class LeaveService
                 }
             }
         }
-        return DB::tx(static function () use ($employeeId, $typeId, $start, $end, $days, $reason, $status, $reviewer): int {
+        return DB::tx(static function () use ($employeeId, $typeId, $start, $end, $days, $reason, $status, $reviewer, $attachment, $file): int {
             $id = DB::insert('leave_requests', [
                 'employee_id'   => $employeeId,
                 'leave_type_id' => $typeId,
@@ -126,10 +136,77 @@ final class LeaveService
                 'reviewed_by'   => $status === 'approved' ? $reviewer : null,
                 'reviewed_at'   => $status === 'approved' ? now() : null,
             ]);
+            if ($file !== null) {
+                self::storeAttachment($id, $employeeId, $attachment, $file);
+            }
             $status === 'approved'
                 ? Workflow::approveDirectly('leave', $id, $employeeId, $reviewer)
                 : Workflow::start('leave', $id, $employeeId);
             return $id;
         });
+    }
+
+    // ------------------------------------------------------------------ attachments (medical reports …)
+
+    public static function attachmentDir(): string
+    {
+        return rtrim((string) (App::config('storage_path') ?: BASE_PATH . '/storage'), '/\\') . '/leave-attachments';
+    }
+
+    public static function attachmentPath(array $leave): ?string
+    {
+        return $leave['attachment'] ? self::attachmentDir() . '/' . (int) $leave['employee_id'] . '/' . basename($leave['attachment']) : null;
+    }
+
+    /** Who may open a leave's attachment: HR / admin, the employee, the request's approvers and the employee's managers. */
+    public static function canViewAttachment(array $user, array $leave): bool
+    {
+        $me = (int) ($user['employee_id'] ?? 0);
+        return in_array($user['role'], ['admin', 'hr'], true)
+            || ($me && $me === (int) $leave['employee_id'])
+            || ($me && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND approver_id = ?", [$leave['id'], $me]))
+            || Team::canView($user, (int) $leave['employee_id']);
+    }
+
+    public static function deleteAttachmentsFor(int $employeeId): void
+    {
+        $dir = self::attachmentDir() . '/' . $employeeId;
+        foreach (glob($dir . '/*') ?: [] as $f) {
+            @unlink($f);
+        }
+        @rmdir($dir);
+    }
+
+    /** @return array{0:string,1:string} extension and MIME type; throws when the file is empty, too large or not a PDF / JPG / PNG */
+    private static function checkAttachment(string $tmp): array
+    {
+        $size = (int) @filesize($tmp);
+        if ($size <= 0) {
+            throw new \DomainException(__('Please choose a file.'));
+        }
+        if ($size > DocumentService::MAX_BYTES) {
+            throw new \DomainException(__('The file is too large (maximum :n MB).', [':n' => DocumentService::MAX_BYTES / 1048576]));
+        }
+        [$ext, $mime] = DocumentService::detect($tmp);
+        if ($ext === null) {
+            throw new \DomainException(__('Only PDF, JPG and PNG files are allowed.'));
+        }
+        return [$ext, $mime];
+    }
+
+    private static function storeAttachment(int $leaveId, int $employeeId, array $attachment, array $file): void
+    {
+        [$ext, $mime] = $file;
+        $dir = self::attachmentDir() . '/' . $employeeId;
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new \DomainException(__('Cannot save the file: the storage folder is not writable.'));
+        }
+        $stored = bin2hex(random_bytes(16)) . '.' . $ext;
+        $ok = ($attachment['upload'] ?? true) ? move_uploaded_file($attachment['tmp'], "$dir/$stored") : copy($attachment['tmp'], "$dir/$stored");
+        if (!$ok) {
+            throw new \DomainException(__('Cannot save the file: the storage folder is not writable.'));
+        }
+        $name = mb_substr(basename(str_replace('\\', '/', (string) $attachment['name'])), 0, 255) ?: "attachment.$ext";
+        DB::update('leave_requests', ['attachment' => $stored, 'attachment_name' => $name, 'attachment_mime' => $mime], 'id = ?', [$leaveId]);
     }
 }

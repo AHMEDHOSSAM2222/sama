@@ -14,10 +14,11 @@ final class AttendanceController
         Auth::requireRole('admin', 'hr');
         $date = valid_date(input('date')) ? input('date') : today();
         $dept = input_int('department_id');
+        $branch = input_int('branch_id');
         $status = (string) input('status', '');
 
         $rows = [];
-        foreach (AttendanceEngine::compute($date, $date, ['department_id' => $dept]) as $row) {
+        foreach (AttendanceEngine::compute($date, $date, ['department_id' => $dept, 'branch_id' => $branch]) as $row) {
             $rows[] = ['employee' => $row['employee'], 'day' => $row['days'][$date]];
         }
         $counts = array_count_values(array_map(static fn ($r) => $r['day']['status'], $rows));
@@ -26,9 +27,9 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
+                ['Code', 'Employee', 'Department', 'Branch', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['shift']['label'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['branch'], $r['employee']['shift']['label'],
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
                 ], $rows));
@@ -38,8 +39,9 @@ final class AttendanceController
             'date' => $date,
             'rows' => $rows,
             'counts' => $counts,
-            'filters' => ['department_id' => $dept, 'status' => $status],
+            'filters' => ['department_id' => $dept, 'branch_id' => $branch, 'status' => $status],
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
         ]);
     }
@@ -125,16 +127,17 @@ final class AttendanceController
         Auth::requireRole('admin', 'hr');
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         $dept = input_int('department_id');
+        $branch = input_int('branch_id');
         [$from, $to] = month_bounds($month);
         $rows = [];
-        foreach (AttendanceEngine::compute($from, $to, ['department_id' => $dept]) as $row) {
+        foreach (AttendanceEngine::compute($from, $to, ['department_id' => $dept, 'branch_id' => $branch]) as $row) {
             $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
                     $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
                     round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
@@ -145,8 +148,9 @@ final class AttendanceController
             'month' => $month,
             'dates' => date_range($from, $to),
             'rows' => $rows,
-            'filters' => ['department_id' => $dept],
+            'filters' => ['department_id' => $dept, 'branch_id' => $branch],
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
+            'branches' => DB::all('SELECT * FROM branches ORDER BY name'),
         ]);
     }
 

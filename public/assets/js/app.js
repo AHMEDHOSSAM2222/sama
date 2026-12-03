@@ -90,6 +90,51 @@
   );
   $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
 
+  // Leave forms: show the attachment field (and require it) when the chosen leave type needs one
+  $$('[data-attachment-select]').forEach((select) => {
+    const field = $('[data-attachment-field][data-required]', select.form);
+    if (!field) return;
+    const input = $('input[type=file]', field);
+    const sync = () => {
+      const needs = select.selectedOptions[0]?.dataset.requiresAttachment === '1';
+      field.hidden = !needs;
+      input.required = needs;
+    };
+    select.addEventListener('change', sync);
+    sync();
+  });
+
+  // Phone photos are often 4–8 MB: shrink them (max 2000 px, JPEG) before upload so they stay under the server limit
+  $$('input[type=file][data-shrink-images]').forEach((input) =>
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1.5 * 1024 * 1024 || !window.DataTransfer || !window.createImageBitmap) return;
+      const button = $('button:not([type=button])', input.form);
+      if (button) button.disabled = true;
+      try {
+        const img = await createImageBitmap(file);
+        const scale = Math.min(1, 2000 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+        if (blob && blob.size < file.size) {
+          const dt = new DataTransfer();
+          dt.items.add(new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }));
+          input.files = dt.files;
+        }
+      } catch (_) {
+        // keep the original file
+      } finally {
+        if (button) button.disabled = false;
+      }
+    })
+  );
+
   // Live clock in the company time zone, corrected for the browser's clock drift.
   $$('[data-clock]').forEach((el) => {
     const tz = el.dataset.tz || undefined;

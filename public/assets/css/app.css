@@ -353,7 +353,7 @@ body.print-page { background: var(--bg); padding: 24px; }
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-sidebar { grid-template-columns: 1fr; }
+  .grid-sidebar { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .menu-toggle { display: inline-grid; }
@@ -363,7 +363,7 @@ body.print-page { background: var(--bg); padding: 24px; }
   body.sidebar-open .sidebar-backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 40; }
   .content { padding: 16px; }
   .topbar { padding: 10px 16px; }
-  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .user-name, .lang-switch .icon { display: none; }
   .calendar { gap: 3px; }
   .cal-day { min-height: 64px; padding: 4px; font-size: 11px; }
@@ -406,6 +406,9 @@ body.print-page { background: var(--bg); padding: 24px; }
 .notif-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 10px 14px; margin: 0; }
 .notif-head form { display: inline; }
 .notif-panel [data-notif-items] { max-height: 420px; overflow-y: auto; }
+/* closed menus take no space; on phones the open panel spans the screen so it never runs off the edge (RTL included) */
+.notif-menu:not([open]) > .notif-panel, .user-menu:not([open]) > .menu { display: none; }
+@media (max-width: 860px) { .notif-panel { position: fixed; top: 64px; inset-inline: 12px; width: auto; } }
 .notif-item, .notif-panel .notif-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 10px 14px; border-radius: 0; border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; text-align: start; }
 .notif-item:hover { background: var(--surface-2); text-decoration: none; }
 .notif-item span { color: var(--muted); }
@@ -421,3 +424,8 @@ body.print-page { background: var(--bg); padding: 24px; }
 .toast:hover { text-decoration: none; }
 .toast small { display: block; color: var(--sidebar-text); margin-top: 2px; }
 .toast-icon { font-size: 18px; line-height: 1.2; }
+
+/* ---------- Leave attachments ---------- */
+.attach-link { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.attach-link .icon { width: 15px; height: 15px; }
+[data-attachment-field][hidden] { display: none; }

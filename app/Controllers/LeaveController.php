@@ -51,13 +51,30 @@ final class LeaveController
                 (string) input('end_date'),
                 (string) input('reason', ''),
                 input('approve') ? 'approved' : 'pending',
-                (int) $user['id']
+                (int) $user['id'],
+                uploaded_file('attachment'),
+                requireAttachment: false, // HR may already have the paper
             );
             flash('success', __('Leave request saved.'));
         } catch (\DomainException $e) {
             flash('error', $e->getMessage());
         }
         back('/leaves');
+    }
+
+    /** The photo / PDF sent with a leave request (e.g. the medical report of a sick leave). */
+    public function attachment(string $id): void
+    {
+        $user = Auth::requireLogin();
+        $leave = DB::one('SELECT * FROM leave_requests WHERE id = ?', [(int) $id]);
+        if (!$leave || !$leave['attachment'] || !LeaveService::canViewAttachment($user, $leave)) {
+            abort(404, __('Attachment not found.'));
+        }
+        $path = (string) LeaveService::attachmentPath($leave);
+        if (!is_file($path)) {
+            abort(404, __('The file is missing from the storage folder.'));
+        }
+        send_file($path, (string) $leave['attachment_mime'], (string) $leave['attachment_name'], (bool) input('download'));
     }
 
     public function approve(string $id): void
@@ -118,6 +135,7 @@ final class LeaveController
             'days_per_year' => $days === '' ? null : $days,
             'paid' => input('paid') ? 1 : 0,
             'waiting_months' => max(0, min(24, (int) input_int('waiting_months'))),
+            'requires_attachment' => input('requires_attachment') ? 1 : 0,
             'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $color) ? $color : '#2563eb',
         ];
         try {

@@ -9,7 +9,7 @@ use App\Services\DocumentService;
 
 final class DocumentController
 {
-    /** HR uploads to an employee. */
+    /** Only HR uploads employee papers; employees do not see or upload documents. */
     public function upload(string $id): void
     {
         $user = Auth::requireRole('admin', 'hr');
@@ -21,48 +21,19 @@ final class DocumentController
         redirect('/employees/' . $emp['id'], ['tab' => 'documents']);
     }
 
-    /** Employee uploads their own papers. */
-    public function uploadOwn(): void
-    {
-        $user = Auth::requireEmployee();
-        $this->store((int) $user['employee_id'], (int) $user['id']);
-        redirect('/me/documents');
-    }
-
-    public function mine(): void
-    {
-        $user = Auth::requireEmployee();
-        view('me/documents', [
-            'title' => __('My documents'),
-            'documents' => DB::all('SELECT * FROM employee_documents WHERE employee_id = ? ORDER BY created_at DESC', [$user['employee_id']]),
-        ]);
-    }
-
-    /** View inline (PDF / image in the browser) or download with ?download=1. */
+    /** View inline (PDF / image in the browser) or download with ?download=1. Employee papers are HR's only. */
     public function show(string $id): void
     {
-        Auth::requireLogin();
+        Auth::requireRole('admin', 'hr');
         $doc = DB::one('SELECT * FROM employee_documents WHERE id = ?', [(int) $id]);
-        if (!$doc || (!Auth::isStaff() && (int) $doc['employee_id'] !== Auth::employeeId())) {
+        if (!$doc) {
             abort(404, __('Document not found.'));
         }
         $path = DocumentService::path($doc);
         if (!is_file($path)) {
             abort(404, __('The file is missing from the storage folder.'));
         }
-        $disposition = input('download') ? 'attachment' : 'inline';
-        $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $doc['original_name']);
-        header('Content-Type: ' . $doc['mime']);
-        header('Content-Length: ' . filesize($path));
-        header("Content-Disposition: $disposition; filename=\"$ascii\"; filename*=UTF-8''" . rawurlencode($doc['original_name']));
-        header('Cache-Control: private, no-store');
-        header_remove('X-Frame-Options');
-        header('X-Frame-Options: SAMEORIGIN');
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-        readfile($path);
-        exit;
+        send_file($path, $doc['mime'], $doc['original_name'], (bool) input('download'));
     }
 
     public function delete(string $id): void

@@ -56,6 +56,55 @@ final class SetupController
         redirect('/departments');
     }
 
+    public function branches(): void
+    {
+        Auth::requireRole('admin', 'hr');
+        view('setup/branches', [
+            'title' => __('Branches'),
+            'branches' => DB::all(
+                "SELECT b.*, CONCAT(m.first_name, ' ', m.last_name) AS manager_name,
+                        (SELECT COUNT(*) FROM employees e WHERE e.branch_id = b.id AND e.status = 'active') AS employees,
+                        (SELECT COUNT(*) FROM devices d WHERE d.branch_id = b.id) AS devices
+                   FROM branches b LEFT JOIN employees m ON m.id = b.manager_id
+                  ORDER BY b.name"
+            ),
+            'unassigned' => (int) DB::val("SELECT COUNT(*) FROM employees WHERE status = 'active' AND branch_id IS NULL"),
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
+        ]);
+    }
+
+    public function saveBranch(?string $id = null): void
+    {
+        Auth::requireRole('admin', 'hr');
+        $name = trim(mb_substr((string) input('name', ''), 0, 120));
+        if ($name === '') {
+            flash('error', __('Name is required.'));
+            redirect('/branches');
+        }
+        $manager = input_int('manager_id');
+        $data = [
+            'name' => $name,
+            'address' => mb_substr(trim((string) input('address', '')), 0, 255) ?: null,
+            'phone' => mb_substr(trim((string) input('phone', '')), 0, 40) ?: null,
+            'manager_id' => $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? $manager : null,
+        ];
+        try {
+            $id ? DB::update('branches', $data, 'id = ?', [(int) $id]) : DB::insert('branches', $data);
+            flash('success', __('Branch saved.'));
+        } catch (\PDOException) {
+            flash('error', __('A branch with this name already exists.'));
+        }
+        redirect('/branches');
+    }
+
+    public function deleteBranch(string $id): void
+    {
+        Auth::requireRole('admin', 'hr');
+        DB::run('DELETE FROM branches WHERE id = ?', [(int) $id]); // employees and terminals stay, without a branch
+        flash('success', __('Branch deleted.'));
+        redirect('/branches');
+    }
+
     public function shifts(): void
     {
         Auth::requireRole('admin', 'hr');

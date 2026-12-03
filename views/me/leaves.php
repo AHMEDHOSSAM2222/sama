@@ -21,7 +21,7 @@
         <thead><tr><th><?= e(__('Type')) ?></th><th><?= e(__('Dates')) ?></th><th class="right"><?= e(__('Days')) ?></th><th><?= e(__('Status')) ?></th><th></th></tr></thead>
         <tbody>
         <?php foreach ($requests as $r): ?>
-          <tr><td><span class="dot" style="color:<?= e($r['color']) ?>"></span> <?= e($r['type_name']) ?></td>
+          <tr><td><span class="dot" style="color:<?= e($r['color']) ?>"></span> <?= e($r['type_name']) ?><?= leave_attachment($r) ?></td>
             <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></td>
             <td class="right num"><?= e((float) $r['days']) ?></td>
             <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
@@ -32,14 +32,15 @@
       <?php endif; ?>
     </div>
   </div>
-  <form class="card" method="post" action="<?= e(url('/me/leaves')) ?>">
+  <form class="card" method="post" action="<?= e(url('/me/leaves')) ?>" enctype="multipart/form-data">
     <?= csrf_field() ?>
     <div class="card-header"><h2><?= e(__('Request leave')) ?></h2></div>
     <div class="card-body stack" style="gap:10px">
-      <div class="field"><label><?= e(__('Leave type')) ?></label><select name="leave_type_id" required><?php foreach ($types as $t): ?><option value="<?= (int) $t['id'] ?>"><?= e($t['name']) ?></option><?php endforeach; ?></select></div>
+      <div class="field"><label><?= e(__('Leave type')) ?></label><select name="leave_type_id" required data-attachment-select><?= leave_type_options($types) ?></select></div>
       <div class="field"><label><?= e(__('From')) ?></label><input type="date" name="start_date" value="<?= e(today()) ?>" required></div>
       <div class="field"><label><?= e(__('To')) ?></label><input type="date" name="end_date" value="<?= e(today()) ?>" required></div>
       <div class="field"><label><?= e(__('Reason')) ?></label><textarea name="reason" maxlength="500"></textarea></div>
+      <?= render('leaves/_attachment_field', ['required' => true]) ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
       <p class="hint" style="margin:0"><?= e(__('Weekends and public holidays are not counted.')) ?></p>
       <p class="hint" style="margin:0"><?= e(__('Your request goes to your team leader, then the administrative manager, then HR. You can see where it is waiting in the list.')) ?></p>
