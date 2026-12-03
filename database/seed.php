@@ -29,7 +29,7 @@ $force = in_array('--force', $argv, true);
 
 Installer::createSchema();
 Installer::migrate();
-Installer::seedDefaults('Sama HR', '5,6');
+Installer::seedDefaults('Sama Alwasl', '5,6');
 Settings::flush();
 Settings::applyTimezone();
 

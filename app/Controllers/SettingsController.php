@@ -122,7 +122,7 @@ final class SettingsController
             redirect('/settings/email');
         }
         $company = (string) Settings::get('company_name');
-        $html = '<div style="font-family:Tahoma,Arial,sans-serif;padding:16px"><h2 style="color:#0f766e">' . e($company) . '</h2><p>'
+        $html = '<div style="font-family:Tahoma,Arial,sans-serif;padding:16px"><h2 style="color:#7a5c00">' . e($company) . '</h2><p>'
             . e(__('This is a test email from the HR system. If you can read it, email notifications are working.')) . '</p><p style="color:#8a95a3">'
             . e(now()) . ' · ' . e($user['username']) . '</p></div>';
         try {

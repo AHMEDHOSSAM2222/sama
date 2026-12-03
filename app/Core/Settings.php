@@ -6,7 +6,7 @@ namespace App\Core;
 final class Settings
 {
     public const DEFAULTS = [
-        'company_name'           => 'Sama HR',
+        'company_name'           => 'Sama Alwasl',
         'timezone'               => 'Africa/Cairo',
         'currency'               => 'EGP',
         'default_shift_id'       => '',

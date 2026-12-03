@@ -1,8 +1,9 @@
 <?php use App\Core\Settings; ?>
 <div class="card auth-card">
   <div class="auth-logo">
-    <span class="brand-mark"><?= icon('fingerprint') ?></span>
-    <div><h1><?= e(Settings::get('company_name')) ?></h1><small><?= e(__('HR & fingerprint attendance')) ?></small></div>
+    <?= logo_img('auth-logo-img') ?>
+    <h1 class="sr-only"><?= e(Settings::get('company_name')) ?></h1>
+    <small><?= e(__('HR & fingerprint attendance')) ?></small>
   </div>
   <form method="post" action="<?= e(url('/login')) ?>">
     <?= csrf_field() ?>

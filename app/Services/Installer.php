@@ -52,7 +52,7 @@ final class Installer
     }
 
     /** Default settings, a general shift and the usual leave types (only when missing). */
-    public static function seedDefaults(string $companyName = 'Sama HR', string $weekend = '5,6'): void
+    public static function seedDefaults(string $companyName = 'Sama Alwasl', string $weekend = '5,6'): void
     {
         Settings::flush();
         if (!DB::val("SELECT 1 FROM settings WHERE `key` = 'kiosk_key'")) {

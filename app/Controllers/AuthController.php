@@ -27,7 +27,7 @@ final class AuthController
         if (Installer::hasUsers()) {
             abort(404);
         }
-        $company = mb_substr((string) input('company_name', ''), 0, 120) ?: 'Sama HR';
+        $company = mb_substr((string) input('company_name', ''), 0, 120) ?: 'Sama Alwasl';
         $username = (string) input('username', '');
         $password = (string) ($_POST['password'] ?? '');
         $weekend = in_array(input('weekend'), ['5,6', '6,0', '0', '5'], true) ? (string) input('weekend') : '5,6';

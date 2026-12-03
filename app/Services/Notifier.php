@@ -258,12 +258,12 @@ final class Notifier
         return '<!doctype html><html lang="' . Lang::current() . '" dir="' . ($rtl ? 'rtl' : 'ltr') . '"><head><meta charset="utf-8"></head>'
             . '<body style="margin:0;padding:24px;background:#f4f6f8;font-family:Tahoma,Segoe UI,Arial,sans-serif">'
             . '<div dir="' . ($rtl ? 'rtl' : 'ltr') . '" style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e7ec;border-radius:10px;overflow:hidden;text-align:' . $align . '">'
-            . '<div style="background:#0f766e;color:#fff;padding:14px 20px;font-weight:bold">' . $company . '</div>'
+            . '<div style="background:#161512;color:#f0c010;padding:14px 20px;font-weight:bold;border-bottom:3px solid #d5c46c">' . $company . '</div>'
             . '<div style="padding:20px">'
             . '<h2 style="margin:0 0 10px;font-size:18px;color:#17212b">' . e($title) . '</h2>'
             . ($intro !== '' ? '<p style="margin:0 0 16px;color:#334155;line-height:1.6">' . e($intro) . '</p>' : '')
             . '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px">' . $table . '</table>'
-            . '<a href="' . e($url) . '" style="display:inline-block;background:#0d9488;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:bold">' . e($button) . '</a>'
+            . '<a href="' . e($url) . '" style="display:inline-block;background:#f0c010;color:#1a1400;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:bold">' . e($button) . '</a>'
             . '</div><div style="padding:12px 20px;background:#f8fafb;color:#8a95a3;font-size:12px">'
             . e(__('Automatic message from :company HR system.', [':company' => Settings::get('company_name')])) . '</div></div></body></html>';
     }

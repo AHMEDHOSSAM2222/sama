@@ -204,6 +204,16 @@ Go to **Import from Excel** and download a template. Column titles can be in Eng
 Dates can be `YYYY-MM-DD` or `DD/MM/YYYY`, or real Excel date cells. Arabic digits and `AM/PM` or `ص/م` times are understood.
 Old `.xls` files must be saved as `.xlsx` (or CSV) first. Reading `.xlsx` needs PHP's `zip` extension, which is on by default in XAMPP.
 
+## Logo and colours
+
+The Sama Alwasl logo is in `public/assets/img/`:
+
+* `logo.png` for light backgrounds (login page, payslips)
+* `logo-light.png` with light lettering, for dark backgrounds (sidebar, kiosk, dark mode)
+* `favicon.png` and `apple-touch-icon.png` for the browser tab and phone home screen
+
+To use another logo, replace these files and keep the same names. The colours are taken from the logo: coin gold `#F0C010`, ring gold `#D5C46C` and black. They are CSS variables at the top of `public/assets/css/app.css` (`--primary`, `--ring`, `--sidebar`).
+
 ## Upgrading
 
 Copy the new files over the old ones. The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).

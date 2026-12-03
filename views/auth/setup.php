@@ -1,13 +1,14 @@
 <div class="card auth-card">
   <div class="auth-logo">
-    <span class="brand-mark"><?= icon('fingerprint') ?></span>
-    <div><h1><?= e(__('Welcome to Sama HR')) ?></h1><small><?= e(__('Create the administrator account to finish installation.')) ?></small></div>
+    <?= logo_img('auth-logo-img') ?>
+    <h1><?= e(__('Welcome to Sama HR')) ?></h1>
+    <small><?= e(__('Create the administrator account to finish installation.')) ?></small>
   </div>
   <form method="post" action="<?= e(url('/setup')) ?>">
     <?= csrf_field() ?>
     <div class="field">
       <label for="company_name"><?= e(__('Company name')) ?></label>
-      <input type="text" id="company_name" name="company_name" value="Sama HR" required>
+      <input type="text" id="company_name" name="company_name" value="Sama Alwasl" required>
     </div>
     <div class="field">
       <label for="weekend"><?= e(__('Weekly days off')) ?></label>

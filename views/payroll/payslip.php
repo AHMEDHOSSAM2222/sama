@@ -1,7 +1,7 @@
 <?php use App\Core\Settings; $m = static fn ($v) => e(money($v, false)); ?>
 <div class="payslip">
   <div class="payslip-head">
-    <div><h1><?= e(Settings::get('company_name')) ?></h1><div><?= e(__('Payslip')) ?> — <?= e($slip['period']) ?></div></div>
+    <div class="payslip-brand"><?= logo_img('payslip-logo', 'light') ?><div><h1><?= e(Settings::get('company_name')) ?></h1><div><?= e(__('Payslip')) ?> — <?= e($slip['period']) ?></div></div></div>
     <div style="text-align:end"><b><?= e(full_name($slip)) ?></b><br><?= e($slip['code']) ?><br><?= e($slip['job_title'] ?? '') ?><?= $slip['department'] ? ' · ' . e($slip['department']) : '' ?></div>
   </div>
   <dl class="dl" style="margin-bottom:18px">

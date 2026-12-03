@@ -31,6 +31,30 @@ function asset(string $path): string
     return url('/assets/' . $path) . '?v=' . $v;
 }
 
+/** Browser-tab icon, home-screen icon and theme colour, shared by every layout. */
+function brand_head(): string
+{
+    return '<link rel="icon" type="image/png" href="' . e(asset('img/favicon.png')) . '">' . "\n"
+        . '<link rel="apple-touch-icon" href="' . e(asset('img/apple-touch-icon.png')) . '">' . "\n"
+        . '<meta name="theme-color" content="#161512">';
+}
+
+/**
+ * The company logo. $on says what it sits on: 'light' (original colours), 'dark' (light lettering),
+ * or 'auto' to follow the visitor's light/dark mode.
+ */
+function logo_img(string $class = 'logo', string $on = 'auto'): string
+{
+    $img = static fn (string $file): string => '<img class="' . e($class) . '" src="' . e(asset('img/' . $file)) . '" alt="'
+        . e(Settings::get('company_name')) . '" width="560" height="421">';
+    return match ($on) {
+        'dark'  => $img('logo-light.png'),
+        'light' => $img('logo.png'),
+        default => '<picture><source srcset="' . e(asset('img/logo-light.png')) . '" media="(prefers-color-scheme: dark)">'
+            . $img('logo.png') . '</picture>',
+    };
+}
+
 /** Renders views/{name}.php inside the layout. */
 function view(string $name, array $data = [], ?string $layout = 'layout'): never
 {

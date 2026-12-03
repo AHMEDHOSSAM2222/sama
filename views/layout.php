@@ -28,16 +28,13 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
 <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 <meta name="base-url" content="<?= e(rtrim(url('/'), '/')) ?>">
 <title><?= e($title ?? '') ?> · <?= e(Settings::get('company_name')) ?></title>
-<link rel="icon" href="data:image/svg+xml,<?= rawurlencode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round"><path d="M12 11a2 2 0 0 0-2 2c0 3-.5 5.5-1.5 7.5M14 13c0 3.5-.4 6-1.2 8M6.5 7.5A7 7 0 0 1 19 12c0 1.5-.1 3-.3 4.5M8.5 4.2A9 9 0 0 1 21 12"/></svg>') ?>">
+<?= brand_head() ?>
 <link rel="stylesheet" href="<?= asset('css/app.css') ?>">
 </head>
 <body>
 <div class="app">
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="<?= e(url('/')) ?>">
-      <span class="brand-mark"><?= icon('fingerprint') ?></span>
-      <span class="brand-name"><?= e(Settings::get('company_name')) ?></span>
-    </a>
+    <a class="brand" href="<?= e(url('/')) ?>"><?= logo_img('brand-logo', 'dark') ?></a>
     <nav class="nav">
       <?php if ($staff): ?>
         <?= $nav('/', 'Dashboard', 'dashboard', true) ?>

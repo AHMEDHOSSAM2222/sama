@@ -9,6 +9,7 @@ use App\Core\Settings;
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 <title><?= e($title ?? '') ?> · <?= e(Settings::get('company_name')) ?></title>
+<?= brand_head() ?>
 <link rel="stylesheet" href="<?= asset('css/app.css') ?>">
 </head>
 <body class="guest">

@@ -20,7 +20,7 @@ use App\Services\Installer;
 $opts = getopt('', ['admin::', 'password::', 'company::', 'weekend::']);
 $admin = $opts['admin'] ?? 'admin';
 $password = $opts['password'] ?? null;
-$company = $opts['company'] ?? 'Sama HR';
+$company = $opts['company'] ?? 'Sama Alwasl';
 $weekend = $opts['weekend'] ?? '5,6';
 
 echo "Creating tables…\n";
