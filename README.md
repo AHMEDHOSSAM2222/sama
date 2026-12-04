@@ -10,6 +10,8 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Fingerprint terminals** | ZKTeco and compatible devices connect directly using the **ADMS / Cloud Server (push) protocol**. Punches arrive in real time. You can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other terminal. Employees are uploaded to terminals automatically. Remote commands: reboot, re-download punches, clear log, device info |
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
+| **Dashboard (لوحة التحكم)** | Today at a glance: head count, present, late, absent, on leave, not yet in, at work now. Charts of today's attendance, each **branch** (head count and who came in), employees per **company / bank**, **department** and **team**, and the last 7 days. Every bar opens the matching list; every chart has a table view and works in Arabic, on phones and in dark mode |
+| **Absence streaks (الانقطاع عن العمل)** | Employees absent **3 working days in a row** or more are listed on the dashboard, longest first, with the first day of the streak and their last attendance. Weekends and holidays don't count, and a day at work, on leave or on a mission ends the streak. The number of days is set in Settings → Absence alerts |
 | **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments that work normally that day |
 | **Companies and banks (الشركات والبنوك)** | The banks and companies you place staff at (for example CIB, Banque Misr), each with its own teams and employees. HR chooses every employee's company, team, branch and department on the employee page. Employees with no company are your own staff |
 | **Teams (التيمات)** | Teams inside a bank or company, for example CIB **Active** and **Inactive**, each with its own **team leader**. The team leader approves the team's requests first and sees the team under My team. A team of another company is refused on the employee page. Attendance, employees and payroll filter and export per team |
@@ -180,6 +182,7 @@ Settings let you turn off personal-device punching, limit it to office IP ranges
 * With no punches, a day is a weekend, holiday, leave, mission or absence.
 * An approved **permission** (or a mission with times) cancels the lateness or early leave that falls inside its time window.
 * A public holiday can list departments that work normally. For them the day is an ordinary working day.
+* **Absence streak (انقطاع)**: absent on N working days in a row (3 by default, Settings → Absence alerts). Weekends, holidays and today before the shift ends are skipped; a day with punches, a leave or a mission ends it. Streaks are looked up as far as 90 days back.
 
 ## Approval chain
 
@@ -264,7 +267,7 @@ Load-tested with **2,012 employees** (each with a login), **500,000 fingerprint 
 
 | | Result |
 |---|---|
-| Every page | answers in under 0.12 s (dashboard 0.12 s, monthly attendance 0.04 s, employee self-service 0.01–0.02 s) |
+| Every page | answers in under 0.15 s (dashboard with all its charts 0.15 s, monthly attendance 0.04 s, employee self-service 0.01–0.02 s). On the rare day when nobody has punched for a week (for example the terminals were unplugged) the dashboard takes about 1.2 s, because every employee's absence streak is then looked up 90 days back |
 | 200 users clicking non-stop at the same moment | about 280 pages per second, no errors, 0.7 s per page. A real user clicks every 10–30 seconds, so that is a few thousand people working at once |
 | Payroll for 2,012 employees | under 1 second, 18 MB of memory |
 | Long lists (employees, attendance, users, requests, payslips) | 100 rows per page; a page opens in under half a second on an ordinary office PC. Excel exports always contain everyone |
@@ -284,7 +287,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, absence streaks and the dashboard charts per branch, company, department and team, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 

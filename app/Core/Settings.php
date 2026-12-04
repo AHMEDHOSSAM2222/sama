@@ -11,6 +11,7 @@ final class Settings
         'currency'               => 'EGP',
         'default_shift_id'       => '',
         'allow_registration'     => '1',    // employees create their own login (employee code + national ID)
+        'absence_streak_days'    => '3',    // working days absent in a row that count as انقطاع on the dashboard
         // Payroll
         'day_divisor'            => '30',   // daily rate = monthly salary / divisor
         'overtime_rate'          => '1.5',  // overtime minute = minute rate × this

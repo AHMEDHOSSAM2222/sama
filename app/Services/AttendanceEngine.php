@@ -296,6 +296,61 @@ final class AttendanceEngine
         return $r;
     }
 
+    /**
+     * Working days absent in a row up to today (انقطاع), counted backwards from the last day.
+     * Weekends, holidays and "not in yet" today are skipped; a day at work, on leave or on a
+     * mission ends the run. "open" = the run reaches the first day given, so it may be longer.
+     * @return array{days:int, since:?string, open:bool}
+     */
+    public static function absenceStreak(array $days): array
+    {
+        $count = 0;
+        $since = null;
+        foreach (array_reverse($days, true) as $date => $d) {
+            if (in_array($d['status'], ['weekend', 'holiday', 'pending', 'upcoming'], true)) {
+                continue;
+            }
+            if ($d['status'] !== 'absent') {
+                return ['days' => $count, 'since' => $since, 'open' => false];
+            }
+            $count++;
+            $since = (string) $date;
+        }
+        // reached the first day: the streak (or a run of days off, e.g. an Eid week) may go back further
+        return ['days' => $count, 'since' => $since, 'open' => true];
+    }
+
+    /**
+     * Employees absent at least $minDays working days in a row up to today, longest first.
+     * $recent is compute() for the last few days (the dashboard already has it); only people
+     * absent the whole time are looked up further back, so this stays cheap.
+     * @return list<array{employee:array, days:int, since:?string, more:bool}> more = longer than we looked back
+     */
+    public static function absenceStreaks(array $recent, int $minDays, int $lookBackDays = 90): array
+    {
+        $out = [];
+        $further = [];
+        foreach ($recent as $id => $row) {
+            $s = self::absenceStreak($row['days']);
+            if ($s['open']) {
+                $further[] = (int) $id;
+            } elseif ($s['days'] >= $minDays) {
+                $out[$id] = ['employee' => $row['employee'], 'days' => $s['days'], 'since' => $s['since'], 'more' => false];
+            }
+        }
+        if ($further) {
+            $today = today();
+            foreach (self::computeChunked(add_days($today, -$lookBackDays), $today, ['employee_ids' => $further]) as $id => $row) {
+                $s = self::absenceStreak($row['days']);
+                if ($s['days'] >= $minDays) {
+                    $out[$id] = ['employee' => $row['employee'], 'days' => $s['days'], 'since' => $s['since'], 'more' => $s['open']];
+                }
+            }
+        }
+        uasort($out, static fn ($a, $b) => [$b['days'], $a['since']] <=> [$a['days'], $b['since']]);
+        return array_values($out);
+    }
+
     /** Totals for a list of day records (one employee). */
     public static function summarize(array $days): array
     {

@@ -201,6 +201,48 @@
     setInterval(tick, 1000);
   });
 
+  // Chart tooltips: any element with data-tip (the value) and data-tip-label (what it is)
+  if (document.querySelector('[data-tip]')) {
+    const tip = document.createElement('div');
+    tip.className = 'viz-tip';
+    tip.hidden = true;
+    tip.setAttribute('role', 'status');
+    const val = document.createElement('b');
+    const lab = document.createElement('span');
+    tip.append(val, lab);
+    document.body.append(tip);
+    const place = (x, y) => {
+      const r = tip.getBoundingClientRect();
+      let left = x + 14, top = y - r.height - 12;
+      if (left + r.width > window.innerWidth - 8) left = x - r.width - 14;
+      if (left < 8) left = 8;
+      if (top < 8) top = y + 18;
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
+    };
+    const show = (el, x, y) => {
+      val.textContent = el.dataset.tip;
+      lab.textContent = el.dataset.tipLabel || '';
+      lab.hidden = !el.dataset.tipLabel;
+      tip.hidden = false;
+      if (x === undefined) {
+        const r = el.getBoundingClientRect();
+        x = r.left + r.width / 2; y = r.top;
+      }
+      place(x, y);
+    };
+    document.addEventListener('pointermove', (ev) => {
+      const el = ev.target.closest && ev.target.closest('[data-tip]');
+      if (el) show(el, ev.clientX, ev.clientY); else tip.hidden = true;
+    });
+    document.addEventListener('focusin', (ev) => {
+      const el = ev.target.closest && ev.target.closest('[data-tip]');
+      if (el) show(el); else tip.hidden = true;
+    });
+    document.addEventListener('focusout', () => { tip.hidden = true; });
+    document.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
+  }
+
   // Dashboard live punch feed
   const feed = $('[data-live-feed]');
   if (feed) {

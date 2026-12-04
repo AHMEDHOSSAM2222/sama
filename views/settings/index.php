@@ -20,6 +20,13 @@
           <p class="hint" style="margin:0"><?= e(__('New accounts are employee accounts. To make someone HR, change their role on the Users page.')) ?></p>
         </div></div>
 
+      <div class="card"><div class="card-header"><h2><?= icon('calendar') ?> <?= e(__('Absence alerts')) ?></h2></div>
+        <div class="card-body form-grid">
+          <div class="field full"><label><?= e(__('Days absent in a row that count as an absence streak')) ?></label>
+            <input type="number" name="absence_streak_days" value="<?= e((int) $s['absence_streak_days']) ?>" min="2" max="60" step="1">
+            <span class="hint"><?= e(__('Working days only: weekends and holidays are skipped; a day at work, on leave or on a mission ends the streak. The dashboard lists these employees.')) ?></span></div>
+        </div></div>
+
       <div class="card"><div class="card-header"><h2><?= e(__('Payroll rules')) ?></h2></div>
         <div class="card-body form-grid">
           <div class="field"><label><?= e(__('Day divisor')) ?> <span class="hint"><?= e(__('daily rate = salary ÷ this')) ?></span></label><input type="number" name="day_divisor" value="<?= e($s['day_divisor']) ?>" min="1" max="31" step="1"></div>

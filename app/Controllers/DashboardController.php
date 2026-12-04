@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\DeviceService;
 
@@ -27,7 +28,7 @@ final class DashboardController
                 'present' => $counts['present']++,
                 'late' => $counts['late']++,
                 'absent' => $counts['absent']++,
-                'leave' => $counts['leave']++,
+                'leave', 'mission' => $counts['leave']++,
                 'pending' => $counts['pending']++,
                 'weekend', 'holiday' => $counts['off']++,
                 default => null,
@@ -50,11 +51,23 @@ final class DashboardController
         }
         ksort($week);
 
+        $minStreak = max(2, (int) Settings::get('absence_streak_days', '3'));
+        $streaks = AttendanceEngine::absenceStreaks($data, $minStreak);
+        $streakIds = array_map(static fn ($s) => (int) $s['employee']['id'], $streaks);
+        $lastSeen = $streakIds ? array_column(DB::all(
+            'SELECT employee_id, MAX(punch_time) AS last FROM attendance_logs WHERE employee_id IN (' . DB::in($streakIds) . ') GROUP BY employee_id',
+            $streakIds
+        ), 'last', 'employee_id') : [];
+
         view('dashboard/index', [
             'title'    => __('Dashboard'),
             'counts'   => $counts,
             'inside'   => $inside,
             'week'     => $week,
+            'groups'   => self::groups($data, $today),
+            'streaks'  => $streaks,
+            'minStreak' => $minStreak,
+            'lastSeen' => $lastSeen,
             'punches'  => $this->recentPunches(),
             'devices'  => DB::all('SELECT * FROM devices ORDER BY approved DESC, name'),
             'requests' => array_slice(\App\Services\Workflow::inbox($user)['mine'], 0, 6),
@@ -64,6 +77,75 @@ final class DashboardController
                 static fn ($e) => $e['day']['status'] === 'absent'
             )),
         ]);
+    }
+
+    /** Today's bucket for the charts: present, late, absent, leave (with missions), pending (not in yet) or off. */
+    public static function bucket(string $status): string
+    {
+        return match ($status) {
+            'present', 'late', 'absent', 'pending' => $status,
+            'leave', 'mission' => 'leave',
+            default => 'off',
+        };
+    }
+
+    /**
+     * Head count and today's attendance per branch, company / bank, department and team.
+     * Each group: label, link, total and one count per bucket(); largest first, a long tail folded into "Other".
+     */
+    public static function groups(array $data, string $today): array
+    {
+        $blank = ['total' => 0, 'present' => 0, 'late' => 0, 'absent' => 0, 'leave' => 0, 'pending' => 0, 'off' => 0];
+        $branches = array_column(branch_list(), null, 'id');
+        $out = ['all' => $blank, 'branch' => [], 'company' => [], 'department' => [], 'team' => []];
+        $add = static function (array &$into, string $key, string $label, string $href, string $bucket) use ($blank): void {
+            $into[$key] ??= ['label' => $label, 'href' => $href] + $blank;
+            $into[$key]['total']++;
+            $into[$key][$bucket]++;
+        };
+        foreach ($data as $row) {
+            $e = $row['employee'];
+            $status = $row['days'][$today]['status'] ?? 'not_hired';
+            if ($status === 'not_hired') {
+                continue;
+            }
+            $bucket = self::bucket($status);
+            $out['all']['total']++;
+            $out['all'][$bucket]++;
+            $b = $e['branch_id'] ? ($branches[$e['branch_id']] ?? null) : null;
+            $add($out['branch'], $b ? 'b' . $b['id'] : 'none', $b ? ($b['company'] ? $b['company'] . ' · ' . $b['name'] : $b['name']) : __('No branch'),
+                $b ? url('/attendance', ['branch_id' => $b['id'], 'company_id' => $b['company_id']]) : '', $bucket);
+            $add($out['company'], 'c' . (int) $e['company_id'], $e['company'] ?? __('Our own staff (no company)'),
+                url('/employees', ['company_id' => $e['company_id'] ?: 'none']), $bucket);
+            $add($out['department'], 'd' . (int) $e['department_id'], $e['department'] ?? __('No department'),
+                $e['department_id'] ? url('/employees', ['department_id' => $e['department_id']]) : '', $bucket);
+            if ($e['team_id']) {
+                $add($out['team'], 't' . $e['team_id'], ($e['company'] ? $e['company'] . ' · ' : '') . $e['team'],
+                    url('/employees', ['company_id' => $e['company_id'], 'team_id' => $e['team_id']]), $bucket);
+            }
+        }
+        foreach (['branch', 'company', 'department', 'team'] as $kind) {
+            $groups = $out[$kind];
+            $none = $groups['none'] ?? null; // "no branch" always comes last
+            unset($groups['none']);
+            uasort($groups, static fn ($a, $b) => [$b['total'], $a['label']] <=> [$a['total'], $b['label']]);
+            if (count($groups) > 8) {
+                $rest = array_slice($groups, 7, null, true);
+                $groups = array_slice($groups, 0, 7, true);
+                $other = ['label' => __('Other (:n)', [':n' => count($rest)]), 'href' => ''] + $blank;
+                foreach ($rest as $g) {
+                    foreach ($blank as $k => $_) {
+                        $other[$k] += $g[$k];
+                    }
+                }
+                $groups['other'] = $other;
+            }
+            if ($none) {
+                $groups['none'] = $none;
+            }
+            $out[$kind] = array_values($groups);
+        }
+        return $out;
     }
 
     public function live(): void

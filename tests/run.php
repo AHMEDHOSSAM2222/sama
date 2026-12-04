@@ -32,6 +32,7 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 require __DIR__ . '/support.php';
 
 use App\Core\DB;
+use App\Controllers\DashboardController;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\Cbor;
@@ -1289,6 +1290,137 @@ test('web: long lists come 100 to a page; exports and counts still cover everyon
     assert_true(substr_count($page, '/attendance/employee/') === 100 && str_contains($page, 'of 130'), 'daily attendance, first page');
     [$code, $page] = http('GET', "$base/leaves/balances?page=2", '', 'text/plain', [$hr]);
     assert_true($code === 200 && str_contains($page, 'Showing 101–'), 'leave balances, second page');
+});
+
+test('absence streak: days off, holidays and today before the shift are skipped; work, leave or a mission ends it', function () {
+    $days = static fn (array $statuses) => array_map(static fn ($st) => ['status' => $st], $statuses);
+    $streak = static fn (array $statuses) => AttendanceEngine::absenceStreak($days($statuses));
+    assert_eq(['days' => 3, 'since' => '2025-03-03', 'open' => false], $streak([
+        '2025-03-02' => 'present', '2025-03-03' => 'absent', '2025-03-04' => 'weekend', '2025-03-05' => 'absent',
+        '2025-03-06' => 'holiday', '2025-03-07' => 'absent', '2025-03-08' => 'pending',
+    ]));
+    assert_eq(['days' => 2, 'since' => '2025-03-03', 'open' => false], $streak(['2025-03-01' => 'absent', '2025-03-02' => 'leave', '2025-03-03' => 'absent', '2025-03-04' => 'absent']));
+    assert_eq(1, $streak(['2025-03-01' => 'absent', '2025-03-02' => 'mission', '2025-03-03' => 'absent'])['days'], 'a mission ends it');
+    assert_eq(['days' => 0, 'since' => null, 'open' => false], $streak(['2025-03-01' => 'absent', '2025-03-02' => 'late']));
+    assert_eq(['days' => 2, 'since' => '2025-03-01', 'open' => true], $streak(['2025-03-01' => 'absent', '2025-03-02' => 'weekend', '2025-03-03' => 'absent']), 'absent the whole time: may go back further');
+    assert_eq(['days' => 0, 'since' => null, 'open' => true], $streak(['2025-03-01' => 'holiday', '2025-03-02' => 'weekend', '2025-03-03' => 'upcoming']), 'only days off: look further back');
+    assert_eq(['days' => 2, 'since' => '2025-03-02', 'open' => false], $streak(['2025-03-01' => 'not_hired', '2025-03-02' => 'absent', '2025-03-03' => 'absent']), 'counts from the hire date');
+});
+
+test('absence streaks: listed from N working days in a row, longest first, looked up further back for those absent all week', function () use ($annual) {
+    $dept = DB::insert('departments', ['name' => 'Streaks']);
+    $today = today();
+    $mk = static fn (string $code, string $hire) => DB::insert('employees', ['code' => $code, 'first_name' => 'Streak', 'last_name' => $code, 'hire_date' => $hire, 'department_id' => $dept]);
+    $four = $mk('ST-4', add_days($today, -400));
+    $one = $mk('ST-1', add_days($today, -400));
+    $gone = $mk('ST-GONE', add_days($today, -400));
+    $onLeave = $mk('ST-LV', add_days($today, -400));
+    $new = $mk('ST-NEW', add_days($today, -10));
+    // the working days that are over, oldest first (nobody has punched yet, so they are all "absent")
+    $past = array_keys(array_filter(AttendanceEngine::compute(add_days($today, -30), $today, ['employee_id' => $four])[$four]['days'], static fn ($d) => $d['status'] === 'absent'));
+    $n = count($past);
+    assert_true($n >= 10, 'enough working days to test with');
+    $came = static function (int $e, string $date): void {
+        DB::insert('attendance_logs', ['employee_id' => $e, 'punch_time' => "$date 09:00:00", 'source' => 'manual']);
+        DB::insert('attendance_logs', ['employee_id' => $e, 'punch_time' => "$date 17:00:00", 'source' => 'manual']);
+    };
+    $came($four, $past[$n - 5]);    // then absent the last 4 working days
+    $came($one, $past[$n - 2]);     // absent only the last one
+    $came($onLeave, $past[$n - 5]); // absent, on leave, absent, absent
+    DB::insert('leave_requests', ['employee_id' => $onLeave, 'leave_type_id' => $annual, 'start_date' => $past[$n - 3], 'end_date' => $past[$n - 3], 'days' => 1, 'status' => 'approved']);
+    $newDays = array_keys(array_filter(AttendanceEngine::compute(add_days($today, -10), $today, ['employee_id' => $new])[$new]['days'], static fn ($d) => $d['status'] === 'absent'));
+
+    $recent = AttendanceEngine::compute(add_days($today, -6), $today, ['department_id' => $dept]);
+    $list = AttendanceEngine::absenceStreaks($recent, 3);
+    $got = [];
+    foreach ($list as $s) {
+        $got[(int) $s['employee']['id']] = ['days' => $s['days'], 'since' => $s['since'], 'more' => $s['more']];
+    }
+    assert_eq([$gone, $new, $four], array_keys($got), 'longest first; one day absent or broken by a leave are not listed');
+    assert_true($got[$gone]['more'] && $got[$gone]['days'] > 50, 'never came: longer than we look back');
+    assert_eq(['days' => 4, 'since' => $past[$n - 4], 'more' => false], $got[$four]);
+    assert_eq(['days' => count($newDays), 'since' => $newDays[0], 'more' => false], $got[$new], 'a new employee counts from the hire date');
+    assert_eq([$gone, $new], array_map(static fn ($s) => (int) $s['employee']['id'], AttendanceEngine::absenceStreaks($recent, 5)), 'a higher setting lists fewer');
+});
+
+test('dashboard groups: head count and today per branch, company, department and team; small groups fold into Other', function () {
+    $bank = DB::insert('companies', ['name' => 'Group Bank', 'kind' => 'bank']);
+    $office = DB::insert('branches', ['name' => 'Group Office']);
+    $bankBranch = DB::insert('branches', ['name' => 'Group Tower', 'company_id' => $bank]);
+    $team = DB::insert('teams', ['name' => 'Group Team', 'company_id' => $bank]);
+    $today = '2025-06-01';
+    $row = static fn (int $i, string $status, ?int $branch, ?int $company, ?int $dept, ?int $teamId = null) => ['employee' => [
+        'id' => $i, 'branch_id' => $branch, 'company_id' => $company, 'company' => $company ? 'Group Bank' : null,
+        'department_id' => $dept, 'department' => $dept ? sprintf('Dept %02d', $dept) : null, 'team_id' => $teamId, 'team' => $teamId ? 'Group Team' : null,
+    ], 'days' => [$today => ['status' => $status]]];
+    $data = [
+        $row(1, 'present', $office, null, 1), $row(2, 'late', $office, null, 1), $row(3, 'absent', $bankBranch, $bank, 1, $team),
+        $row(4, 'mission', null, null, 2), $row(5, 'leave', null, null, 3), $row(6, 'pending', null, null, 4),
+        $row(7, 'weekend', null, null, 5), $row(8, 'holiday', null, null, 6), $row(9, 'absent', null, $bank, 7, $team),
+        $row(10, 'present', null, null, 8), $row(11, 'present', null, null, 9), $row(12, 'present', null, null, null),
+        $row(13, 'not_hired', $office, null, 1),
+    ];
+    $g = DashboardController::groups($data, $today);
+    assert_eq(['total' => 12, 'present' => 4, 'late' => 1, 'absent' => 2, 'leave' => 2, 'pending' => 1, 'off' => 2], $g['all'], 'not hired yet is left out; mission counts with leave');
+    assert_eq(['Group Office', 'Group Bank · Group Tower', 'No branch'], array_column($g['branch'], 'label'), '"No branch" last although it is the biggest');
+    assert_eq([2, 1, 9], array_column($g['branch'], 'total'));
+    assert_eq(['present' => 1, 'late' => 1], array_intersect_key($g['branch'][0], ['present' => 1, 'late' => 1]));
+    assert_true(str_contains($g['branch'][1]['href'], "branch_id=$bankBranch") && $g['branch'][2]['href'] === '', 'bars link to the branch attendance');
+    assert_eq([['Our own staff (no company)', 10], ['Group Bank', 2]], array_map(static fn ($r) => [$r['label'], $r['total']], $g['company']));
+    assert_eq(8, count($g['department']), '10 departments: the biggest 7 and "Other"');
+    assert_eq(['Dept 01', 3], [$g['department'][0]['label'], $g['department'][0]['total']]);
+    assert_eq(['Other (3)', 3, ''], [$g['department'][7]['label'], $g['department'][7]['total'], $g['department'][7]['href']]);
+    assert_eq([['Group Bank · Group Team', 2, 2]], array_map(static fn ($r) => [$r['label'], $r['total'], $r['absent']], $g['team']));
+});
+
+test('web: the dashboard shows head counts, charts and who is on an absence streak; HR changes the number of days', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [$code, $page] = http('GET', "$base/", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    foreach (['Branches today', 'Employees by company / bank', 'Employees by department', 'Employees by team', 'Last 7 days', 'class="seg-bar"', 'id="streaks"', 'absent 3 working days in a row or more'] as $part) {
+        assert_true(str_contains($page, $part), $part);
+    }
+    // only the streak card: ST-1 is also in "Absent today"
+    $card = static fn (string $page) => substr($page, (int) strpos($page, 'id="streaks"'), (int) strpos($page, 'Last 7 days') - (int) strpos($page, 'id="streaks"'));
+    [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
+    $list = $card($page);
+    assert_true(str_contains($list, 'ST-4<') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
+
+    // Settings: send the form back as it is, with 5 days
+    [, $form] = http('GET', "$base/settings", '', 'text/plain', [$hr]);
+    $doc = new DOMDocument();
+    @$doc->loadHTML($form);
+    $fields = [];
+    foreach ((new DOMXPath($doc))->query('//form[@action="/settings"]//input | //form[@action="/settings"]//select | //form[@action="/settings"]//textarea') as $el) {
+        $name = $el->getAttribute('name');
+        $type = $el->getAttribute('type');
+        if ($name === '' || (in_array($type, ['checkbox', 'radio'], true) && !$el->hasAttribute('checked'))) {
+            continue;
+        }
+        if ($el->nodeName === 'select') {
+            $sel = (new DOMXPath($doc))->query('.//option[@selected]', $el)->item(0);
+            $fields[$name] = $sel ? $sel->getAttribute('value') : '';
+        } else {
+            $fields[$name] = $el->nodeName === 'textarea' ? $el->textContent : $el->getAttribute('value');
+        }
+    }
+    assert_eq('3', $fields['absence_streak_days'] ?? null, 'the setting is on the form');
+    $before = Settings::all();
+    $fields['absence_streak_days'] = '5';
+    [$code] = http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    Settings::flush();
+    assert_eq('5', Settings::get('absence_streak_days'));
+    $after = Settings::all();
+    unset($before['absence_streak_days'], $after['absence_streak_days']);
+    assert_eq($before, $after, 'nothing else changed');
+    [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'absent 5 working days in a row or more') && !str_contains($card($page), 'ST-4<') && str_contains($card($page), 'ST-GONE<'), 'fewer at 5 days');
+    $fields['absence_streak_days'] = '1';
+    http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
+    Settings::flush();
+    assert_eq('5', Settings::get('absence_streak_days'), 'below 2 is refused');
+    Settings::set('absence_streak_days', '3');
 });
 
 stop_server($server);

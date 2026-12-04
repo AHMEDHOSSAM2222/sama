@@ -41,6 +41,7 @@ final class SettingsController
             'day_divisor' => [1, 31], 'overtime_rate' => [0, 10], 'overtime_min_minutes' => [0, 600],
             'late_deduction_rate' => [0, 10], 'absence_deduction_rate' => [0, 10], 'min_punch_interval' => [0, 120],
             'permission_max_per_month' => [0, 31], 'permission_max_hours_month' => [0, 200],
+            'absence_streak_days' => [2, 60],
         ];
         foreach ($numbers as $key => [$min, $max]) {
             $v = input($key);
