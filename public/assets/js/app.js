@@ -47,7 +47,7 @@
           : `<div class="notif-empty">${esc(T('No notifications yet.'))}</div>`;
       } catch (_) { /* offline — try again later */ }
     };
-    setInterval(refresh, 30000);
+    setInterval(() => { if (!document.hidden) refresh(); }, 30000); // a tab in the background asks again when it comes back
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   }
 
@@ -229,6 +229,7 @@
         });
       } catch (_) { /* offline — try again next tick */ }
     };
-    setInterval(refresh, 15000);
+    setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   }
 })();

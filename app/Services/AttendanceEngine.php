@@ -115,6 +115,18 @@ final class AttendanceEngine
     }
 
     /**
+     * Same rows as compute(), a few hundred employees at a time, so a whole month for thousands
+     * of employees (payroll, Excel exports) stays well inside PHP's memory limit.
+     * @return \Generator<int,array{employee:array,days:array<string,array>}>
+     */
+    public static function computeChunked(string $from, string $to, array $filter = [], int $size = 250): \Generator
+    {
+        foreach (array_chunk(array_keys(self::employees($filter)), $size) as $ids) {
+            yield from self::compute($from, $to, ['employee_ids' => $ids] + $filter);
+        }
+    }
+
+    /**
      * @return array<int,array{employee:array,days:array<string,array>}>
      */
     public static function compute(string $from, string $to, array $filter = []): array

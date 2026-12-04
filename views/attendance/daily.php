@@ -49,6 +49,7 @@ $total = array_sum($counts);
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= pager($pager) ?>
   <?php endif; ?>
 </div>
 

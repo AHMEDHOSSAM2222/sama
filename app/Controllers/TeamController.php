@@ -52,6 +52,10 @@ final class TeamController
         $ids = $this->members();
         $month = valid_month(input('month')) ? (string) input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
+        $pager = null;
+        if (!input('export')) { // a big team: work out just the page shown
+            [$ids, $pager] = paginate(array_keys(AttendanceEngine::employees(['employee_ids' => $ids])));
+        }
         $rows = [];
         foreach (AttendanceEngine::compute($from, $to, ['employee_ids' => $ids]) as $row) {
             $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
@@ -70,6 +74,7 @@ final class TeamController
             'month' => $month,
             'dates' => date_range($from, $to),
             'rows' => $rows,
+            'pager' => $pager,
         ]);
     }
 

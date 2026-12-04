@@ -34,6 +34,7 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= $pager ? pager($pager) : '' ?>
   <?php endif; ?>
 </div>
 

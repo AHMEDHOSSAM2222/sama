@@ -40,32 +40,48 @@ final class LeaveService
     public static function balances(int $employeeId, int $year): array
     {
         $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
+        return self::balancesFor([$employeeId => $hire], $year)[$employeeId];
+    }
+
+    /**
+     * Balances of many employees with two queries in all (the balances page lists everyone).
+     * @param array<int, ?string> $hireDates employee id => hire date
+     * @return array<int, list<array>> employee id => what balances() returns
+     */
+    public static function balancesFor(array $hireDates, int $year): array
+    {
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         $usage = [];
-        $rows = DB::all(
-            "SELECT leave_type_id, status, SUM(days) AS days FROM leave_requests
-              WHERE employee_id = ? AND YEAR(start_date) = ? AND status IN ('approved','pending')
-              GROUP BY leave_type_id, status",
-            [$employeeId, $year]
-        );
-        foreach ($rows as $r) {
-            $usage[(int) $r['leave_type_id']][$r['status']] = (float) $r['days'];
+        if ($hireDates) {
+            $ids = array_keys($hireDates);
+            $rows = DB::all(
+                "SELECT employee_id, leave_type_id, status, SUM(days) AS days FROM leave_requests
+                  WHERE employee_id IN (" . DB::in($ids) . ") AND start_date BETWEEN ? AND ? AND status IN ('approved','pending')
+                  GROUP BY employee_id, leave_type_id, status",
+                [...$ids, "$year-01-01", "$year-12-31"]
+            );
+            foreach ($rows as $r) {
+                $usage[(int) $r['employee_id']][(int) $r['leave_type_id']][$r['status']] = (float) $r['days'];
+            }
         }
+        $today = today();
         $out = [];
-        foreach ($types as $t) {
-            $entitled = $t['days_per_year'] === null ? null : (float) $t['days_per_year'];
-            $used = $usage[(int) $t['id']]['approved'] ?? 0.0;
-            $pending = $usage[(int) $t['id']]['pending'] ?? 0.0;
-            $from = self::availableFrom($hire, (int) $t['waiting_months']);
-            $out[] = [
-                'type' => $t,
-                'entitled' => $entitled,
-                'used' => $used,
-                'pending' => $pending,
-                'remaining' => $entitled === null ? null : $entitled - $used - $pending,
-                'available_from' => $from,
-                'locked' => $from !== null && $from > today(),
-            ];
+        foreach ($hireDates as $employeeId => $hire) {
+            foreach ($types as $t) {
+                $entitled = $t['days_per_year'] === null ? null : (float) $t['days_per_year'];
+                $used = $usage[$employeeId][(int) $t['id']]['approved'] ?? 0.0;
+                $pending = $usage[$employeeId][(int) $t['id']]['pending'] ?? 0.0;
+                $from = self::availableFrom($hire, (int) $t['waiting_months']);
+                $out[$employeeId][] = [
+                    'type' => $t,
+                    'entitled' => $entitled,
+                    'used' => $used,
+                    'pending' => $pending,
+                    'remaining' => $entitled === null ? null : $entitled - $used - $pending,
+                    'available_from' => $from,
+                    'locked' => $from !== null && $from > $today,
+                ];
+            }
         }
         return $out;
     }

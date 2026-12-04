@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Core\Auth;
+use App\Core\DB;
 use App\Services\LeaveService;
 use App\Services\Workflow;
 
@@ -20,11 +21,18 @@ final class ApprovalController
             $ids = array_values(array_unique(array_map(static fn ($r) => (int) $r['request_id'], array_filter($all, static fn ($r) => $r['request_type'] === $type))));
             $steps[$type] = Workflow::steps($type, $ids);
         }
-        $balances = [];
+        // leave balance of each requester, for the year of their (first listed) leave, in two queries per year
+        $years = [];
         foreach ($all as $r) {
-            if ($r['request_type'] === 'leave' && !isset($balances[$r['employee_id']])) {
-                $balances[$r['employee_id']] = LeaveService::balances((int) $r['employee_id'], (int) substr($r['request']['start_date'], 0, 4));
+            if ($r['request_type'] === 'leave' && !isset($years[$r['employee_id']])) {
+                $years[(int) $r['employee_id']] = (int) substr($r['request']['start_date'], 0, 4);
             }
+        }
+        $hire = $years ? array_column(DB::all('SELECT id, hire_date FROM employees WHERE id IN (' . DB::in(array_keys($years)) . ')', array_keys($years)), 'hire_date', 'id') : [];
+        $balances = [];
+        foreach (array_unique($years) as $year) {
+            $ids = array_keys(array_filter($years, static fn ($y) => $y === $year));
+            $balances += LeaveService::balancesFor(array_intersect_key($hire, array_flip($ids)), $year);
         }
         view('approvals/index', [
             'title' => __('Approvals'),

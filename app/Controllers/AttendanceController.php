@@ -34,10 +34,12 @@ final class AttendanceController
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
                 ], $rows));
         }
+        [$rows, $pager] = paginate($rows);
         view('attendance/daily', [
             'title' => __('Attendance'),
             'date' => $date,
             'rows' => $rows,
+            'pager' => $pager,
             'counts' => $counts,
             'filters' => ['department_id' => $dept] + $org + ['status' => $status],
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
@@ -69,23 +71,27 @@ final class AttendanceController
         if ($unmatched) {
             $where[] = 'a.employee_id IS NULL';
         }
+        $whereSql = implode(' AND ', $where);
+        $export = (bool) input('export');
+        $pager = $export ? null : page_info((int) DB::val("SELECT COUNT(*) FROM attendance_logs a WHERE $whereSql", $params));
         $logs = DB::all(
             'SELECT a.*, e.code, e.first_name, e.last_name, d.name AS device_name, u.username AS created_by_name
                FROM attendance_logs a
                LEFT JOIN employees e ON e.id = a.employee_id
                LEFT JOIN devices d ON d.id = a.device_id
                LEFT JOIN users u ON u.id = a.created_by
-              WHERE ' . implode(' AND ', $where) . '
-              ORDER BY a.punch_time DESC, a.id DESC LIMIT 2000',
+              WHERE ' . $whereSql . '
+              ORDER BY a.punch_time DESC, a.id DESC ' . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
             $params
         );
-        if (input('export')) {
+        if ($export) {
             excel_download("punches-$from-$to.xlsx", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
                 array_map(static fn ($l) => [$l['punch_time'], $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
         }
         view('attendance/logs', [
             'title' => __('Punch log'),
             'logs' => $logs,
+            'pager' => $pager,
             'filters' => compact('from', 'to', 'source') + ['employee_id' => $emp, 'unmatched' => $unmatched],
             'employees' => DB::all('SELECT id, code, first_name, last_name FROM employees ORDER BY first_name'),
         ]);
@@ -130,9 +136,15 @@ final class AttendanceController
         $dept = input_int('department_id');
         $org = org_filter();
         [$from, $to] = month_bounds($month);
+        $filter = ['department_id' => $dept] + $org;
+        $pager = null;
+        if (!input('export')) {
+            [$pageIds, $pager] = paginate(array_keys(AttendanceEngine::employees($filter)));
+            $filter['employee_ids'] = $pageIds;
+        }
         $rows = [];
-        foreach (AttendanceEngine::compute($from, $to, ['department_id' => $dept] + $org) as $row) {
-            $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
+        foreach (AttendanceEngine::computeChunked($from, $to, $filter) as $row) { // the export keeps only the totals
+            $rows[] = ['employee' => $row['employee'], 'days' => $pager ? $row['days'] : [], 'total' => AttendanceEngine::summarize($row['days'])];
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
@@ -149,6 +161,7 @@ final class AttendanceController
             'month' => $month,
             'dates' => date_range($from, $to),
             'rows' => $rows,
+            'pager' => $pager,
             'filters' => ['department_id' => $dept] + $org,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
             'companies' => company_list(),

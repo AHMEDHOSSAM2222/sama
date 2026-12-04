@@ -16,4 +16,4 @@
     </tr>
   <?php endforeach; ?>
   </tbody>
-</table></div></div>
+</table></div><?= pager($pager) ?></div>

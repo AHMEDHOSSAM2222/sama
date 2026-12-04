@@ -58,6 +58,8 @@ final class PayrollController
         foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'gross_pay', 'total_deductions', 'net_pay'] as $k) {
             $totals[$k] = array_sum(array_map('floatval', array_column($slips, $k)));
         }
+        $count = count($slips);
+        [$slips, $pager] = paginate($slips); // totals above are for everyone
         $people = DB::one(
             // The person's name when the login belongs to an employee, else the username
             "SELECT COALESCE(TRIM(CONCAT(se.first_name, ' ', se.last_name)), s.username) AS submitted_by_name,
@@ -69,7 +71,7 @@ final class PayrollController
             [$run['id']]
         );
         view('payroll/show', [
-            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals,
+            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals, 'pager' => $pager, 'count' => $count,
             'companies' => company_list(), 'branches' => branch_list(), 'filter' => $filter,
             'canPrepare' => Auth::can(self::PREPARE, $user),
             'canApprove' => Auth::can(self::APPROVE, $user),

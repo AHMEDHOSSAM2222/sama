@@ -179,6 +179,12 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .btn-danger:hover { background: var(--danger-soft); }
 .btn-ghost { border-color: transparent; background: transparent; }
 .btn-sm { padding: 4px 10px; font-size: 13px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.pager-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pager .btn-sm { min-width: 34px; justify-content: center; }
+.pager [aria-disabled="true"] { opacity: .45; pointer-events: none; }
+.pager-current { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #1a1a1a); font-weight: 700; }
+.pager-gap { color: var(--muted); padding: 0 2px; }
 .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--primary-strong); font: inherit; cursor: pointer; }
 .link-btn.danger { color: var(--danger); }

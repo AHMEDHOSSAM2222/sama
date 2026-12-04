@@ -17,7 +17,8 @@ final class DashboardController
             redirect(home_path($user));
         }
         $today = today();
-        $data = AttendanceEngine::compute($today, $today);
+        $from = add_days($today, -6);
+        $data = AttendanceEngine::compute($from, $today); // one pass for today's cards and the 7-day chart
         $counts = ['total' => count($data), 'present' => 0, 'late' => 0, 'absent' => 0, 'leave' => 0, 'pending' => 0, 'off' => 0];
         $inside = 0;
         foreach ($data as $row) {
@@ -35,9 +36,8 @@ final class DashboardController
         }
 
         // Last 7 days attendance rate
-        $from = add_days($today, -6);
         $week = [];
-        foreach (AttendanceEngine::compute($from, $today) as $row) {
+        foreach ($data as $row) {
             foreach ($row['days'] as $date => $d) {
                 $week[$date] ??= ['present' => 0, 'late' => 0, 'absent' => 0, 'scheduled' => 0];
                 if (!$d['offday'] && !in_array($d['status'], ['not_hired', 'upcoming'], true)) {

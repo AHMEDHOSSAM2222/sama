@@ -43,7 +43,7 @@ final class PayrollService
     public static function calculate(int $runId, string $period): void
     {
         [$from, $to] = month_bounds($period);
-        $data = AttendanceEngine::compute($from, $to, ['include_inactive' => true]);
+        $data = AttendanceEngine::computeChunked($from, $to, ['include_inactive' => true]);
 
         // Keep manual adjustments when recalculating.
         $adjust = [];

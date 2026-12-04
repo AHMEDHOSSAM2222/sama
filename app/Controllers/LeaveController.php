@@ -20,19 +20,21 @@ final class LeaveController
             $where = 'lr.status = ?';
             $params[] = $status;
         }
+        $pager = page_info((int) DB::val("SELECT COUNT(*) FROM leave_requests lr WHERE $where", $params));
         $requests = DB::all(
                 "SELECT lr.*, e.code, e.first_name, e.last_name, lt.name AS type_name, lt.color, lt.paid, u.username AS reviewer
                    FROM leave_requests lr
                    JOIN employees e ON e.id = lr.employee_id
                    JOIN leave_types lt ON lt.id = lr.leave_type_id
                    LEFT JOIN users u ON u.id = lr.reviewed_by
-                  WHERE $where ORDER BY lr.start_date DESC LIMIT 500",
+                  WHERE $where ORDER BY lr.start_date DESC, lr.id DESC LIMIT {$pager['per']} OFFSET {$pager['offset']}",
             $params
         );
         view('leaves/index', [
             'title' => __('Leave requests'),
             'status' => $status,
             'requests' => $requests,
+            'pager' => $pager,
             'steps' => Workflow::steps('leave', array_map('intval', array_column($requests, 'id'))),
             'counts' => array_column(DB::all('SELECT status, COUNT(*) AS n FROM leave_requests GROUP BY status'), 'n', 'status'),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
@@ -104,11 +106,13 @@ final class LeaveController
         Auth::requirePermission('requests');
         $year = (int) (input_int('year') ?? date('Y'));
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
+        [$employees, $pager] = paginate(DB::all("SELECT id, code, first_name, last_name, hire_date FROM employees WHERE status = 'active' ORDER BY first_name, last_name"));
+        $balances = LeaveService::balancesFor(array_column($employees, 'hire_date', 'id'), $year);
         $rows = [];
-        foreach (DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name") as $e) {
-            $rows[] = ['employee' => $e, 'balances' => LeaveService::balances((int) $e['id'], $year)];
+        foreach ($employees as $e) {
+            $rows[] = ['employee' => $e, 'balances' => $balances[(int) $e['id']]];
         }
-        view('leaves/balances', ['title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows]);
+        view('leaves/balances', ['title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows, 'pager' => $pager]);
     }
 
     public function types(): void

@@ -256,7 +256,20 @@ net          = gross − deductions
 
 All the multipliers can be changed in **Settings**. Recalculating a draft payroll keeps your manual bonuses and deductions.
 
-Approval: **HR** runs the month (draft), adjusts bonuses and deductions, and clicks **Send to Finance**. While Finance reviews it the payroll is locked, and HR can **Take back** to change it. **Finance** (users with the role *Finance* on the Users page) gets a notification and a badge, then clicks **Approve payroll** or **Return to HR** with a note. After approval the payroll is locked and employees can see their payslips. If there is no Finance user, an admin approves. Turn off *Finance approves the payroll* in **Settings** to let HR finalize directly.
+Approval: **HR** runs the month (draft), adjusts bonuses and deductions, and clicks **Send to Finance**. While Finance reviews it the payroll is locked, and HR can **Take back** to change it. **Finance** (users given the page *Approve payroll* on the Users page; the Finance role has it) gets a notification and a badge, then clicks **Approve payroll** or **Return to HR** with a note. After approval the payroll is locked and employees can see their payslips. If there is no Finance user, an admin approves. Turn off *Finance approves the payroll* in **Settings** to let HR finalize directly.
+
+## Size and speed
+
+Load-tested with **2,012 employees** (each with a login), **500,000 fingerprint punches** (six months), 300 requests waiting for approval, on a 4-core server:
+
+| | Result |
+|---|---|
+| Every page | answers in under 0.12 s (dashboard 0.12 s, monthly attendance 0.04 s, employee self-service 0.01–0.02 s) |
+| 200 users clicking non-stop at the same moment | about 280 pages per second, no errors, 0.7 s per page. A real user clicks every 10–30 seconds, so that is a few thousand people working at once |
+| Payroll for 2,012 employees | under 1 second, 18 MB of memory |
+| Long lists (employees, attendance, users, requests, payslips) | 100 rows per page; a page opens in under half a second on an ordinary office PC. Excel exports always contain everyone |
+
+For a large company: in XAMPP's `my.ini` raise `innodb_buffer_pool_size` (XAMPP ships with 16M) to `512M`–`1G`, and keep PHP's `memory_limit` at `256M` or more.
 
 ## Tests
 

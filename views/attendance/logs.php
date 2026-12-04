@@ -38,6 +38,7 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= pager($pager) ?>
   <?php endif; ?>
 </div>
 <?= render('attendance/_punch_dialog', ['employees' => $employees, 'selected' => $filters['employee_id']]) ?>

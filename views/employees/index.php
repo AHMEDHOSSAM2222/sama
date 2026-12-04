@@ -48,5 +48,6 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= pager($pager) ?>
   <?php endif; ?>
 </div>

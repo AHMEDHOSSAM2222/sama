@@ -63,7 +63,7 @@ $base = '/payroll/' . $run['id'];
 <?php endif; ?>
 
 <div class="stats">
-  <div class="stat"><div class="stat-label"><?= e(__('Employees')) ?></div><div class="stat-value"><?= count($slips) ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(__('Employees')) ?></div><div class="stat-value"><?= (int) $count ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Base + allowances')) ?></div><div class="stat-value" style="font-size:20px"><?= e(money($totals['earned_base'] + $totals['allowances'], false)) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Overtime & bonus')) ?></div><div class="stat-value" style="font-size:20px;color:var(--ok)">+<?= e(money($totals['overtime_pay'] + $totals['bonus'], false)) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Deductions')) ?></div><div class="stat-value" style="font-size:20px;color:var(--danger)">−<?= e(money($totals['total_deductions'], false)) ?></div></div>
@@ -102,7 +102,7 @@ $base = '/payroll/' . $run['id'];
   <tfoot><tr><td><?= e(__('Total')) ?></td><td class="right num"><?= e(money($totals['earned_base'], false)) ?></td><td class="right num"><?= e(money($totals['allowances'], false)) ?></td><td></td>
     <td class="right num"><?= e(money($totals['overtime_pay'], false)) ?></td><td class="right num"><?= e(money($totals['bonus'], false)) ?></td><td colspan="4" class="right num">−<?= e(money($totals['total_deductions'], false)) ?></td>
     <td class="right num"><?= e(money($totals['net_pay'], false)) ?></td><td></td></tr></tfoot>
-</table></div></div>
+</table></div><?= pager($pager) ?></div>
 
 <dialog id="adjust-dialog">
   <form method="post" action="">

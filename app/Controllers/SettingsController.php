@@ -167,13 +167,15 @@ final class SettingsController
             $where[] = "(u.username LIKE ? OR CONCAT(e.first_name, ' ', e.last_name) LIKE ? OR e.code = ?)";
             array_push($params, "%$q%", "%$q%", $q);
         }
+        [$users, $pager] = paginate(DB::all(
+            'SELECT u.*, e.first_name, e.last_name, e.code FROM users u LEFT JOIN employees e ON e.id = u.employee_id
+              WHERE ' . implode(' AND ', $where) . ' ORDER BY u.role, u.username',
+            $params
+        ));
         view('settings/users', [
             'title' => __('Users and permissions'),
-            'users' => DB::all(
-                'SELECT u.*, e.first_name, e.last_name, e.code FROM users u LEFT JOIN employees e ON e.id = u.employee_id
-                  WHERE ' . implode(' AND ', $where) . ' ORDER BY u.role, u.username',
-                $params
-            ),
+            'users' => $users,
+            'pager' => $pager,
             'role' => $role,
             'q' => $q,
             'employees' => DB::all('SELECT e.id, e.code, e.first_name, e.last_name FROM employees e LEFT JOIN users u ON u.employee_id = e.id WHERE u.id IS NULL ORDER BY e.first_name'),

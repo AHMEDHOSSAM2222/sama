@@ -1230,5 +1230,66 @@ test('web: HR puts an employee in a bank team at our office; another bank\'s tea
     assert_eq($other, (int) DB::val('SELECT company_id FROM employees WHERE id = ?', [$emp]));
 });
 
+test('lists in pages: the page number is clamped and the page links keep the filters', function () {
+    $_GET = ['q' => 'ahmed', 'company_id' => '2', 'page' => '3'];
+    [$rows, $p] = paginate(range(1, 250));
+    assert_eq([201, 250, 3, 3, 250, 201, 250], [$rows[0], $rows[count($rows) - 1], $p['page'], $p['pages'], $p['total'], $p['from'], $p['to']]);
+    $html = pager($p);
+    assert_true(str_contains($html, 'href="?q=ahmed&amp;company_id=2&amp;page=2"') && str_contains($html, 'aria-current="page">3<'), 'links keep the filters');
+    assert_true(str_contains($html, 'Showing 201–250 of 250'), 'range text');
+    $_GET = ['page' => '99'];
+    assert_eq(3, paginate(range(1, 250))[1]['page'], 'past the end → last page');
+    $_GET = ['page' => 'x'];
+    assert_eq(1, paginate(range(1, 250))[1]['page'], 'not a number → first page');
+    $_GET = [];
+    [$rows, $p] = paginate([]);
+    assert_eq([[], 1, 0], [$rows, $p['pages'], $p['from']]);
+    assert_eq('', pager($p), 'no links when everything fits');
+});
+
+test('leave balances of many employees at once match one by one', function () {
+    foreach (DB::all('SELECT DISTINCT YEAR(start_date) AS y FROM leave_requests') as ['y' => $year]) {
+        $hire = array_column(DB::all('SELECT id, hire_date FROM employees'), 'hire_date', 'id');
+        $many = LeaveService::balancesFor($hire, (int) $year);
+        foreach (array_keys($hire) as $id) {
+            assert_eq(LeaveService::balances((int) $id, (int) $year), $many[$id], "employee $id, $year");
+        }
+    }
+});
+
+test('attendance worked out a few employees at a time equals all at once (payroll and exports use it)', function () {
+    $all = AttendanceEngine::compute('2025-03-01', '2025-03-31', ['include_inactive' => true]);
+    $chunked = iterator_to_array(AttendanceEngine::computeChunked('2025-03-01', '2025-03-31', ['include_inactive' => true], 3));
+    assert_true(count($all) > 3, 'more than one chunk');
+    assert_eq($all, $chunked);
+});
+
+test('web: long lists come 100 to a page; exports and counts still cover everyone', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $dept = DB::insert('departments', ['name' => 'Paging']);
+    for ($i = 1; $i <= 130; $i++) {
+        DB::insert('employees', ['code' => sprintf('PG-%03d', $i), 'first_name' => 'Paged', 'last_name' => sprintf('%03d', $i), 'department_id' => $dept, 'hire_date' => '2024-01-01']);
+    }
+    [$code, $page] = http('GET', "$base/employees?department_id=$dept", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && substr_count($page, 'PG-') === 100, 'first page: 100 rows');
+    assert_true(str_contains($page, 'Showing 1–100 of 130') && str_contains($page, "href=\"?department_id=$dept&amp;page=2\""), 'page links');
+    [, $page] = http('GET', "$base/employees?department_id=$dept&page=2", '', 'text/plain', [$hr]);
+    assert_true(substr_count($page, 'PG-') === 30 && str_contains($page, 'PG-130') && !str_contains($page, 'PG-100<'), 'second page: the last 30');
+
+    [$code, $xlsx] = http('GET', "$base/employees?department_id=$dept&export=xlsx", '', 'text/plain', [$hr]);
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    file_put_contents($file, $xlsx);
+    $rows = Xlsx::read($file, 'employees.xlsx');
+    unlink($file);
+    assert_eq(131, count($rows), 'the export has everyone (+ header)');
+
+    [, $page] = http('GET', "$base/attendance/monthly?department_id=$dept&page=2", '', 'text/plain', [$hr]);
+    assert_eq(30, substr_count($page, '/attendance/employee/'), 'monthly attendance, second page');
+    [, $page] = http('GET', "$base/attendance?department_id=$dept", '', 'text/plain', [$hr]);
+    assert_true(substr_count($page, '/attendance/employee/') === 100 && str_contains($page, 'of 130'), 'daily attendance, first page');
+    [$code, $page] = http('GET', "$base/leaves/balances?page=2", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($page, 'Showing 101–'), 'leave balances, second page');
+});
+
 stop_server($server);
 finish();

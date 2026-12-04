@@ -15,10 +15,11 @@ final class RequestController
     {
         Auth::requirePermission('requests');
         [$status, $month, $where, $params] = $this->filters('r.permission_date');
+        $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM permission_requests r WHERE $where", $params));
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
                FROM permission_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
-              WHERE $where ORDER BY r.permission_date DESC, r.from_time DESC LIMIT 1000",
+              WHERE $where ORDER BY r.permission_date DESC, r.from_time DESC, r.id DESC " . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
             $params
         );
         if (input('export')) {
@@ -29,6 +30,7 @@ final class RequestController
         view('requests/permissions', [
             'title' => __('Permissions'),
             'rows' => $rows,
+            'pager' => $pager,
             'steps' => Workflow::steps('permission', array_map('intval', array_column($rows, 'id'))),
             'filters' => ['status' => $status, 'month' => $month],
             'employees' => $this->employees(),
@@ -54,10 +56,11 @@ final class RequestController
     {
         Auth::requirePermission('requests');
         [$status, $month, $where, $params] = $this->filters('r.start_date');
+        $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM missions r WHERE $where", $params));
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
                FROM missions r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
-              WHERE $where ORDER BY r.start_date DESC LIMIT 1000",
+              WHERE $where ORDER BY r.start_date DESC, r.id DESC " . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
             $params
         );
         if (input('export')) {
@@ -69,6 +72,7 @@ final class RequestController
         view('requests/missions', [
             'title' => __('Missions'),
             'rows' => $rows,
+            'pager' => $pager,
             'steps' => Workflow::steps('mission', array_map('intval', array_column($rows, 'id'))),
             'filters' => ['status' => $status, 'month' => $month],
             'employees' => $this->employees(),

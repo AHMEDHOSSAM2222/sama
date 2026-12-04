@@ -47,7 +47,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
     </tr>
   <?php endforeach; ?>
   </tbody>
-</table></div></div>
+</table></div><?= pager($pager) ?></div>
 <dialog id="user-dialog" class="dialog-wide">
   <form method="post" action="<?= e(url('/users')) ?>">
     <?= csrf_field() ?>

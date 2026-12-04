@@ -448,6 +448,63 @@ function source_label(string $source): string
     ][$source] ?? $source);
 }
 
+/**
+ * Which page of a list of $total rows to show (?page=), for pager() and SQL LIMIT/OFFSET.
+ * @return array{page:int,pages:int,total:int,from:int,to:int,offset:int,per:int}
+ */
+function page_info(int $total, int $perPage = 100): array
+{
+    $pages = max(1, (int) ceil($total / $perPage));
+    $page = min($pages, max(1, input_int('page') ?? 1));
+    $offset = ($page - 1) * $perPage;
+    return ['page' => $page, 'pages' => $pages, 'total' => $total, 'from' => $total ? $offset + 1 : 0,
+            'to' => min($total, $offset + $perPage), 'offset' => $offset, 'per' => $perPage];
+}
+
+/**
+ * One page of a long list, so pages stay quick in the browser with thousands of employees.
+ * Exports and counts should use the full list.
+ * @return array{0: list<mixed>, 1: array} the page's rows and page_info()
+ */
+function paginate(array $rows, int $perPage = 100): array
+{
+    $p = page_info(count($rows), $perPage);
+    return [array_slice(array_values($rows), $p['offset'], $perPage), $p];
+}
+
+/** Page links under a paginated table; they keep the current filters. Empty when everything fits on one page. */
+function pager(array $p): string
+{
+    if ($p['pages'] <= 1) {
+        return '';
+    }
+    $query = array_filter($_GET, static fn ($v) => is_string($v) && $v !== '');
+    unset($query['page']);
+    $href = static fn (int $n) => e('?' . http_build_query($query + ['page' => $n]));
+    $shown = array_unique(array_filter([1, $p['page'] - 2, $p['page'] - 1, $p['page'], $p['page'] + 1, $p['page'] + 2, $p['pages']], static fn ($n) => $n >= 1 && $n <= $p['pages']));
+    sort($shown);
+    $links = [];
+    $links[] = $p['page'] > 1
+        ? '<a class="btn btn-sm" rel="prev" href="' . $href($p['page'] - 1) . '">' . e(__('Previous')) . '</a>'
+        : '<span class="btn btn-sm" aria-disabled="true">' . e(__('Previous')) . '</span>';
+    $last = 0;
+    foreach ($shown as $n) {
+        if ($n > $last + 1) {
+            $links[] = '<span class="pager-gap">…</span>';
+        }
+        $links[] = $n === $p['page']
+            ? '<span class="btn btn-sm pager-current" aria-current="page">' . $n . '</span>'
+            : '<a class="btn btn-sm" href="' . $href($n) . '">' . $n . '</a>';
+        $last = $n;
+    }
+    $links[] = $p['page'] < $p['pages']
+        ? '<a class="btn btn-sm" rel="next" href="' . $href($p['page'] + 1) . '">' . e(__('Next')) . '</a>'
+        : '<span class="btn btn-sm" aria-disabled="true">' . e(__('Next')) . '</span>';
+    return '<nav class="pager" aria-label="' . e(__('Pages')) . '"><span class="muted">'
+        . e(__('Showing :from–:to of :total', [':from' => number_format($p['from']), ':to' => number_format($p['to']), ':total' => number_format($p['total'])]))
+        . '</span><span class="pager-links">' . implode('', $links) . '</span></nav>';
+}
+
 function selected(mixed $a, mixed $b): string
 {
     return (string) $a === (string) $b ? ' selected' : '';

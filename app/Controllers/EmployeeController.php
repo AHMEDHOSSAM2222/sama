@@ -65,9 +65,11 @@ final class EmployeeController
                 array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
                     $e['department'], $e['company'], $e['team'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
         }
+        [$employees, $pager] = paginate($employees);
         view('employees/index', [
             'title' => __('Employees'),
             'employees' => $employees,
+            'pager' => $pager,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
             'companies' => company_list(),
             'branches' => branch_list(),

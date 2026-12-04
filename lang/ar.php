@@ -995,4 +995,10 @@ return [
     'role default' => 'حسب الدور',
     'self-service only' => 'صفحاته الشخصية بس',
     'the office where they work' => 'المكتب اللي بيشتغل فيه',
+
+    // Long lists in pages
+    'Previous' => 'السابق',
+    'Next' => 'التالي',
+    'Pages' => 'الصفحات',
+    'Showing :from–:to of :total' => 'عرض :from–:to من :total',
 ];

@@ -27,6 +27,7 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= $pager ? pager($pager) : '' ?>
 </div>
 
 <div class="card">
@@ -49,4 +50,5 @@
     <?php endforeach; ?>
     </tbody>
   </table></div>
+  <?= $pager ? pager($pager) : '' ?>
 </div>
