@@ -11,7 +11,7 @@ final class AttendanceController
 {
     public function daily(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         $date = valid_date(input('date')) ? input('date') : today();
         $dept = input_int('department_id');
         $org = org_filter();
@@ -27,9 +27,9 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Company / bank', 'Branch', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
+                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['branch'], $r['employee']['shift']['label'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], $r['employee']['shift']['label'],
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
                 ], $rows));
@@ -49,7 +49,7 @@ final class AttendanceController
 
     public function logs(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         $from = valid_date(input('from')) ? input('from') : add_days(today(), -6);
         $to = valid_date(input('to')) ? input('to') : today();
         $emp = input_int('employee_id');
@@ -93,7 +93,7 @@ final class AttendanceController
 
     public function storeLog(): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('attendance');
         $emp = DB::one('SELECT id FROM employees WHERE id = ?', [input_int('employee_id')]);
         $date = (string) input('date', '');
         $time = (string) input('time', '');
@@ -117,7 +117,7 @@ final class AttendanceController
 
     public function deleteLog(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         DB::run('DELETE FROM attendance_logs WHERE id = ?', [(int) $id]);
         flash('success', __('Punch deleted.'));
         back('/attendance/logs');
@@ -125,7 +125,7 @@ final class AttendanceController
 
     public function monthly(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         $dept = input_int('department_id');
         $org = org_filter();
@@ -136,9 +136,9 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Company / bank', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['branch'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
                     $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
                     round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
@@ -158,7 +158,7 @@ final class AttendanceController
 
     public function employee(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
         $data = AttendanceEngine::compute($from, $to, ['employee_id' => (int) $id]);

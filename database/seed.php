@@ -38,7 +38,7 @@ if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
         exit("Employees already exist. Use --force to wipe them and reseed.\n");
     }
     DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches', 'companies'] as $t) {
+    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches', 'teams', 'companies'] as $t) {
         DB::pdo()->exec("TRUNCATE TABLE `$t`");
     }
     DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
@@ -53,28 +53,38 @@ if ((int) DB::val('SELECT COUNT(*) FROM users') === 0) {
     echo "Admin: admin / admin123\n";
 }
 
-// Departments
+// Departments: all of them are at the head office in Cairo; staff in Assiut and Alexandria belong to them too
 $dept = [];
 foreach (['Engineering', 'Human Resources', 'Sales', 'Operations', 'Finance'] as $name) {
     $dept[$name] = DB::insert('departments', ['name' => $name]);
 }
 
-// Client banks and companies, each with its branches. Our own staff work at the head office (no company).
+// Client banks and companies we place staff with. Our own staff have no company.
 $company = [];
 foreach ([['CIB', 'bank', 'Hesham Fouad', '0224700000'], ['Banque Misr', 'bank', 'Amira Lotfy', '0223900000'], ['Delta Insurance', 'company', 'Tamer Nabil', '0225800000']] as [$name, $kind, $contact, $phone]) {
     $company[$name] = DB::insert('companies', ['name' => $name, 'kind' => $kind, 'contact_name' => $contact, 'phone' => $phone]);
 }
+// Our three offices; bank staff work in them too
 $branch = [];
 foreach ([
-    'Head office' => [null, 'Nasr City, Cairo', '0222600000'],
-    'Alexandria' => ['CIB', 'Smouha, Alexandria', '0334200000'],
-    'Smart Village' => ['CIB', 'Smart Village, Giza', '0235350000'],
-    'Downtown' => ['Banque Misr', 'Mohamed Farid St, Cairo', '0223910000'],
-] as $name => [$owner, $address, $phone]) {
-    $branch[$name] = DB::insert('branches', ['company_id' => $owner ? $company[$owner] : null, 'name' => $name, 'address' => $address, 'phone' => $phone]);
+    'Cairo' => ['Nasr City, Cairo (head office)', '0222600000'],
+    'Assiut' => ['El Gomhoreya St, Assiut', '0882300000'],
+    'Alexandria' => ['Smouha, Alexandria', '0334200000'],
+] as $name => [$address, $phone]) {
+    $branch[$name] = DB::insert('branches', ['company_id' => null, 'name' => $name, 'address' => $address, 'phone' => $phone]);
 }
-// Sales staff work at CIB Alexandria, operations staff at Banque Misr Downtown, everyone else at our head office
-$placement = ['Sales' => ['CIB', 'Alexandria'], 'Operations' => ['Banque Misr', 'Downtown']];
+// Teams inside the banks; their leaders are set below, once the employees exist
+$team = [
+    'CIB Active' => DB::insert('teams', ['company_id' => $company['CIB'], 'name' => 'Active']),
+    'CIB Inactive' => DB::insert('teams', ['company_id' => $company['CIB'], 'name' => 'Inactive']),
+    'Banque Misr Cards' => DB::insert('teams', ['company_id' => $company['Banque Misr'], 'name' => 'Cards']),
+];
+// Employee code => [company, team, office]; everyone else is our own staff at the Cairo head office
+$placement = [
+    'E004' => ['CIB', 'CIB Active', 'Alexandria'], 'E008' => ['CIB', 'CIB Active', 'Alexandria'],
+    'E005' => ['CIB', 'CIB Inactive', 'Assiut'], 'E007' => ['CIB', 'CIB Inactive', 'Assiut'],
+    'E009' => ['Banque Misr', 'Banque Misr Cards', 'Cairo'],
+];
 
 // Shifts
 $general = (int) Settings::get('default_shift_id');
@@ -104,8 +114,9 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
         'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
         'national_id' => '2' . (90 - $i) . '0315' . '01' . sprintf('%04d', 1001 + $i * 7) . '5', // demo IDs; E010 Dina: 28103150110645
         'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
-        'company_id' => isset($placement[$d]) ? $company[$placement[$d][0]] : null,
-        'branch_id' => $branch[$placement[$d][1] ?? 'Head office'],
+        'company_id' => isset($placement[$code]) ? $company[$placement[$code][0]] : null,
+        'team_id' => isset($placement[$code]) ? $team[$placement[$code][1]] : null,
+        'branch_id' => $branch[$placement[$code][2] ?? 'Cairo'],
         'hire_date' => $i === 11 ? add_days(today(), -20) : add_days(today(), -mt_rand(200, 1500)),
         'base_salary' => $salary, 'allowances' => $allow, 'device_pin' => (string) ($i + 1),
     ]);
@@ -120,13 +131,18 @@ DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('
 
 DB::insert('users', ['username' => 'laila', 'password_hash' => password_hash('laila123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[7]['id']]);
 DB::insert('users', ['username' => 'youssef', 'password_hash' => password_hash('youssef123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[4]['id']]);
+// A user the admin gave only some pages: Rana (recruiter) opens Employees and Attendance, nothing else
+DB::insert('users', ['username' => 'rana', 'password_hash' => password_hash('rana1234', PASSWORD_DEFAULT), 'role' => 'hr', 'permissions' => 'employees,attendance', 'employee_id' => $emps[11]['id']]);
 
 // Approval chain: a team leader per department, department manager, company-wide administrative manager
 foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources' => 1] as $deptName => $leader) { // Omar, Laila, Youssef, Mona
     DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
-DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages CIB's Alexandria branch
+DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages the Alexandria office
+DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active"
+DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB Inactive']]); // Youssef leads CIB "Inactive"
+// Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
 
 // Holidays (sample — adjust to the official calendar)
@@ -144,7 +160,7 @@ foreach ([
 
 // Terminal
 $device = DB::insert('devices', [
-    'serial_number' => 'DEMO0001', 'name' => 'Main entrance', 'location' => 'Ground floor', 'branch_id' => $branch['Head office'], 'approved' => 1,
+    'serial_number' => 'DEMO0001', 'name' => 'Main entrance', 'location' => 'Ground floor', 'branch_id' => $branch['Cairo'], 'approved' => 1,
     'firmware' => 'Ver 6.60 (demo)', 'push_version' => '2.4.1', 'last_seen_at' => $now, 'last_ip' => '192.168.1.201',
     'user_count' => count($emps), 'fp_count' => count($emps), 'log_count' => 0,
 ]);
@@ -227,5 +243,6 @@ $runId = PayrollService::generate($lastMonth, null);
 DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now, 'approved_by' => DB::val("SELECT id FROM users WHERE username = 'nour'")], 'id = ?', [$runId]); // approved by Finance
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
-echo "Logins: hr / hr123456 (HR, full access), ahmed / ahmed123 (employee), omar / omar1234 (Engineering team leader),\n"
-    . "        laila / laila123 (Sales team leader), youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager)\n";
+echo "Logins: hr / hr123456 (HR pages), nour / nour1234 (Finance), rana / rana1234 (only Employees and Attendance), ahmed / ahmed123 (employee),\n"
+    . "        omar / omar1234 (Engineering team leader), laila / laila123 (CIB Active team leader), youssef / youssef123 (CIB Inactive team leader),\n"
+    . "        mahmoud / mahmoud123 (administrative manager)\n";

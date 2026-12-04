@@ -15,16 +15,16 @@ use App\Services\Workflow;
 final class EmployeeController
 {
     private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'job_title',
-        'department_id', 'company_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
+        'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
 
     public const TABS = ['overview', 'attendance', 'leaves', 'permissions', 'missions', 'payroll', 'documents', 'access'];
 
     public function index(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $q = (string) input('q', '');
         $dept = input_int('department_id');
-        $org = org_filter(true); // company / branch ids, or "none" for employees without one
+        $org = org_filter(true); // company / team / branch ids, or "none" for employees without one
         $status = (string) input('status', 'active');
 
         $where = ['1=1'];
@@ -45,12 +45,13 @@ final class EmployeeController
             $params[] = $status;
         }
         $employees = DB::all(
-            'SELECT e.*, d.name AS department, c.name AS company, b.name AS branch, s.name AS shift_name, u.username, u.role,
+            'SELECT e.*, d.name AS department, c.name AS company, tm.name AS team, b.name AS branch, s.name AS shift_name, u.username, u.role,
                     (SELECT COUNT(*) FROM webauthn_credentials c WHERE c.employee_id = e.id) AS passkeys,
                     (SELECT COUNT(*) FROM fingerprint_templates t WHERE t.employee_id = e.id) AS templates
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
+               LEFT JOIN teams tm ON tm.id = e.team_id
                LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
                LEFT JOIN users u ON u.employee_id = e.id
@@ -60,9 +61,9 @@ final class EmployeeController
         );
         if (input('export')) {
             excel_download('employees.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
+                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
                 array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
-                    $e['department'], $e['company'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
+                    $e['department'], $e['company'], $e['team'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
         }
         view('employees/index', [
             'title' => __('Employees'),
@@ -70,19 +71,20 @@ final class EmployeeController
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
             'companies' => company_list(),
             'branches' => branch_list(),
+            'teams' => team_list(),
             'filters' => ['q' => $q, 'department_id' => $dept, 'status' => $status] + $org,
         ]);
     }
 
     public function create(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $this->form(['status' => 'active', 'hire_date' => today(), 'base_salary' => 0, 'allowances' => 0]);
     }
 
     public function store(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         [$data, $errors] = $this->validate(null);
         $login = $this->loginInput($errors, null);
         if ($errors) {
@@ -107,7 +109,7 @@ final class EmployeeController
 
     public function show(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         $eid = (int) $emp['id'];
         $tab = in_array(input('tab'), self::TABS, true) ? (string) input('tab') : 'overview';
@@ -167,7 +169,7 @@ final class EmployeeController
     /** The whole employee file as one Excel workbook (profile, attendance, leaves, permissions, missions, payroll, documents). */
     public function export(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         $eid = (int) $emp['id'];
         $year = (int) (input_int('year') ?? date('Y'));
@@ -242,13 +244,13 @@ final class EmployeeController
 
     public function edit(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $this->form($this->find((int) $id));
     }
 
     public function update(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $old = $this->find((int) $id);
         [$data, $errors] = $this->validate((int) $id);
         if ($errors) {
@@ -267,8 +269,13 @@ final class EmployeeController
 
     public function destroy(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
+        $login = DB::one('SELECT role, permissions FROM users WHERE employee_id = ?', [$emp['id']]); // deleting the employee deletes the login
+        if ($login && Auth::isStaff($login) && !Auth::isAdmin()) {
+            flash('error', __('Only the admin can delete an employee whose login opens office pages.'));
+            redirect('/employees/' . $id);
+        }
         if (DB::val('SELECT COUNT(*) FROM payslips WHERE employee_id = ?', [$emp['id']])) {
             flash('error', __('This employee has payroll history. Set the status to Inactive instead of deleting.'));
             redirect('/employees/' . $id);
@@ -285,7 +292,7 @@ final class EmployeeController
 
     public function account(string $id): void
     {
-        $me = Auth::requireRole('admin', 'hr');
+        $me = Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         $user = DB::one('SELECT * FROM users WHERE employee_id = ?', [$emp['id']]);
         $errors = [];
@@ -310,7 +317,7 @@ final class EmployeeController
 
     public function enrollOnDevice(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         $device = DB::one('SELECT * FROM devices WHERE id = ? AND approved = 1', [input_int('device_id')]);
         $finger = input_int('finger') ?? 6;
@@ -328,7 +335,7 @@ final class EmployeeController
 
     public function syncToDevices(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         if (!$emp['device_pin'] || $emp['status'] !== 'active') {
             flash('error', __('Only active employees with a device PIN can be sent to terminals.'));
@@ -344,7 +351,7 @@ final class EmployeeController
 
     public function deleteTemplate(string $id, string $tid): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $emp = $this->find((int) $id);
         $t = DB::one('SELECT * FROM fingerprint_templates WHERE id = ? AND employee_id = ?', [(int) $tid, $emp['id']]);
         if ($t) {
@@ -362,15 +369,16 @@ final class EmployeeController
     private function find(int $id): array
     {
         $emp = DB::one(
-            "SELECT e.*, d.name AS department, co.name AS company, br.name AS branch, s.name AS shift_name, d.manager_id,
-                    COALESCE(e.team_leader_id, d.team_leader_id) AS effective_team_leader_id,
+            "SELECT e.*, d.name AS department, co.name AS company, tm.name AS team, br.name AS branch, s.name AS shift_name, d.manager_id,
+                    COALESCE(e.team_leader_id, tm.team_leader_id, d.team_leader_id) AS effective_team_leader_id,
                     CONCAT(tl.first_name, ' ', tl.last_name) AS team_leader_name,
                     CONCAT(m.first_name, ' ', m.last_name) AS manager_name
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN shifts s ON s.id = e.shift_id
                LEFT JOIN companies co ON co.id = e.company_id
+               LEFT JOIN teams tm ON tm.id = e.team_id
                LEFT JOIN branches br ON br.id = e.branch_id
-               LEFT JOIN employees tl ON tl.id = COALESCE(e.team_leader_id, d.team_leader_id) AND tl.id <> e.id
+               LEFT JOIN employees tl ON tl.id = COALESCE(e.team_leader_id, tm.team_leader_id, d.team_leader_id) AND tl.id <> e.id
                LEFT JOIN employees m ON m.id = d.manager_id
               WHERE e.id = ?",
             [$id]
@@ -390,6 +398,7 @@ final class EmployeeController
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
             'companies' => company_list(),
             'branches' => branch_list(),
+            'teams' => team_list(),
             'shifts' => DB::all('SELECT * FROM shifts ORDER BY name'),
             'leaders' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' AND id <> ? ORDER BY first_name", [(int) ($employee['id'] ?? 0)]),
         ]);
@@ -436,12 +445,20 @@ final class EmployeeController
         if ($d['team_leader_id'] !== '' && ((int) $d['team_leader_id'] === $id || !DB::val('SELECT id FROM employees WHERE id = ?', [(int) $d['team_leader_id']]))) {
             $e['team_leader_id'] = __('Invalid selection.');
         }
-        foreach (['department_id' => 'departments', 'company_id' => 'companies', 'branch_id' => 'branches', 'shift_id' => 'shifts'] as $f => $table) {
+        foreach (['department_id' => 'departments', 'company_id' => 'companies', 'team_id' => 'teams', 'branch_id' => 'branches', 'shift_id' => 'shifts'] as $f => $table) {
             if ($d[$f] !== '' && !DB::val("SELECT id FROM `$table` WHERE id = ?", [(int) $d[$f]])) {
                 $e[$f] = __('Invalid selection.');
             }
         }
-        if ($d['branch_id'] !== '' && !isset($e['branch_id'])) { // the branch decides the company; it cannot be another company's branch
+        if ($d['team_id'] !== '' && !isset($e['team_id'])) { // a team belongs to one company: it sets the company, and must match it
+            $teamCompany = (string) DB::val('SELECT company_id FROM teams WHERE id = ?', [(int) $d['team_id']]);
+            if ($teamCompany !== '' && $d['company_id'] === '') {
+                $d['company_id'] = $teamCompany;
+            } elseif ($teamCompany !== $d['company_id']) {
+                $e['team_id'] = __('This team belongs to another company or bank.');
+            }
+        }
+        if ($d['branch_id'] !== '' && !isset($e['branch_id'])) { // our own offices fit anyone; a bank's own branch only its staff
             $branchCompany = (string) DB::val('SELECT company_id FROM branches WHERE id = ?', [(int) $d['branch_id']]);
             if ($branchCompany !== '' && $d['company_id'] === '') {
                 $d['company_id'] = $branchCompany;
@@ -450,7 +467,7 @@ final class EmployeeController
             }
         }
         $d['status'] = $d['status'] === 'inactive' ? 'inactive' : 'active';
-        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
+        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;
             }
@@ -474,9 +491,15 @@ final class EmployeeController
         if (($existing === null || $password !== '') && strlen($password) < 8) {
             $errors['password'] = __('Password must be at least 8 characters.');
         }
+        // Only the admin chooses roles and pages, and only the admin changes a login that opens office pages
+        // (otherwise someone with the employees page could reset an admin's password and sign in as them).
+        if ($existing && Auth::isStaff($existing) && !Auth::isAdmin()) {
+            $errors['username'] = __('Only the admin can change a login that opens office pages.');
+        }
         $role = (string) input('role', 'employee');
-        $allowed = ['employee', 'finance', 'hr', 'admin']; // HR and admin both have full access; Finance approves payroll
-        if (!in_array($role, $allowed, true)) {
+        if (!Auth::isAdmin()) {
+            $role = $existing['role'] ?? 'employee';
+        } elseif (!in_array($role, ['employee', 'finance', 'hr', 'admin'], true)) {
             $role = 'employee';
         }
         $data = ['username' => $username, 'role' => $role];

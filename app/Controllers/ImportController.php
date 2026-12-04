@@ -12,13 +12,13 @@ final class ImportController
 {
     public function index(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('import');
         view('import/index', ['title' => __('Import from Excel'), 'result' => null, 'kind' => null, 'xlsx' => Xlsx::available()]);
     }
 
     public function run(string $kind): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('import');
         if (!in_array($kind, ['employees', 'attendance'], true)) {
             abort(404);
         }
@@ -46,7 +46,7 @@ final class ImportController
 
     public function template(string $kind): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('import');
         if (!in_array($kind, ['employees', 'attendance'], true)) {
             abort(404);
         }

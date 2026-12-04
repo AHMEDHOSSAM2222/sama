@@ -510,10 +510,10 @@ test('companies: two banks may have a branch with the same name; attendance and 
     assert_true(!isset(AttendanceEngine::compute('2025-03-03', '2025-03-03', ['company_id' => $bankB, 'branch_id' => $a])[$y]));
 
     $_GET = ['company_id' => (string) $bankA, 'branch_id' => (string) $b]; // another bank's branch is ignored
-    assert_eq(['company_id' => $bankA, 'branch_id' => null], org_filter());
+    assert_eq(['company_id' => $bankA, 'team_id' => null, 'branch_id' => null], org_filter());
     $_GET = ['company_id' => 'none', 'branch_id' => 'none'];
-    assert_eq(['company_id' => 'none', 'branch_id' => 'none'], org_filter(true));
-    assert_eq(['company_id' => null, 'branch_id' => null], org_filter());
+    assert_eq(['company_id' => 'none', 'team_id' => null, 'branch_id' => 'none'], org_filter(true));
+    assert_eq(['company_id' => null, 'team_id' => null, 'branch_id' => null], org_filter());
     assert_eq([['e.company_id IS NULL', 'e.branch_id IS NULL'], []], org_where(org_filter(true)));
     $_GET = [];
 
@@ -804,13 +804,15 @@ test('team leader set on the department: first approver and team for everyone wi
     assert_true(!in_array('team_leader', array_column(Workflow::steps('permission', [$id])[$id], 'role'), true)); // own request skips that step
 });
 
-test('HR has the same full access as admin (settings and users)', function () use ($base) {
+test('HR opens every office page by default; only the admin opens Users and permissions', function () use ($base) {
     DB::insert('users', ['username' => 'hr.full', 'password_hash' => password_hash('hrfull123', PASSWORD_DEFAULT), 'role' => 'hr']);
     $hr = web_login($base, 'hr.full', 'hrfull123');
-    foreach (['/settings', '/users', '/employees', '/payroll', '/devices'] as $path) {
+    foreach (['/', '/settings', '/employees', '/attendance', '/leaves', '/payroll', '/devices', '/import', '/companies', '/teams'] as $path) {
         [$code] = http('GET', $base . $path, '', 'text/plain', [$hr]);
-        assert_eq(200, $code);
+        assert_eq(200, $code, $path);
     }
+    [$code] = http('GET', $base . '/users', '', 'text/plain', [$hr]);
+    assert_eq(403, $code);
 });
 
 test('registration: employee code + national ID create an employee account and tell HR', function () {
@@ -1092,6 +1094,140 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(302, $post($hr, "/payroll/$run2/finalize"));
     assert_eq('finalized', DB::val('SELECT status FROM payroll_runs WHERE id = ?', [$run2]));
     Settings::set('payroll_finance_approval', '1');
+});
+
+test('permissions: role defaults until the admin chooses pages; admin opens everything', function () {
+    $row = static fn (string $role, ?string $perms = null) => ['role' => $role, 'permissions' => $perms];
+    assert_eq(array_keys(\App\Core\Auth::PERMISSIONS), \App\Core\Auth::permissions($row('admin', '')));
+    assert_eq(\App\Core\Auth::ROLE_DEFAULTS['hr'], \App\Core\Auth::permissions($row('hr')));
+    assert_eq(['payroll_approve'], \App\Core\Auth::permissions($row('finance')));
+    assert_eq([], \App\Core\Auth::permissions($row('employee')));
+    assert_eq(['employees', 'payroll'], \App\Core\Auth::permissions($row('hr', 'payroll,employees,unknown'))); // menu order, unknown dropped
+    assert_eq([], \App\Core\Auth::permissions($row('hr', '')));                                              // chosen: nothing
+    assert_true(\App\Core\Auth::can(['settings', 'payroll'], $row('employee', 'payroll')));
+    assert_true(!\App\Core\Auth::can('settings', $row('finance')));
+    assert_true(!\App\Core\Auth::isStaff($row('employee')) && \App\Core\Auth::isStaff($row('employee', 'import')));
+});
+
+test('web: the admin gives a user only Payroll; they open it and nothing else, and cannot manage users', function () use ($base) {
+    DB::insert('users', ['username' => 'boss.web', 'password_hash' => password_hash('boss12345', PASSWORD_DEFAULT), 'role' => 'admin']);
+    $limited = DB::insert('users', ['username' => 'pay.only', 'password_hash' => password_hash('payonly123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $admin = web_login($base, 'boss.web', 'boss12345');
+    [$code, $page] = http('GET', "$base/users", '', 'text/plain', [$admin]);
+    assert_true($code === 200 && str_contains($page, 'name="permissions[]" value="payroll"'));
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $form = ['_csrf' => $m[1], 'username' => 'pay.only', 'password' => '', 'role' => 'hr', 'active' => '1', 'permissions' => ['payroll', 'not-a-page']];
+    [$code] = http('POST', "$base/users/$limited", http_build_query($form), 'application/x-www-form-urlencoded', [$admin]);
+    assert_eq(302, $code);
+    assert_eq('payroll', DB::val('SELECT permissions FROM users WHERE id = ?', [$limited]));
+
+    $user = web_login($base, 'pay.only', 'payonly123');
+    [$code, , $headers] = http('GET', "$base/", '', 'text/plain', [$user]);
+    assert_true($code === 302 && str_contains(implode("\n", $headers), '/payroll'), 'lands on the only page they have');
+    [$code, $page] = http('GET', "$base/payroll", '', 'text/plain', [$user]);
+    assert_true($code === 200 && !str_contains($page, 'href="' . '/employees"') && !str_contains($page, '/settings"'));
+    foreach (['/employees', '/attendance', '/settings', '/users', '/leaves', '/companies', '/teams', '/import'] as $path) {
+        [$code] = http('GET', $base . $path, '', 'text/plain', [$user]);
+        assert_eq(403, $code, $path);
+    }
+    // HR (default pages) cannot change anyone's permissions either
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [, $page] = http('GET', "$base/employees", '', 'text/plain', [$hr]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    [$code] = http('POST', "$base/users/$limited", http_build_query(['_csrf' => $m[1], 'username' => 'pay.only', 'role' => 'admin']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(403, $code);
+    assert_eq('hr', DB::val('SELECT role FROM users WHERE id = ?', [$limited]));
+});
+
+test('web: someone with the Employees page cannot take over an admin login from the employee page', function () use ($base) {
+    $bossEmp = DB::insert('employees', ['code' => 'BOSS', 'first_name' => 'Big', 'last_name' => 'Boss', 'hire_date' => '2024-01-01']);
+    $plainEmp = DB::insert('employees', ['code' => 'PLAIN', 'first_name' => 'Plain', 'last_name' => 'Staff', 'hire_date' => '2024-01-01']);
+    $bossHash = password_hash('bossboss1', PASSWORD_DEFAULT);
+    DB::insert('users', ['username' => 'boss.emp', 'password_hash' => $bossHash, 'role' => 'admin', 'employee_id' => $bossEmp]);
+    DB::insert('users', ['username' => 'emp.keeper', 'password_hash' => password_hash('keeper123', PASSWORD_DEFAULT), 'role' => 'hr', 'permissions' => 'employees']);
+    $keeper = web_login($base, 'emp.keeper', 'keeper123');
+    [, $page] = http('GET', "$base/employees/$bossEmp?tab=access", '', 'text/plain', [$keeper]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $csrf = $m[1];
+    http('POST', "$base/employees/$bossEmp/account", http_build_query(['_csrf' => $csrf, 'username' => 'boss.emp', 'password' => 'hacked1234', 'role' => 'admin', 'active' => '1']), 'application/x-www-form-urlencoded', [$keeper]);
+    assert_eq($bossHash, DB::val("SELECT password_hash FROM users WHERE username = 'boss.emp'"), 'admin password unchanged');
+    http('POST', "$base/employees/$bossEmp/delete", http_build_query(['_csrf' => $csrf]), 'application/x-www-form-urlencoded', [$keeper]);
+    assert_eq($bossEmp, (int) DB::val('SELECT id FROM employees WHERE id = ?', [$bossEmp]), 'admin employee not deleted');
+    // a plain employee login is fine, and always gets the employee role
+    http('POST', "$base/employees/$plainEmp/account", http_build_query(['_csrf' => $csrf, 'username' => 'plain.staff', 'password' => 'plain1234', 'role' => 'admin']), 'application/x-www-form-urlencoded', [$keeper]);
+    assert_eq(['employee', null], array_values(DB::one("SELECT role, permissions FROM users WHERE username = 'plain.staff'")));
+});
+
+test('teams: the team leader approves first, sees the team, and the employee\'s own leader still wins', function () {
+    $bank = DB::insert('companies', ['name' => 'Team Bank', 'kind' => 'bank']);
+    $d = DB::insert('departments', ['name' => 'Collection']);
+    $deptLeader = DB::insert('employees', ['code' => 'COL-DL', 'first_name' => 'Dept', 'last_name' => 'Lead', 'hire_date' => '2024-01-01', 'department_id' => $d]);
+    DB::update('departments', ['team_leader_id' => $deptLeader], 'id = ?', [$d]);
+    $leader = DB::insert('employees', ['code' => 'ACT-TL', 'first_name' => 'Active', 'last_name' => 'Lead', 'hire_date' => '2024-01-01', 'department_id' => $d]);
+    $active = DB::insert('teams', ['company_id' => $bank, 'name' => 'Active', 'team_leader_id' => $leader]);
+    $noLeader = DB::insert('teams', ['company_id' => $bank, 'name' => 'Inactive']);
+    $a = DB::insert('employees', ['code' => 'ACT-1', 'first_name' => 'In', 'last_name' => 'Active', 'hire_date' => '2024-01-01', 'department_id' => $d, 'company_id' => $bank, 'team_id' => $active]);
+    $b = DB::insert('employees', ['code' => 'INA-1', 'first_name' => 'In', 'last_name' => 'Inactive', 'hire_date' => '2024-01-01', 'department_id' => $d, 'company_id' => $bank, 'team_id' => $noLeader]);
+    $c = DB::insert('employees', ['code' => 'ACT-2', 'first_name' => 'Own', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d, 'company_id' => $bank, 'team_id' => $active, 'team_leader_id' => $deptLeader]);
+    $first = static function (int $emp): array {
+        $id = RequestService::createPermission($emp, '2025-09-02', '09:00', '10:00', 'late_arrival', null);
+        $step = Workflow::steps('permission', [$id])[$id][0];
+        return [$step['role'], (int) $step['approver_id']];
+    };
+    assert_eq(['team_leader', $leader], $first($a));      // the team's leader
+    assert_eq(['team_leader', $deptLeader], $first($b));  // team without a leader → the department's
+    assert_eq(['team_leader', $deptLeader], $first($c));  // set on the employee → that one
+    assert_eq([$a], Team::memberIds($leader));
+    assert_true(in_array($b, Team::memberIds($deptLeader), true) && in_array($c, Team::memberIds($deptLeader), true) && !in_array($a, Team::memberIds($deptLeader), true));
+});
+
+test('teams: the import reads a Team column; a team name in one company picks it, our offices fit bank staff', function () {
+    $cairo = DB::insert('branches', ['company_id' => null, 'name' => 'Cairo office']);
+    $r = Importer::employees([
+        ['Code', 'Name', 'Company / bank', 'التيم', 'Branch'],
+        ['TM-1', 'Team One', 'Import Team Bank', 'Recovery', 'Cairo office'],
+        ['TM-2', 'Team Two', '', 'Recovery', 'Cairo office'],
+    ]);
+    assert_eq(2, $r['created']);
+    $bank = (int) DB::val("SELECT id FROM companies WHERE name = 'Import Team Bank'");
+    $team = (int) DB::val('SELECT id FROM teams WHERE company_id = ? AND name = ?', [$bank, 'Recovery']);
+    assert_true($team > 0);
+    foreach (['TM-1', 'TM-2'] as $code) {
+        assert_eq([$bank, $team, $cairo], array_map('intval', array_values(DB::one('SELECT company_id, team_id, branch_id FROM employees WHERE code = ?', [$code]))), $code);
+    }
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM branches WHERE company_id = ? AND name = 'Cairo office'", [$bank]), 'no copy of our office under the bank');
+});
+
+test('web: HR puts an employee in a bank team at our office; another bank\'s team is refused; filters by team', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [, $page] = http('GET', "$base/teams", '', 'text/plain', [$hr]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $csrf = $m[1];
+    $bank = DB::insert('companies', ['name' => 'Web Team Bank', 'kind' => 'bank']);
+    $other = DB::insert('companies', ['name' => 'Web Other Bank', 'kind' => 'bank']);
+    $office = DB::insert('branches', ['company_id' => null, 'name' => 'Assiut office']);
+    [$code] = http('POST', "$base/teams", http_build_query(['_csrf' => $csrf, 'company_id' => $bank, 'name' => 'Active']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $team = (int) DB::val('SELECT id FROM teams WHERE company_id = ? AND name = ?', [$bank, 'Active']);
+    assert_true($team > 0);
+
+    $form = ['_csrf' => $csrf, 'code' => 'WEB-T1', 'first_name' => 'Team', 'last_name' => 'Placed', 'status' => 'active', 'team_id' => $team, 'company_id' => $other, 'branch_id' => $office];
+    [$code, $page] = http('POST', "$base/employees", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_true($code === 200 && str_contains($page, 'This team belongs to another company or bank.'), 'refused: ' . $code);
+    [$code] = http('POST', "$base/employees", http_build_query(['company_id' => ''] + $form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $emp = (int) DB::val("SELECT id FROM employees WHERE code = 'WEB-T1'");
+    assert_eq([$bank, $team, $office], array_map('intval', array_values(DB::one('SELECT company_id, team_id, branch_id FROM employees WHERE id = ?', [$emp]))));
+
+    [, $page] = http('GET', "$base/employees?company_id=$bank&team_id=$team", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'WEB-T1') && !str_contains($page, 'WEB-B1'), 'team filter on employees');
+    [, $page] = http('GET', "$base/employees/$emp", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Web Team Bank · Active · Assiut office'), 'employee page shows company · team · office');
+    [$code, $page] = http('GET', "$base/attendance?team_id=$team", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($page, '/attendance/employee/' . $emp . '?') && substr_count($page, '/attendance/employee/') === 1, 'attendance by team: ' . $code);
+    // moving the team to another bank moves its people too
+    http('POST', "$base/teams/$team", http_build_query(['_csrf' => $csrf, 'company_id' => $other, 'name' => 'Active']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq($other, (int) DB::val('SELECT company_id FROM employees WHERE id = ?', [$emp]));
 });
 
 stop_server($server);

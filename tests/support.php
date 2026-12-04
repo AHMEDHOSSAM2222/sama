@@ -17,10 +17,10 @@ function test(string $name, callable $fn): void
     }
 }
 
-function assert_eq(mixed $expected, mixed $actual): void
+function assert_eq(mixed $expected, mixed $actual, string $what = ''): void
 {
     if ($expected !== $actual) {
-        throw new RuntimeException('Expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
+        throw new RuntimeException(($what !== '' ? $what . ': ' : '') . 'Expected ' . var_export($expected, true) . ', got ' . var_export($actual, true));
     }
 }
 

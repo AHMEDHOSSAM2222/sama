@@ -26,7 +26,7 @@
     <div class="card-header"><h2><?= icon('users') ?> <?= e(__('Import employees')) ?></h2><a class="btn btn-sm" href="<?= e(url('/import/template/employees')) ?>"><?= icon('download') ?> <?= e(__('Template')) ?></a></div>
     <div class="card-body stack" style="gap:12px">
       <p style="margin:0"><?= e(__('Adds new employees and updates existing ones (matched by employee code). Companies, branches and departments that don\'t exist are created.')) ?></p>
-      <p class="hint" style="margin:0"><?= e(__('Columns (any order, English or Arabic titles): Code, Name, Company / bank, Branch, Department, Job title, Hire date, Base salary, Allowances, Phone, Email, National ID, Device PIN, Shift, Team leader code, Status.')) ?></p>
+      <p class="hint" style="margin:0"><?= e(__('Columns (any order, English or Arabic titles): Code, Name, Company / bank, Team, Branch, Department, Job title, Hire date, Base salary, Allowances, Phone, Email, National ID, Device PIN, Shift, Team leader code, Status.')) ?></p>
       <input type="file" name="file" accept=".xlsx,.csv" required>
       <button class="btn btn-primary"><?= e(__('Import employees')) ?></button>
     </div>

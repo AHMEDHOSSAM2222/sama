@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
 
@@ -24,10 +25,10 @@ final class Workflow
     {
         self::table($type);
         $emp = DB::one(
-            'SELECT e.id, COALESCE(e.team_leader_id, d.team_leader_id) AS team_leader_id, d.manager_id FROM employees e
-               LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?',
+            'SELECT e.id, COALESCE(e.team_leader_id, t.team_leader_id, d.team_leader_id) AS team_leader_id, d.manager_id FROM employees e
+               LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ?',
             [$employeeId]
-        ); // the employee's own team leader, otherwise the department's
+        ); // the employee's own team leader, otherwise their team's (e.g. CIB "Active"), otherwise the department's
         $chain = [];
         $teamLeader = (int) ($emp['team_leader_id'] ?? 0);
         if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {
@@ -138,13 +139,13 @@ final class Workflow
         );
     }
 
-    /** Admin / HR may act on any step (on behalf); others only on steps assigned to them. */
+    /** Users with the requests page (HR) may act on any step (on behalf); others only on steps assigned to them. */
     public static function canAct(array $step, array $user): bool
     {
         if ($step['status'] !== 'pending') {
             return false;
         }
-        if (in_array($user['role'], ['admin', 'hr'], true)) {
+        if (Auth::can('requests', $user)) {
             return true;
         }
         return $step['role'] !== 'hr' && $user['employee_id'] && (int) $user['employee_id'] === (int) $step['approver_id'];
@@ -193,7 +194,7 @@ final class Workflow
      */
     public static function inbox(array $user): array
     {
-        $staff = in_array($user['role'], ['admin', 'hr'], true);
+        $staff = Auth::can('requests', $user);
         $emp = (int) ($user['employee_id'] ?? 0);
         $where = $staff ? "(s.role = 'hr' OR s.approver_id = ?)" : "(s.role <> 'hr' AND s.approver_id = ?)";
         $mine = self::pendingRequests($where, [$emp]);
@@ -203,7 +204,7 @@ final class Workflow
 
     public static function inboxCount(array $user): int
     {
-        $staff = in_array($user['role'], ['admin', 'hr'], true);
+        $staff = Auth::can('requests', $user);
         $emp = (int) ($user['employee_id'] ?? 0);
         if (!$staff && !$emp) {
             return 0;

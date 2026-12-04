@@ -19,7 +19,7 @@ if ($tab === 'access') {
 <div class="toolbar">
   <div class="person">
     <span class="avatar" style="width:44px;height:44px;font-size:15px"><?= e(mb_strtoupper(mb_substr($emp['first_name'], 0, 1) . mb_substr($emp['last_name'], 0, 1))) ?></span>
-    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'])) : '' ?></small></div>
+    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['team'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'], $emp['team'])) : '' ?></small></div>
   </div>
   <span class="spacer"></span>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
@@ -47,6 +47,7 @@ if ($tab === 'access') {
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
           <dt><?= e(__('Company / bank')) ?></dt><dd><?= e($emp['company'] ?: __('Our own staff')) ?></dd>
+          <dt><?= e(__('Team')) ?></dt><dd><?= e($emp['team'] ?: '—') ?></dd>
           <dt><?= e(__('Branch')) ?></dt><dd><?= e($emp['branch'] ?: '—') ?></dd>
           <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_name'] ? '<a href="' . e(url('/employees/' . $emp['effective_team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' . ($emp['team_leader_id'] ? '' : ' <small class="muted">(' . e(__('department')) . ')</small>') : '—' ?></dd>
           <dt><?= e(__('Administrative manager')) ?></dt><dd><?= e($manager ?: '—') ?></dd>
@@ -274,13 +275,15 @@ if ($tab === 'access') {
       <?= csrf_field() ?>
       <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= e($user['username'] ?? '') ?>" autocomplete="off" required></div>
       <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
+      <?php if (Auth::isAdmin()): ?>
       <div class="field"><label><?= e(__('Role')) ?></label>
         <select name="role">
-          <option value="employee"<?= selected($user['role'] ?? '', 'employee') ?>><?= e(role_label('employee')) ?></option>
-          <option value="finance"<?= selected($user['role'] ?? '', 'finance') ?>><?= e(role_label('finance', true)) ?></option>
-          <option value="hr"<?= selected($user['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
-          <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($user['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
-        </select></div>
+          <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($user['role'] ?? 'employee', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+        </select>
+        <?php if ($user && $user['role'] !== 'admin'): ?><span class="hint"><a href="<?= e(url('/users')) ?>"><?= e(__('Choose the pages this user can open on the Users page.')) ?></a></span><?php endif; ?></div>
+      <?php elseif ($user): ?>
+      <p class="hint" style="margin:0"><?= e(__('Role')) ?>: <b><?= e(role_label($user['role'])) ?></b> · <?= e(__('The admin chooses roles and pages on the Users page.')) ?></p>
+      <?php endif; ?>
       <?php if ($user): ?><label class="check"><input type="checkbox" name="active" value="1"<?= checked($user['active']) ?>> <?= e(__('Account active')) ?></label><?php endif; ?>
       <button class="btn btn-primary"><?= e($user ? __('Update login') : __('Create login')) ?></button>
       <p class="hint" style="margin:0"><?= e(__('Team leaders and managers need a login to approve requests.')) ?></p>

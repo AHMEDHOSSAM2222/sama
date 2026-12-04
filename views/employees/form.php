@@ -34,15 +34,18 @@ $isNew = !isset($emp['id']);
         <div class="<?= $cls('company_id') ?>"><label><?= e(__('Company / bank')) ?> <span class="hint"><?= e(__('empty = our own staff')) ?></span></label>
           <select name="company_id" data-company-select><option value="">—</option><?= company_options($companies, $emp['company_id'] ?? '') ?></select><?= $err('company_id') ?>
           <?php if (!$companies): ?><small class="hint"><a href="<?= e(url('/companies')) ?>"><?= e(__('Add companies and banks')) ?></a></small><?php endif; ?></div>
-        <div class="<?= $cls('branch_id') ?>"><label><?= e(__('Branch')) ?></label>
-          <select name="branch_id" data-branch-select><option value="">—</option><?= branch_options($branches, $emp['branch_id'] ?? '') ?></select><?= $err('branch_id') ?>
+        <div class="<?= $cls('team_id') ?>"><label><?= e(__('Team')) ?> <span class="hint"><?= e(__('inside the company / bank, e.g. Active')) ?></span></label>
+          <select name="team_id" data-follows-company><option value="">—</option><?= team_options($teams, $emp['team_id'] ?? '') ?></select><?= $err('team_id') ?>
+          <?php if (!$teams): ?><small class="hint"><a href="<?= e(url('/teams')) ?>"><?= e(__('Add teams')) ?></a></small><?php endif; ?></div>
+        <div class="<?= $cls('branch_id') ?>"><label><?= e(__('Branch')) ?> <span class="hint"><?= e(__('the office where they work')) ?></span></label>
+          <select name="branch_id" data-follows-company data-own-always><option value="">—</option><?= branch_options($branches, $emp['branch_id'] ?? '') ?></select><?= $err('branch_id') ?>
           <?php if (!$branches): ?><small class="hint"><a href="<?= e(url('/branches')) ?>"><?= e(__('Add branches first')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('shift_id') ?>"><label><?= e(__('Shift')) ?></label>
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
             <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
           </select><?= $err('shift_id') ?></div>
-        <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('empty = the department\'s team leader')) ?></span></label>
-          <select name="team_leader_id"><option value=""><?= e(__('Department\'s team leader')) ?></option>
+        <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('empty = the team\'s, else the department\'s team leader')) ?></span></label>
+          <select name="team_leader_id"><option value=""><?= e(__('Team\'s or department\'s team leader')) ?></option>
             <?php foreach ($leaders as $l): ?><option value="<?= (int) $l['id'] ?>"<?= selected($emp['team_leader_id'] ?? '', $l['id']) ?>><?= e(full_name($l)) ?> (<?= e($l['code']) ?>)</option><?php endforeach; ?>
           </select><?= $err('team_leader_id') ?></div>
         <div class="<?= $cls('hire_date') ?>"><label><?= e(__('Hire date')) ?></label><input type="date" name="hire_date" value="<?= $v('hire_date') ?>"><?= $err('hire_date') ?></div>
@@ -68,13 +71,12 @@ $isNew = !isset($emp['id']);
       <div class="form-grid">
         <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off"><?= $err('username') ?></div>
         <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
+        <?php if (Auth::isAdmin()): ?>
         <div class="field"><label><?= e(__('Role')) ?></label>
           <select name="role">
-            <option value="employee"><?= e(role_label('employee')) ?></option>
-            <option value="finance"<?= selected($emp['role'] ?? '', 'finance') ?>><?= e(role_label('finance', true)) ?></option>
-            <option value="hr"<?= selected($emp['role'] ?? '', 'hr') ?>><?= e(role_label('hr', true)) ?></option>
-            <?php if (Auth::isStaff()): ?><option value="admin"<?= selected($emp['role'] ?? '', 'admin') ?>><?= e(role_label('admin', true)) ?></option><?php endif; ?>
+            <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'employee', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
           </select></div>
+        <?php endif; ?>
       </div>
       <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?></p>
     </fieldset>

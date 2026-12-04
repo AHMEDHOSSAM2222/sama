@@ -34,6 +34,18 @@ CREATE TABLE IF NOT EXISTS branches (
   CONSTRAINT fk_branch_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Teams inside a bank or company (e.g. CIB "Active"), each with its own team leader. Empty company = our own team.
+CREATE TABLE IF NOT EXISTS teams (
+  id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  company_id     INT UNSIGNED NULL,
+  name           VARCHAR(120) NOT NULL,
+  team_leader_id INT UNSIGNED NULL,                 -- first approver of the team's requests; sees the team under My team
+  created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_team_name (company_id, name),
+  CONSTRAINT fk_team_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+  CONSTRAINT fk_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS departments (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name       VARCHAR(120) NOT NULL UNIQUE,
@@ -65,9 +77,10 @@ CREATE TABLE IF NOT EXISTS employees (
   job_title        VARCHAR(120) NULL,
   department_id    INT UNSIGNED NULL,
   company_id       INT UNSIGNED NULL,
+  team_id          INT UNSIGNED NULL,               -- team inside the company / bank
   branch_id        INT UNSIGNED NULL,
   shift_id         INT UNSIGNED NULL,
-  team_leader_id   INT UNSIGNED NULL,               -- first approver of the employee's requests
+  team_leader_id   INT UNSIGNED NULL,               -- first approver of the employee's requests (else the team's, else the department's)
   hire_date        DATE NULL,
   base_salary      DECIMAL(12,2) NOT NULL DEFAULT 0,
   allowances       DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -79,6 +92,7 @@ CREATE TABLE IF NOT EXISTS employees (
   updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_emp_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
   CONSTRAINT fk_emp_company    FOREIGN KEY (company_id)    REFERENCES companies(id)   ON DELETE SET NULL,
+  CONSTRAINT fk_emp_team       FOREIGN KEY (team_id)       REFERENCES teams(id)       ON DELETE SET NULL,
   CONSTRAINT fk_emp_branch     FOREIGN KEY (branch_id)     REFERENCES branches(id)    ON DELETE SET NULL,
   CONSTRAINT fk_emp_shift      FOREIGN KEY (shift_id)      REFERENCES shifts(id)      ON DELETE SET NULL,
   CONSTRAINT fk_emp_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id)  ON DELETE SET NULL
@@ -89,6 +103,7 @@ CREATE TABLE IF NOT EXISTS users (
   username      VARCHAR(60)  NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
   role          ENUM('admin','hr','finance','employee') NOT NULL DEFAULT 'employee',
+  permissions   VARCHAR(500) NULL,                  -- pages the user may open, comma separated (NULL = the role's defaults; admin opens everything)
   employee_id   INT UNSIGNED NULL UNIQUE,
   active        TINYINT(1) NOT NULL DEFAULT 1,
   last_login_at DATETIME NULL,

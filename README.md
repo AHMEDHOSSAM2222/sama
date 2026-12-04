@@ -11,19 +11,21 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
 | **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime, missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments that work normally that day |
-| **Companies and banks (الشركات والبنوك)** | The banks and companies you place staff at (for example CIB, Banque Misr), each with its own branches and employees. HR chooses every employee's company, branch and department on the employee page; a branch of another company is refused. Two companies can have a branch with the same name. Employees with no company are your own staff |
-| **Branches (الفروع)** | Each branch belongs to a company or bank (or to your own offices) and has an address, phone and branch manager. Each employee and each fingerprint terminal belongs to a branch. Attendance, employees and payroll can be filtered and exported per company and per branch. A branch manager sees the branch's employees under My team |
+| **Companies and banks (الشركات والبنوك)** | The banks and companies you place staff at (for example CIB, Banque Misr), each with its own teams and employees. HR chooses every employee's company, team, branch and department on the employee page. Employees with no company are your own staff |
+| **Teams (التيمات)** | Teams inside a bank or company, for example CIB **Active** and **Inactive**, each with its own **team leader**. The team leader approves the team's requests first and sees the team under My team. A team of another company is refused on the employee page. Attendance, employees and payroll filter and export per team |
+| **Branches (الفروع)** | Your offices (for example Cairo, Assiut, Alexandria), with address, phone and branch manager. Staff of any bank can work in your offices; a bank can also have branches of its own. Each employee and each fingerprint terminal belongs to a branch. Attendance, employees and payroll filter and export per company, team and branch. A branch manager sees the branch's employees under My team. Departments are shared, so staff in Assiut and Alexandria belong to departments run from Cairo |
 | **Employees** | Profiles, branches, departments, shifts, team leader, salary and allowances, device PIN, RFID card, login accounts. The employee page has tabs for everything: overview, attendance, leaves, permissions, missions, salary history, documents, fingerprints and login |
 | **Leaves** | Leave types with yearly balances (paid or unpaid). Each type can open only after N months of service (3 by default for annual and casual leave). Weekends and holidays are excluded automatically, and overlapping or over-balance requests are blocked. **Sick leave needs a photo of the medical report**: the employee picks or takes a photo on the phone (shrunk automatically before upload), and the approvers and HR open it from the request. Any leave type can be set to require an attachment |
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
-| **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
+| **Approval chain** | Every leave, permission and mission goes **team leader → administrative manager → HR**. The team leader is the one set on the employee, else their bank team's, else their department's. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck |
 | **My team** | Team leaders see their team's attendance (today or any day, monthly summary and grid, Excel), each member's calendar, leave balance and open requests, plus a "My team today" card on My day. Administrative managers see the employees of the departments they manage. Nobody can open employees outside their team |
 | **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
 | **Employee documents** | HR uploads PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Only HR and admin can see or add them; employees don't have a documents page. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, Excel export, printable payslips. **Finance approves it**: HR prepares the month and sends it to Finance, Finance approves it or returns it to HR with a note, and employees see their payslips only after approval (can be turned off in Settings) |
 | **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave (with the medical report photo for sick leave), permissions and missions |
-| **Roles** | **HR** (full access, same as `admin`: everything including Settings and Users), **Finance** (reviews and approves payroll; can also be an employee with self-service), **team leader** (one per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second), **employee** (self-service). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
+| **Users and permissions (المستخدمين والصلاحيات)** | The **admin** chooses which pages every user can open: Employees, Attendance, Leaves/permissions/missions, Payroll, Approve payroll, Fingerprint terminals, Import, Organization, Settings. Picking a role fills in its usual pages (**HR**: everything except approving payroll; **Finance**: approve payroll; **employee**: self-service only), then the admin can tick or untick any page. Only the admin opens Users and permissions, and only the admin can change a login that opens office pages. Each user sees only their pages in the menu; any other page answers 403 |
+| **Roles** | **Admin** (everything, gives permissions), **HR**, **Finance** and **employee** as above, **team leader** (per bank team, per department, or set per employee: approves first and sees their team), **administrative manager** (per department or one for the company: approves second). Team leaders and managers are normal employee logins; their role comes from where they are assigned |
 
 ## Requirements
 
@@ -97,15 +99,16 @@ php -S localhost:8000 -t public public/index.php
 
 Open http://localhost:8000. Demo logins:
 
-* `admin` / `admin123` and `hr` / `hr123456` (both full access)
+* `admin` / `admin123` (everything; the only one who opens **Users and permissions**)
+* `hr` / `hr123456` (HR pages), `rana` / `rana1234` (the admin gave her only Employees and Attendance)
 * `omar` / `omar1234` (team leader of Engineering: Ahmed and Dina)
-* `laila` / `laila123` (team leader of Sales and manager of the Alexandria branch), `youssef` / `youssef123` (team leader of Operations)
+* `laila` / `laila123` (team leader of CIB **Active** and manager of the Alexandria office), `youssef` / `youssef123` (team leader of CIB **Inactive** and of Operations)
 * `mahmoud` / `mahmoud123` (administrative manager)
 * `ahmed` / `ahmed123` (employee)
 * `nour` / `nour1234` (Finance: approves payroll)
 * To try registration, open **Create an account** on the sign-in page with employee code `E010` and national ID `28103150110645` (Dina has no login yet)
 
-The seed adds two banks (CIB, Banque Misr) and a company (Delta Insurance) with their branches, 12 employees, 6 weeks of punches, leaves and a payroll for last month approved by Finance.
+The seed adds three offices (Cairo head office, Assiut, Alexandria), two banks (CIB with the teams Active and Inactive, Banque Misr with Cards) and a company (Delta Insurance), 12 employees, 6 weeks of punches, leaves and a payroll for last month approved by Finance.
 
 Configuration can also come from environment variables: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `APP_URL`, `TRUST_PROXY`, `APP_DEBUG`.
 
@@ -182,7 +185,7 @@ Settings let you turn off personal-device punching, limit it to office IP ranges
 
 Set it up once:
 
-1. On each department, choose its **Team leader** (Organization → Departments). To give one employee a different team leader, set it on that employee.
+1. On each department, choose its **Team leader** (Organization → Departments). For staff placed at a bank, choose each bank team's leader instead (Organization → Teams, e.g. CIB "Active"). To give one employee a different team leader, set it on that employee.
 2. On each department, choose an **Administrative manager**, or set a company-wide one in **Settings → Approval chain**.
 3. Give team leaders and managers a **login** (Employee page → Fingerprint & login), so they can approve.
 
@@ -215,8 +218,8 @@ Then **Settings → Email notifications** appears. Fill in the SMTP server (Gmai
 
 Go to **Import from Excel** and download a template. Column titles can be in English or Arabic, in any order:
 
-* **Employees**: `Code` (الكود), `Name` (الاسم), `Branch` (الفرع), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
-  Optional `Company / bank` (الشركة / البنك) column: the branch is looked up inside that company, and missing companies are created. It is needed when two companies have a branch with the same name.
+* **Employees**: `Code` (الكود), `Name` (الاسم), `Team` (التيم), `Branch` (الفرع), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
+  Optional `Company / bank` (الشركة / البنك) column: teams and the bank's own branches are looked up inside that company, and missing companies and teams are created. A branch name that is one of your offices is used for staff of any company. The column is needed when two companies have a team or branch with the same name.
   Rows are matched by code (existing employees are updated), and missing branches and departments are created.
 * **Attendance**: `Code` or `Device PIN`, plus either `Date` + `Check in` / `Check out`, `Date` + `Time` (one row per punch), or one date-time column.
   Punches that already exist are skipped.
@@ -268,7 +271,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, companies and branches (placing employees, filters), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, leave balances and the 3-month waiting period, holidays per department, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
 
 ## Security notes
 

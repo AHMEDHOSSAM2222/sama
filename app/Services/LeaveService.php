@@ -158,11 +158,11 @@ final class LeaveService
         return $leave['attachment'] ? self::attachmentDir() . '/' . (int) $leave['employee_id'] . '/' . basename($leave['attachment']) : null;
     }
 
-    /** Who may open a leave's attachment: HR / admin, the employee, the request's approvers and the employee's managers. */
+    /** Who may open a leave's attachment: HR (the requests page), the employee, the request's approvers and the employee's managers. */
     public static function canViewAttachment(array $user, array $leave): bool
     {
         $me = (int) ($user['employee_id'] ?? 0);
-        return in_array($user['role'], ['admin', 'hr'], true)
+        return \App\Core\Auth::can('requests', $user)
             || ($me && $me === (int) $leave['employee_id'])
             || ($me && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND approver_id = ?", [$leave['id'], $me]))
             || Team::canView($user, (int) $leave['employee_id']);

@@ -437,3 +437,9 @@ body.print-page { background: var(--bg); padding: 24px; }
 tr.row-highlight td { background: var(--primary-soft); }
 .finance-card { border-color: color-mix(in srgb, var(--info) 35%, var(--border)); margin-bottom: 16px; }
 .finance-card textarea { width: 100%; }
+
+/* Users and permissions */
+dialog.dialog-wide { width: min(760px, calc(100vw - 32px)); }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px 20px; }
+.perm-grid .check input:disabled + span { opacity: .65; }
+.perm-tags { display: flex; flex-wrap: wrap; gap: 4px; max-width: 520px; }

@@ -7,7 +7,7 @@
   <?php endif; ?>
 </div>
 
-<?php if (App\Core\Auth::isStaff()): ?>
+<?php if (App\Core\Auth::can('requests')): ?>
 <div class="card">
   <div class="card-header"><h2><?= e(__('Waiting at team leaders and managers')) ?></h2><span class="badge"><?= count($others) ?></span></div>
   <?php if (!$others): ?>

@@ -20,7 +20,7 @@ $total = array_sum($counts);
 
 <div class="chips" style="margin-bottom:14px">
   <?php foreach ($chips as $key => $label): $n = $key === '' ? $total : ($counts[$key] ?? 0); if ($key !== '' && !$n) continue; ?>
-    <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'company_id' => $filters['company_id'], 'branch_id' => $filters['branch_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
+    <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'company_id' => $filters['company_id'], 'team_id' => $filters['team_id'], 'branch_id' => $filters['branch_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
   <?php endforeach; ?>
 </div>
 

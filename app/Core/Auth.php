@@ -8,6 +8,29 @@ final class Auth
     private const MAX_ATTEMPTS = 5;
     private const LOCK_MINUTES = 15;
 
+    /**
+     * Pages a user can be given, in menu order. Admins open everything and are the only ones who manage
+     * users and their permissions. Approving as team leader or manager comes from where someone is assigned, not from here.
+     */
+    public const PERMISSIONS = [
+        'employees'       => ['Employees', 'add and edit employees, their documents, logins and fingerprints'],
+        'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches'],
+        'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
+        'payroll'         => ['Payroll', 'prepare the monthly payroll and send it to Finance'],
+        'payroll_approve' => ['Approve payroll', 'Finance: approve the payroll or return it to HR'],
+        'devices'         => ['Fingerprint terminals', 'add terminals and send them commands'],
+        'import'          => ['Import from Excel', 'import employees and attendance'],
+        'organization'    => ['Organization', 'companies and banks, teams, branches, departments, shifts, holidays, leave types'],
+        'settings'        => ['Settings', 'company settings, payroll rules, approval chain, kiosk'],
+    ];
+
+    /** What each role gets until the admin chooses this user's pages. */
+    public const ROLE_DEFAULTS = [
+        'hr'       => ['employees', 'attendance', 'requests', 'payroll', 'devices', 'import', 'organization', 'settings'],
+        'finance'  => ['payroll_approve'],
+        'employee' => [],
+    ];
+
     private static ?array $user = null;
     private static bool $loaded = false;
 
@@ -19,7 +42,7 @@ final class Auth
             $id = $_SESSION['user_id'] ?? null;
             if ($id) {
                 self::$user = DB::one(
-                    "SELECT u.id, u.username, u.role, u.employee_id, u.active,
+                    "SELECT u.id, u.username, u.role, u.permissions, u.employee_id, u.active,
                             e.first_name, e.last_name, e.code AS employee_code, e.status AS employee_status
                        FROM users u LEFT JOIN employees e ON e.id = u.employee_id
                       WHERE u.id = ? AND u.active = 1",
@@ -50,9 +73,63 @@ final class Auth
         return $u !== null && in_array($u['role'], $roles, true);
     }
 
-    public static function isStaff(): bool
+    /** The pages a user row may open (admin: all of them). @return list<string> */
+    public static function permissions(?array $user = null): array
     {
-        return self::is('admin', 'hr');
+        $user ??= self::user();
+        if (!$user) {
+            return [];
+        }
+        if ($user['role'] === 'admin') {
+            return array_keys(self::PERMISSIONS);
+        }
+        if (($user['permissions'] ?? null) === null) {
+            return self::ROLE_DEFAULTS[$user['role']] ?? [];
+        }
+        return array_values(array_intersect(array_keys(self::PERMISSIONS), explode(',', (string) $user['permissions'])));
+    }
+
+    /** True when the user (default: the signed-in one) may open any of these pages. */
+    public static function can(string|array $permission, ?array $user = null): bool
+    {
+        return (bool) array_intersect((array) $permission, self::permissions($user));
+    }
+
+    public static function isAdmin(?array $user = null): bool
+    {
+        $user ??= self::user();
+        return $user !== null && $user['role'] === 'admin';
+    }
+
+    /** Someone who opens office pages (not only self-service). */
+    public static function isStaff(?array $user = null): bool
+    {
+        return self::permissions($user) !== [];
+    }
+
+    /**
+     * Active users who may open a page (admins included unless $adminsToo is false).
+     * @return list<array{id:int,employee_id:?int}>
+     */
+    public static function usersWith(string $permission, bool $adminsToo = true): array
+    {
+        $out = [];
+        foreach (DB::all('SELECT id, role, permissions, employee_id FROM users WHERE active = 1 ORDER BY id') as $u) {
+            if (($adminsToo || $u['role'] !== 'admin') && self::can($permission, $u)) {
+                $out[] = ['id' => (int) $u['id'], 'employee_id' => $u['employee_id'] !== null ? (int) $u['employee_id'] : null];
+            }
+        }
+        return $out;
+    }
+
+    /** Signed-in user who may open any of these pages, else 403. */
+    public static function requirePermission(string ...$permissions): array
+    {
+        $u = self::requireLogin();
+        if (!self::can($permissions, $u)) {
+            throw new HttpException(403, 'You do not have permission to open this page.');
+        }
+        return $u;
     }
 
     public static function requireLogin(): array

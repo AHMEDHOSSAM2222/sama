@@ -12,7 +12,7 @@ final class DocumentController
     /** Only HR uploads employee papers; employees do not see or upload documents. */
     public function upload(string $id): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('employees');
         $emp = DB::one('SELECT id FROM employees WHERE id = ?', [(int) $id]);
         if (!$emp) {
             abort(404, __('Employee not found.'));
@@ -24,7 +24,7 @@ final class DocumentController
     /** View inline (PDF / image in the browser) or download with ?download=1. Employee papers are HR's only. */
     public function show(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $doc = DB::one('SELECT * FROM employee_documents WHERE id = ?', [(int) $id]);
         if (!$doc) {
             abort(404, __('Document not found.'));
@@ -38,7 +38,7 @@ final class DocumentController
 
     public function delete(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('employees');
         $doc = DB::one('SELECT * FROM employee_documents WHERE id = ?', [(int) $id]);
         if ($doc) {
             DocumentService::delete($doc);

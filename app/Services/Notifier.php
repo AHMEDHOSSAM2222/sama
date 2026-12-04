@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\App;
+use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Lang;
 use App\Core\Settings;
@@ -55,31 +56,32 @@ final class Notifier
         }
     }
 
-    /** An employee created their own account → tell HR and admins, so they know who has access. */
+    /** An employee created their own account → tell HR (the employees page) and admins, so they know who has access. */
     public static function accountCreated(int $userId, array $employee, string $username): void
     {
         $data = ['name' => full_name($employee), 'code' => $employee['code'], 'username' => $username];
-        foreach (DB::all("SELECT id FROM users WHERE active = 1 AND role IN ('hr','admin') AND id <> ?", [$userId]) as $row) {
-            self::notify((int) $row['id'], 'account_created', null, null, $data, '/employees/' . (int) $employee['id']);
+        foreach (Auth::usersWith('employees') as $row) {
+            if ($row['id'] !== $userId) {
+                self::notify($row['id'], 'account_created', null, null, $data, '/employees/' . (int) $employee['id']);
+            }
         }
     }
 
     /**
-     * Payroll between HR and Finance: 'submitted' tells Finance (or the admins when there is no Finance user yet);
-     * 'approved' and 'returned' tell HR.
+     * Payroll between HR and Finance: 'submitted' tells the users who approve payroll (or the admins when nobody else does);
+     * 'approved' and 'returned' tell the users who prepare it, and whoever sent it.
      */
     public static function payroll(string $event, array $run, array $actor, ?string $note = null): void
     {
         $person = !empty($actor['employee_id']) ? DB::one('SELECT first_name, last_name FROM employees WHERE id = ?', [(int) $actor['employee_id']]) : null;
         $data = ['period' => $run['period'], 'by' => $person ? full_name($person) : $actor['username'], 'note' => $note];
-        $recipients = match ($event) {
-            'submitted' => DB::all("SELECT id FROM users WHERE active = 1 AND role = 'finance'")
-                ?: DB::all("SELECT id FROM users WHERE active = 1 AND role = 'admin'"),
-            default => DB::all("SELECT id FROM users WHERE active = 1 AND (role IN ('hr','admin') OR id = ?)", [(int) ($run['submitted_by'] ?? 0)]),
+        $ids = match ($event) {
+            'submitted' => array_column(Auth::usersWith('payroll_approve', false) ?: Auth::usersWith('payroll_approve'), 'id'),
+            default => array_merge(array_column(Auth::usersWith('payroll'), 'id'), [(int) ($run['submitted_by'] ?? 0)]),
         };
-        foreach ($recipients as $row) {
-            if ((int) $row['id'] !== (int) $actor['id']) {
-                self::notify((int) $row['id'], 'payroll_' . $event, null, null, $data, '/payroll/' . (int) $run['id']);
+        foreach (array_unique(array_filter($ids)) as $id) {
+            if ($id !== (int) $actor['id']) {
+                self::notify($id, 'payroll_' . $event, null, null, $data, '/payroll/' . (int) $run['id']);
             }
         }
     }
@@ -102,9 +104,10 @@ final class Notifier
     /** @return list<int> users who may act on the step (never the requester) */
     private static function approverUsers(array $step, int $requesterEmployeeId): array
     {
-        $rows = $step['role'] === 'hr'
-            ? DB::all("SELECT id FROM users WHERE active = 1 AND role IN ('hr','admin') AND (employee_id IS NULL OR employee_id <> ?)", [$requesterEmployeeId])
-            : ($step['approver_id'] ? DB::all('SELECT id FROM users WHERE active = 1 AND employee_id = ?', [$step['approver_id']]) : []);
+        if ($step['role'] === 'hr') { // everyone with the requests page, except the requester
+            return array_column(array_filter(Auth::usersWith('requests'), static fn ($u) => $u['employee_id'] !== $requesterEmployeeId), 'id');
+        }
+        $rows = $step['approver_id'] ? DB::all('SELECT id FROM users WHERE active = 1 AND employee_id = ?', [$step['approver_id']]) : [];
         return array_map('intval', array_column($rows, 'id'));
     }
 
@@ -235,9 +238,9 @@ final class Notifier
             }
         }
         if (!$out) {
-            // Fallback: HR / admin users who are linked to an employee with an email.
-            $rows = DB::all("SELECT e.first_name, e.last_name, e.email FROM users u JOIN employees e ON e.id = u.employee_id
-                              WHERE u.active = 1 AND u.role IN ('hr','admin') AND e.email IS NOT NULL AND e.email <> ''");
+            // Fallback: users with the requests page (HR) who are linked to an employee with an email.
+            $ids = array_filter(array_column(Auth::usersWith('requests'), 'employee_id'));
+            $rows = $ids ? DB::all("SELECT first_name, last_name, email FROM employees WHERE id IN (" . DB::in($ids) . ") AND email IS NOT NULL AND email <> ''", array_values($ids)) : [];
             foreach ($rows as $r) {
                 if (filter_var($r['email'], FILTER_VALIDATE_EMAIL)) {
                     $out[strtolower($r['email'])] = full_name($r);

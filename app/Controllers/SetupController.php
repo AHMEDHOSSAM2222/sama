@@ -11,7 +11,7 @@ final class SetupController
 {
     public function departments(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         view('setup/departments', [
             'title' => __('Departments'),
             'departments' => DB::all(
@@ -29,7 +29,7 @@ final class SetupController
 
     public function saveDepartment(?string $id = null): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $name = mb_substr((string) input('name', ''), 0, 120);
         if ($name === '') {
             flash('error', __('Name is required.'));
@@ -50,7 +50,7 @@ final class SetupController
 
     public function deleteDepartment(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         DB::run('DELETE FROM departments WHERE id = ?', [(int) $id]);
         flash('success', __('Department deleted.'));
         redirect('/departments');
@@ -58,12 +58,13 @@ final class SetupController
 
     public function companies(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         view('setup/companies', [
             'title' => __('Companies and banks'),
             'companies' => DB::all(
                 "SELECT c.*,
                         (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id) AS branches,
+                        (SELECT COUNT(*) FROM teams t WHERE t.company_id = c.id) AS teams,
                         (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id AND e.status = 'active') AS employees
                    FROM companies c ORDER BY c.name"
             ),
@@ -73,7 +74,7 @@ final class SetupController
 
     public function saveCompany(?string $id = null): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $name = trim(mb_substr((string) input('name', ''), 0, 120));
         if ($name === '') {
             flash('error', __('Name is required.'));
@@ -97,7 +98,7 @@ final class SetupController
 
     public function deleteCompany(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $active = (int) DB::val("SELECT COUNT(*) FROM employees WHERE company_id = ? AND status = 'active'", [(int) $id]);
         if ($active > 0) {
             flash('error', __('This company still has :n active employees. Move them to another company first.', [':n' => $active]));
@@ -110,7 +111,7 @@ final class SetupController
 
     public function branches(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $company = input_int('company_id');
         view('setup/branches', [
             'title' => __('Branches'),
@@ -131,7 +132,7 @@ final class SetupController
 
     public function saveBranch(?string $id = null): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $name = trim(mb_substr((string) input('name', ''), 0, 120));
         $company = input_int('company_id');
         $company = $company && DB::val('SELECT id FROM companies WHERE id = ?', [$company]) ? $company : null;
@@ -168,15 +169,76 @@ final class SetupController
 
     public function deleteBranch(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         DB::run('DELETE FROM branches WHERE id = ?', [(int) $id]); // employees and terminals stay, without a branch
         flash('success', __('Branch deleted.'));
         back('/branches');
     }
 
+    /** Teams inside a bank or company (e.g. CIB "Active"), each with its own team leader. */
+    public function teams(): void
+    {
+        Auth::requirePermission('organization');
+        $company = input('company_id') === 'none' ? 'none' : input_int('company_id');
+        view('setup/teams', [
+            'title' => __('Teams'),
+            'teams' => DB::all(
+                "SELECT t.*, c.name AS company, c.kind, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
+                        (SELECT COUNT(*) FROM employees e WHERE e.team_id = t.id AND e.status = 'active') AS employees
+                   FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN employees l ON l.id = t.team_leader_id"
+                . match (true) { $company === 'none' => ' WHERE t.company_id IS NULL', (bool) $company => ' WHERE t.company_id = ' . (int) $company, default => '' }
+                . ' ORDER BY c.name IS NULL, c.name, t.name'
+            ),
+            'companies' => company_list(),
+            'company' => $company,
+            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
+        ]);
+    }
+
+    public function saveTeam(?string $id = null): void
+    {
+        Auth::requirePermission('organization');
+        $name = trim(mb_substr((string) input('name', ''), 0, 120));
+        $company = input_int('company_id');
+        $company = $company && DB::val('SELECT id FROM companies WHERE id = ?', [$company]) ? $company : null;
+        $back = '/teams' . ($company ? '?company_id=' . $company : '');
+        if ($name === '') {
+            flash('error', __('Name is required.'));
+            redirect($back);
+        }
+        if (DB::val('SELECT id FROM teams WHERE name = ? AND company_id <=> ? AND id <> ?', [$name, $company, (int) $id])) {
+            flash('error', __('This company already has a team with this name.'));
+            redirect($back);
+        }
+        $leader = input_int('team_leader_id');
+        $data = [
+            'company_id' => $company,
+            'name' => $name,
+            'team_leader_id' => $leader && DB::val('SELECT id FROM employees WHERE id = ?', [$leader]) ? $leader : null,
+        ];
+        DB::tx(static function () use ($id, $data): void {
+            if (!$id) {
+                DB::insert('teams', $data);
+                return;
+            }
+            DB::update('teams', $data, 'id = ?', [(int) $id]);
+            DB::run('UPDATE employees SET company_id = ? WHERE team_id = ?', [$data['company_id'], (int) $id]); // a team's people work for its company
+        });
+        flash('success', __('Team saved.'));
+        redirect($back);
+    }
+
+    public function deleteTeam(string $id): void
+    {
+        Auth::requirePermission('organization');
+        DB::run('DELETE FROM teams WHERE id = ?', [(int) $id]); // its employees stay, without a team
+        flash('success', __('Team deleted.'));
+        back('/teams');
+    }
+
     public function shifts(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         view('setup/shifts', [
             'title' => __('Shifts'),
             'shifts' => DB::all(
@@ -188,7 +250,7 @@ final class SetupController
 
     public function saveShift(?string $id = null): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $name = mb_substr((string) input('name', ''), 0, 80);
         $start = (string) input('start_time', '');
         $end = (string) input('end_time', '');
@@ -216,7 +278,7 @@ final class SetupController
 
     public function deleteShift(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         DB::run('DELETE FROM shifts WHERE id = ?', [(int) $id]);
         flash('success', __('Shift deleted. Its employees now use the default shift.'));
         redirect('/shifts');
@@ -224,7 +286,7 @@ final class SetupController
 
     public function holidays(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $year = (int) (input_int('year') ?? date('Y'));
         view('setup/holidays', [
             'title' => __('Public holidays'),
@@ -243,7 +305,7 @@ final class SetupController
 
     public function saveHoliday(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $from = (string) input('date', '');
         $to = (string) input('to_date', '') ?: $from;
         $name = mb_substr((string) input('name', ''), 0, 120);
@@ -265,7 +327,7 @@ final class SetupController
     /** Edit a holiday's name and the departments that work normally on it. */
     public function updateHoliday(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         $holiday = DB::one('SELECT * FROM holidays WHERE id = ?', [(int) $id]);
         $name = mb_substr((string) input('name', ''), 0, 120);
         if (!$holiday || $name === '') {
@@ -298,7 +360,7 @@ final class SetupController
 
     public function deleteHoliday(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('organization');
         DB::run('DELETE FROM holidays WHERE id = ?', [(int) $id]);
         flash('success', __('Holiday deleted.'));
         back('/holidays');

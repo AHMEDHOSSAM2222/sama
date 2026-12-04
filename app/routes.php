@@ -107,6 +107,10 @@ $r->post('/devices/{id}/delete', [C\DeviceController::class, 'destroy']);
 $r->post('/devices/{id}/command', [C\DeviceController::class, 'command']);
 
 // Organisation setup
+$r->get('/teams', [C\SetupController::class, 'teams']);
+$r->post('/teams', [C\SetupController::class, 'saveTeam']);
+$r->post('/teams/{id}', [C\SetupController::class, 'saveTeam']);
+$r->post('/teams/{id}/delete', [C\SetupController::class, 'deleteTeam']);
 $r->get('/companies', [C\SetupController::class, 'companies']);
 $r->post('/companies', [C\SetupController::class, 'saveCompany']);
 $r->post('/companies/{id}', [C\SetupController::class, 'saveCompany']);

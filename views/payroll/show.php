@@ -32,8 +32,8 @@ $base = '/payroll/' . $run['id'];
   <div class="alert alert-warn"><b><?= e(__('Finance returned this payroll:')) ?></b> “<?= e($run['finance_note']) ?>”</div>
 <?php endif; ?>
 <?php if ($edit && $financeApproval && !$financeUsers): ?>
-  <div class="alert alert-info"><?= e(__('There is no Finance user yet. Add one on the Users page with the role "Finance"; until then an admin approves the payroll.')) ?>
-    <a href="<?= e(url('/users')) ?>"><?= e(__('Users')) ?></a></div>
+  <div class="alert alert-info"><?= e(__('Nobody approves payroll yet. On the Users page give someone the page "Approve payroll" (for example the role "Finance"); until then an admin approves it.')) ?>
+    <?php if (App\Core\Auth::isAdmin()): ?><a href="<?= e(url('/users')) ?>"><?= e(__('Users and permissions')) ?></a><?php endif; ?></div>
 <?php endif; ?>
 <?php if ($submitted): ?>
   <div class="card finance-card">

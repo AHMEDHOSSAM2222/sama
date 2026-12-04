@@ -4,7 +4,8 @@ use App\Core\Lang;
 use App\Core\Settings;
 
 $u = Auth::user();
-$staff = Auth::isStaff();
+$staff = Auth::isStaff(); // opens at least one office page
+$can = static fn (string ...$p): bool => Auth::can($p);
 $current = '/' . trim(substr(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), strlen(App\Core\App::basePath())), '/');
 $nav = static function (string $href, string $label, string $icon, bool $exact = false, int $badge = 0) use ($current): string {
     $active = $exact ? $current === $href : ($current === $href || str_starts_with($current, rtrim($href, '/') . '/'));
@@ -12,14 +13,16 @@ $nav = static function (string $href, string $label, string $icon, bool $exact =
         . ($badge > 0 ? '<span class="nav-badge">' . $badge . '</span>' : '') . '</a>';
 };
 $approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
-$payrollWaiting = $u && in_array($u['role'], ['finance', 'admin'], true)
+$payrollWaiting = $u && Auth::can('payroll_approve')
     ? (int) \App\Core\DB::val("SELECT COUNT(*) FROM payroll_runs WHERE status = 'submitted'") : 0; // waiting for Finance
 $teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
     || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
     || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? OR team_leader_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
+    || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
 );
+$showApprovals = $can('requests') || ($u && $u['employee_id'] && ($isApprover || $approvalCount));
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
 <!doctype html>
@@ -38,39 +41,39 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="<?= e(url('/')) ?>"><?= logo_img('brand-logo', 'dark') ?></a>
     <nav class="nav">
-      <?php if ($staff): ?>
-        <?= $nav('/', 'Dashboard', 'dashboard', true) ?>
-        <?= $nav('/employees', 'Employees', 'users') ?>
-        <?= $nav('/attendance', 'Attendance', 'clock') ?>
-        <?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?>
-        <?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?>
-        <?= $nav('/devices', 'Fingerprint terminals', 'device') ?>
-        <?= $nav('/import', 'Import from Excel', 'download') ?>
+      <?php /* Each office page shows only for users who were given it (Users page); the admin sees everything. */ ?>
+      <?php if ($can('attendance')): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
+      <?php if ($can('employees')): ?><?= $nav('/employees', 'Employees', 'users') ?><?php endif; ?>
+      <?php if ($can('attendance')): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
+      <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
+      <?php if ($can('payroll', 'payroll_approve')): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
+      <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
+      <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>
+      <?php if ($can('requests')): ?>
         <div class="nav-section"><?= e(__('Requests')) ?></div>
         <?= $nav('/leaves', 'Leaves', 'leave') ?>
         <?= $nav('/permissions', 'Permissions', 'clock') ?>
         <?= $nav('/missions', 'Missions', 'globe') ?>
-        <div class="nav-section"><?= e(__('Organization')) ?></div>
-        <?= $nav('/companies', 'Companies and banks', 'bank') ?>
-        <?= $nav('/branches', 'Branches', 'pin') ?>
-        <?= $nav('/departments', 'Departments', 'building') ?>
-        <?= $nav('/shifts', 'Shifts', 'clock') ?>
-        <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
-        <?= $nav('/leave-types', 'Leave types', 'leave') ?>
-        <?php if ($staff): ?>
-          <?= $nav('/users', 'Users', 'user') ?>
-          <?= $nav('/settings', 'Settings', 'settings') ?>
-        <?php endif; ?>
       <?php endif; ?>
-      <?php if ($u && $u['role'] === 'finance'): ?>
-        <div class="nav-section"><?= e(__('Finance')) ?></div>
-        <?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?>
+      <?php if ($can('organization', 'settings') || Auth::isAdmin()): ?>
+        <div class="nav-section"><?= e(__('Organization')) ?></div>
+        <?php if ($can('organization')): ?>
+          <?= $nav('/companies', 'Companies and banks', 'bank') ?>
+          <?= $nav('/teams', 'Teams', 'users') ?>
+          <?= $nav('/branches', 'Branches', 'pin') ?>
+          <?= $nav('/departments', 'Departments', 'building') ?>
+          <?= $nav('/shifts', 'Shifts', 'clock') ?>
+          <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
+          <?= $nav('/leave-types', 'Leave types', 'leave') ?>
+        <?php endif; ?>
+        <?php if (Auth::isAdmin()): ?><?= $nav('/users', 'Users and permissions', 'user') ?><?php endif; ?>
+        <?php if ($can('settings')): ?><?= $nav('/settings', 'Settings', 'settings') ?><?php endif; ?>
       <?php endif; ?>
       <?php if ($u && $u['employee_id']): ?>
-        <?php if ($staff || $u['role'] === 'finance'): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
+        <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
         <?php if ($teamSize): ?><?= $nav('/team', 'My team', 'users') ?><?php endif; ?>
-        <?php if (!$staff && ($isApprover || $approvalCount)): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
+        <?php if (!$staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
         <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
         <?= $nav('/me/leaves', 'My leaves', 'leave') ?>
         <?= $nav('/me/permissions', 'My permissions', 'clock') ?>

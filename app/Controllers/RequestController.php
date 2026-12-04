@@ -13,7 +13,7 @@ final class RequestController
 {
     public function permissions(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         [$status, $month, $where, $params] = $this->filters('r.permission_date');
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
@@ -37,7 +37,7 @@ final class RequestController
 
     public function storePermission(): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('requests');
         try {
             RequestService::createPermission(
                 (int) input_int('employee_id'), (string) input('date'), (string) input('from_time'), (string) input('to_time'),
@@ -52,7 +52,7 @@ final class RequestController
 
     public function missions(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         [$status, $month, $where, $params] = $this->filters('r.start_date');
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
@@ -77,7 +77,7 @@ final class RequestController
 
     public function storeMission(): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('requests');
         try {
             RequestService::createMission(
                 (int) input_int('employee_id'), (string) input('start_date'), (string) input('end_date'),

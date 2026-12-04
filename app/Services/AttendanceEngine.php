@@ -72,6 +72,10 @@ final class AttendanceEngine
             $where[] = 'e.company_id = ?';
             $params[] = $filter['company_id'];
         }
+        if (!empty($filter['team_id'])) {
+            $where[] = 'e.team_id = ?';
+            $params[] = $filter['team_id'];
+        }
         if (!empty($filter['branch_id'])) {
             $where[] = 'e.branch_id = ?';
             $params[] = $filter['branch_id'];
@@ -80,12 +84,13 @@ final class AttendanceEngine
             $where[] = "e.status = 'active'";
         }
         $rows = DB::all(
-            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.branch_id, e.base_salary,
-                    e.allowances, e.status, d.name AS department, c.name AS company, b.name AS branch,
+            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.team_id, e.branch_id, e.base_salary,
+                    e.allowances, e.status, d.name AS department, c.name AS company, t.name AS team, b.name AS branch,
                     s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
+               LEFT JOIN teams t ON t.id = e.team_id
                LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
               WHERE ' . implode(' AND ', $where) . '

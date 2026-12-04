@@ -12,7 +12,7 @@ final class DeviceController
 {
     public function index(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         view('devices/index', [
             'title' => __('Fingerprint terminals'),
             'devices' => DB::all(
@@ -29,7 +29,7 @@ final class DeviceController
 
     public function store(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         $sn = (string) input('serial_number', '');
         $name = (string) input('name', '');
         if (!preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $sn) || $name === '') {
@@ -54,7 +54,7 @@ final class DeviceController
 
     public function show(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         view('devices/show', [
             'title' => $device['name'],
@@ -71,7 +71,7 @@ final class DeviceController
 
     public function update(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         $name = (string) input('name', '');
         if ($name === '') {
@@ -89,7 +89,7 @@ final class DeviceController
 
     public function approve(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         DB::update('devices', ['approved' => 1], 'id = ?', [$device['id']]);
         $n = DeviceService::syncAll((int) $device['id']);
@@ -99,7 +99,7 @@ final class DeviceController
 
     public function destroy(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         DB::run('DELETE FROM devices WHERE id = ?', [(int) $id]);
         flash('success', __('Terminal removed. Its punches are kept.'));
         redirect('/devices');
@@ -107,7 +107,7 @@ final class DeviceController
 
     public function command(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         $action = (string) input('action', '');
         switch ($action) {

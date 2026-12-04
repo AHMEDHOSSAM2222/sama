@@ -13,8 +13,8 @@ final class DashboardController
     public function index(): void
     {
         $user = Auth::requireLogin();
-        if (!Auth::isStaff()) {
-            redirect($user['role'] === 'finance' && !$user['employee_id'] ? '/payroll' : '/me');
+        if (!Auth::can('attendance', $user)) { // the dashboard is about today's attendance
+            redirect(home_path($user));
         }
         $today = today();
         $data = AttendanceEngine::compute($today, $today);
@@ -68,7 +68,7 @@ final class DashboardController
 
     public function live(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('attendance');
         json_response([
             'punches' => array_map(static fn ($p) => [
                 'name'   => full_name($p),

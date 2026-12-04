@@ -84,11 +84,32 @@
         });
         const title = $('[data-dialog-title]', dlg);
         if (title && btn.dataset.title) title.textContent = btn.dataset.title;
+        form.dispatchEvent(new Event('values-applied'));
       }
       dlg.showModal();
     })
   );
   $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
+
+  // Users page: picking a role fills in its usual pages; an admin opens every page, so the boxes are locked
+  $$('select[data-role-select]').forEach((select) => {
+    const form = select.form;
+    const presets = JSON.parse(select.dataset.presets || '{}');
+    const boxes = $$('input[name="permissions[]"]', form);
+    const note = $('[data-admin-note]', form);
+    const sync = () => {
+      const admin = select.value === 'admin';
+      boxes.forEach((b) => { b.disabled = admin; if (admin) b.checked = true; });
+      if (note) note.hidden = !admin;
+    };
+    select.addEventListener('change', () => {
+      const pages = presets[select.value] || [];
+      boxes.forEach((b) => { b.checked = pages.includes(b.value); });
+      sync();
+    });
+    form.addEventListener('values-applied', sync);
+    sync();
+  });
 
   // Leave forms: show the attachment field (and require it) when the chosen leave type needs one
   $$('[data-attachment-select]').forEach((select) => {
@@ -104,25 +125,31 @@
     sync();
   });
 
-  // Employee form: the branch list follows the chosen company / bank, and picking a branch picks its company
+  // Employee form: the team and branch lists follow the chosen company / bank, and picking a team or a bank's branch picks
+  // its company. Our own offices (data-company="0") fit staff of any company; a team belongs to exactly one company.
   $$('select[data-company-select]').forEach((company) => {
-    const branch = $('select[data-branch-select]', company.form);
-    if (!branch) return;
+    const followers = $$('select[data-follows-company]', company.form);
+    if (!followers.length) return;
     const filter = () => {
       const id = company.value;
-      $$('option[data-company]', branch).forEach((o) => {
-        const show = id === '' || o.dataset.company === id;
-        o.hidden = !show;
-        o.disabled = !show;
+      followers.forEach((select) => {
+        const ownAlways = select.hasAttribute('data-own-always');
+        $$('option[data-company]', select).forEach((o) => {
+          const show = id === '' || o.dataset.company === id || (ownAlways && o.dataset.company === '0');
+          o.hidden = !show;
+          o.disabled = !show;
+        });
+        $$('optgroup', select).forEach((g) => { g.hidden = !$$('option', g).some((o) => !o.hidden); });
+        if (select.selectedOptions[0]?.disabled) select.value = '';
       });
-      $$('optgroup', branch).forEach((g) => { g.hidden = !$$('option', g).some((o) => !o.hidden); });
-      if (branch.selectedOptions[0]?.disabled) branch.value = '';
     };
     company.addEventListener('change', filter);
-    branch.addEventListener('change', () => {
-      const owner = branch.selectedOptions[0]?.dataset.company;
-      if (owner && owner !== '0' && company.value !== owner) { company.value = owner; filter(); }
-    });
+    followers.forEach((select) => select.addEventListener('change', () => {
+      const owner = select.selectedOptions[0]?.dataset.company;
+      if (owner === undefined) return;
+      if (owner !== '0' && company.value !== owner) { company.value = owner; filter(); }
+      else if (owner === '0' && !select.hasAttribute('data-own-always') && company.value !== '') { company.value = ''; filter(); } // our own team
+    }));
     filter();
   });
 

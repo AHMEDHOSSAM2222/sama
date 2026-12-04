@@ -12,7 +12,7 @@ final class LeaveController
 {
     public function index(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         $status = (string) input('status', 'pending');
         $where = '1=1';
         $params = [];
@@ -42,7 +42,7 @@ final class LeaveController
 
     public function store(): void
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('requests');
         try {
             LeaveService::create(
                 (int) input_int('employee_id'),
@@ -89,7 +89,7 @@ final class LeaveController
 
     private function review(int $id, string $status): never
     {
-        $user = Auth::requireRole('admin', 'hr');
+        $user = Auth::requirePermission('requests');
         try {
             $result = Workflow::act('leave', $id, $user, $status === 'approved', (string) input('note', ''));
             flash('success', $result === 'pending' ? __('Approved — sent to the next step.') : __('Request :status.', [':status' => __($result)]));
@@ -101,7 +101,7 @@ final class LeaveController
 
     public function balances(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         $year = (int) (input_int('year') ?? date('Y'));
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         $rows = [];
@@ -113,7 +113,7 @@ final class LeaveController
 
     public function types(): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         view('leaves/types', [
             'title' => __('Leave types'),
             'types' => DB::all('SELECT lt.*, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used FROM leave_types lt ORDER BY name'),
@@ -122,7 +122,7 @@ final class LeaveController
 
     public function saveType(?string $id = null): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         $name = (string) input('name', '');
         $days = (string) input('days_per_year', '');
         $color = (string) input('color', '#2563eb');
@@ -149,7 +149,7 @@ final class LeaveController
 
     public function deleteType(string $id): void
     {
-        Auth::requireRole('admin', 'hr');
+        Auth::requirePermission('requests');
         if (DB::val('SELECT COUNT(*) FROM leave_requests WHERE leave_type_id = ?', [(int) $id])) {
             flash('error', __('This leave type is used by leave requests and cannot be deleted.'));
         } else {

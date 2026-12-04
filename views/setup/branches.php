@@ -4,7 +4,7 @@
     <option value=""><?= e(__('All companies and banks')) ?></option><?= company_options($companies, $company) ?>
   </select>
   <?php endif; ?>
-  <span class="hint"><?= e(__('Each employee and fingerprint terminal can belong to a branch. Attendance, employees and payroll can be filtered by branch.')) ?></span>
+  <span class="hint"><?= e(__('Your offices, e.g. Cairo, Assiut and Alexandria (a bank can have branches of its own too). Each employee and fingerprint terminal belongs to a branch; staff of any bank can work in your offices.')) ?></span>
   <span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="branch-dialog" data-action="<?= e(url('/branches')) ?>" data-title="<?= e(__('New branch')) ?>" data-values="<?= e(json_encode(['company_id' => $company ?: ''])) ?>"><?= icon('plus') ?> <?= e(__('New branch')) ?></button></form>
 <?php if ($branches && $unassigned > 0): ?>

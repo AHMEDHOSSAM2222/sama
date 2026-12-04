@@ -28,7 +28,7 @@
           <div class="field"><label><?= e(__('Lateness deduction rate')) ?> <span class="hint"><?= e(__('× minute rate, 0 = off')) ?></span></label><input type="number" name="late_deduction_rate" value="<?= e($s['late_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
           <div class="field"><label><?= e(__('Absence deduction rate')) ?> <span class="hint"><?= e(__('× daily rate, 0 = off')) ?></span></label><input type="number" name="absence_deduction_rate" value="<?= e($s['absence_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
           <label class="check full"><input type="checkbox" name="payroll_finance_approval" value="1"<?= $chk('payroll_finance_approval') ?>> <span><?= e(__('Finance approves the payroll before payslips are released')) ?>
-            <small class="hint"><?= e(__('HR sends the month to Finance. Finance users (role "Finance" on the Users page) approve it or return it with a note.')) ?></small></span></label>
+            <small class="hint"><?= e(__('HR sends the month to Finance. Users with the page "Approve payroll" (Users page) approve it or return it with a note.')) ?></small></span></label>
         </div></div>
     </div>
 

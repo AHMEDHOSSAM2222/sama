@@ -594,15 +594,42 @@ function time_ago(string $datetime): string
     };
 }
 
-/** Role names. HR and admin have the same full access; "long" adds that hint for role pickers. */
+/** Role names; "long" adds what the role opens by default, for role pickers. */
 function role_label(string $role, bool $long = false): string
 {
     $label = __(['admin' => 'Admin', 'hr' => 'HR', 'finance' => 'Finance', 'employee' => 'Employee'][$role] ?? ucfirst($role));
     return match (true) {
-        $long && in_array($role, ['admin', 'hr'], true) => $label . ' — ' . __('full access'),
+        $long && $role === 'admin' => $label . ' — ' . __('everything, and gives users their permissions'),
+        $long && $role === 'hr' => $label . ' — ' . __('HR pages'),
         $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
+        $long && $role === 'employee' => $label . ' — ' . __('self-service only'),
         default => $label,
     };
+}
+
+/** Name of a page permission (see Auth::PERMISSIONS). */
+function permission_label(string $key): string
+{
+    return __(\App\Core\Auth::PERMISSIONS[$key][0] ?? $key);
+}
+
+/** Where a user lands: the dashboard, their own day, or the first page they may open. */
+function home_path(array $user): string
+{
+    if (\App\Core\Auth::can('attendance', $user)) {
+        return '/';
+    }
+    if (!empty($user['employee_id'])) {
+        return '/me';
+    }
+    $first = ['employees' => '/employees', 'requests' => '/leaves', 'payroll' => '/payroll', 'payroll_approve' => '/payroll',
+              'devices' => '/devices', 'import' => '/import', 'organization' => '/companies', 'settings' => '/settings'];
+    foreach (\App\Core\Auth::permissions($user) as $perm) {
+        if (isset($first[$perm])) {
+            return $first[$perm];
+        }
+    }
+    return \App\Core\Auth::isAdmin($user) ? '/users' : '/account';
 }
 
 // ---------------------------------------------------------------- companies, banks and their branches
@@ -623,6 +650,34 @@ function branch_list(?int $companyId = null): array
     );
 }
 
+/** Teams with their company (companies first, our own teams last), optionally only one company's. */
+function team_list(?int $companyId = null): array
+{
+    return \App\Core\DB::all(
+        'SELECT t.id, t.name, t.company_id, c.name AS company, t.team_leader_id FROM teams t LEFT JOIN companies c ON c.id = t.company_id'
+        . ($companyId ? ' WHERE t.company_id = ' . $companyId : '')
+        . ' ORDER BY c.name IS NULL, c.name, t.name'
+    );
+}
+
+/** <option>s for a team select, grouped by company; each option carries its company (0 = our own staff). */
+function team_options(array $teams, mixed $selected): string
+{
+    $grouped = count(array_unique(array_map(static fn ($t) => (int) ($t['company_id'] ?? 0), $teams))) > 1;
+    $html = '';
+    $current = false;
+    foreach ($teams as $t) {
+        $company = $t['company'] ?? null;
+        if ($grouped && $company !== $current) {
+            $html .= ($current !== false ? '</optgroup>' : '') . '<optgroup label="' . e($company ?? __('Our own staff')) . '">';
+            $current = $company;
+        }
+        $html .= '<option value="' . (int) $t['id'] . '" data-company="' . (int) ($t['company_id'] ?? 0) . '"' . selected($selected, $t['id']) . '>'
+            . e($t['name']) . '</option>';
+    }
+    return $html . ($grouped && $current !== false ? '</optgroup>' : '');
+}
+
 function company_kind(string $kind): string
 {
     // Own keys, because the plain "Company" key is the settings title ("الشركة") and a type badge needs "شركة"
@@ -630,10 +685,10 @@ function company_kind(string $kind): string
     return str_starts_with($label, 'kind:') ? ($kind === 'bank' ? 'Bank' : 'Company') : $label;
 }
 
-/** "CIB · Smart Village", or just the branch or company name. */
-function org_label(?string $company, ?string $branch): string
+/** "CIB · Active · Cairo": company, team and branch, whichever are set. */
+function org_label(?string $company, ?string $branch, ?string $team = null): string
 {
-    return implode(' · ', array_filter([$company, $branch], static fn ($v) => $v !== null && $v !== ''));
+    return implode(' · ', array_filter([$company, $team, $branch], static fn ($v) => $v !== null && $v !== ''));
 }
 
 /** <option>s for a branch select, grouped by company. Each option carries its company for the employee form. */
@@ -663,9 +718,9 @@ function company_options(array $companies, mixed $selected): string
 }
 
 /**
- * Company / branch filter from the query string. "none" (when allowed) means "not set".
- * A branch that is not one of the chosen company's branches is ignored.
- * @return array{company_id:int|string|null,branch_id:int|string|null}
+ * Company / team / branch filter from the query string. "none" (when allowed) means "not set".
+ * A team of another company is ignored; so is another company's branch (our own offices fit any company).
+ * @return array{company_id:int|string|null,team_id:int|string|null,branch_id:int|string|null}
  */
 function org_filter(bool $allowNone = false): array
 {
@@ -674,12 +729,19 @@ function org_filter(bool $allowNone = false): array
         return $allowNone && $v === 'none' ? 'none' : (ctype_digit($v) && (int) $v > 0 ? (int) $v : null);
     };
     $company = $read('company_id');
+    $team = $read('team_id');
     $branch = $read('branch_id');
+    if (is_int($team) && $company !== null) {
+        $owner = (int) \App\Core\DB::val('SELECT COALESCE(company_id, 0) FROM teams WHERE id = ?', [$team]);
+        if ($owner !== ($company === 'none' ? 0 : $company)) {
+            $team = null;
+        }
+    }
     if (is_int($company) && is_int($branch)
-        && (int) \App\Core\DB::val('SELECT COALESCE(company_id, 0) FROM branches WHERE id = ?', [$branch]) !== $company) {
+        && !in_array((int) \App\Core\DB::val('SELECT COALESCE(company_id, 0) FROM branches WHERE id = ?', [$branch]), [0, $company], true)) {
         $branch = null;
     }
-    return ['company_id' => $company, 'branch_id' => $branch];
+    return ['company_id' => $company, 'team_id' => $team, 'branch_id' => $branch];
 }
 
 /** SQL conditions for org_filter() on the employees table aliased $e. @return array{0:list<string>,1:list<int>} */
@@ -687,7 +749,10 @@ function org_where(array $filter, string $e = 'e'): array
 {
     $where = [];
     $params = [];
-    foreach (['company_id', 'branch_id'] as $key) {
+    foreach (['company_id', 'team_id', 'branch_id'] as $key) {
+        if (!array_key_exists($key, $filter)) {
+            continue;
+        }
         if ($filter[$key] === 'none') {
             $where[] = "$e.$key IS NULL";
         } elseif (is_int($filter[$key])) {

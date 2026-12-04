@@ -22,7 +22,8 @@ final class Importer
         'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
         'department'  => ['department', 'dept', 'القسم', 'الإدارة'],
         'company'     => ['company', 'company / bank', 'company name', 'bank', 'client', 'الشركة', 'البنك', 'الشركة / البنك', 'العميل', 'جهة العمل'],
-        'branch'      => ['branch', 'branch name', 'location', 'site', 'الفرع', 'فرع', 'اسم الفرع'],
+        'team'        => ['team', 'team name', 'portfolio', 'التيم', 'تيم', 'الفريق', 'اسم التيم', 'المحفظة'],
+        'branch'      => ['branch', 'branch name', 'location', 'site', 'office', 'الفرع', 'فرع', 'اسم الفرع', 'المكتب'],
         'shift'       => ['shift', 'الوردية', 'الشيفت'],
         'hire_date'   => ['hire date', 'hiring date', 'joining date', 'join date', 'start date', 'date of joining', 'تاريخ التعيين', 'تاريخ الالتحاق'],
         'base_salary' => ['base salary', 'salary', 'basic salary', 'basic', 'الراتب', 'الراتب الأساسي', 'المرتب', 'المرتب الأساسي', 'الأساسي'],
@@ -62,6 +63,12 @@ final class Importer
         foreach (DB::all('SELECT id, name, company_id FROM branches') as $b) {
             $branches[(int) $b['company_id'] . '|' . $b['name']] = (int) $b['id'];
             $branchNames[$b['name']][] = [(int) $b['id'], $b['company_id'] ? (int) $b['company_id'] : null];
+        }
+        $teams = [];     // "companyId|name" => team id (0 = our own team)
+        $teamNames = []; // name => list of [team id, company id|null]
+        foreach (DB::all('SELECT id, name, company_id FROM teams') as $t) {
+            $teams[(int) $t['company_id'] . '|' . $t['name']] = (int) $t['id'];
+            $teamNames[$t['name']][] = [(int) $t['id'], $t['company_id'] ? (int) $t['company_id'] : null];
         }
         $shifts = [];
         foreach (DB::all('SELECT id, name FROM shifts') as $s) {
@@ -108,9 +115,34 @@ final class Importer
                 $companyId = (int) $companies[$company];
                 $data['company_id'] = $companyId;
             }
+            if ($get('team') !== '') { // a team belongs to the row's company (or the employee's current one); a new name creates it
+                $team = mb_substr($get('team'), 0, 120);
+                $teamCompany = $companyId ?? (($c = DB::val('SELECT company_id FROM employees WHERE code = ?', [$code])) ? (int) $c : null);
+                $known = $teamNames[$team] ?? [];
+                if ($teamCompany === null && count($known) === 1) { // the only team with that name decides the company
+                    [$data['team_id'], $owner] = $known[0];
+                    if ($owner) {
+                        $data['company_id'] = $companyId = $owner;
+                    }
+                } elseif ($teamCompany === null && count($known) > 1) {
+                    $result['errors'][] = ['row' => $line, 'message' => __('Team ":t" exists in more than one company — add a "Company / bank" column.', [':t' => $team])];
+                } else {
+                    $key = ($teamCompany ?? 0) . '|' . $team;
+                    if (!isset($teams[$key])) {
+                        $teams[$key] = DB::insert('teams', ['company_id' => $teamCompany, 'name' => $team]);
+                        $teamNames[$team][] = [$teams[$key], $teamCompany];
+                    }
+                    $data['team_id'] = $teams[$key];
+                }
+            }
             if ($get('branch') !== '') { // a new branch name creates the branch (under the row's company)
                 $branch = mb_substr($get('branch'), 0, 120);
                 $known = $branchNames[$branch] ?? [];
+                $officeOnly = isset($branches['0|' . $branch]) && ($companyId === null || !isset($branches[$companyId . '|' . $branch]));
+                if ($officeOnly) { // our own office by that name: staff of any company can work there
+                    $known = [[$branches['0|' . $branch], null]];
+                    $companyId = null;
+                }
                 if ($companyId === null && count($known) === 1) { // the only branch with that name decides the company
                     [$data['branch_id'], $owner] = $known[0];
                     if ($owner) {
@@ -394,11 +426,11 @@ final class Importer
             ]]];
         }
         return [['name' => 'Employees', 'headers' => [
-            'Code', 'Name', 'Department', 'Company / bank', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
+            'Code', 'Name', 'Department', 'Company / bank', 'Team', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
             'National ID', 'Device PIN', 'Shift', 'Team leader code',
         ], 'rows' => [
-            ['E001', 'Ahmed Hassan', 'Engineering', '', 'Head office', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
-            ['E002', 'Mona Adel', 'Collection', 'CIB', 'Smart Village', 'Collection Officer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
+            ['E001', 'Ahmed Hassan', 'Engineering', '', '', 'Cairo', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],
+            ['E002', 'Mona Adel', 'Collection', 'CIB', 'Active', 'Assiut', 'Collection Officer', '15/03/2025', '18000', '1000', '01098765432', '', '', '2', '', 'E001'],
         ]]];
     }
 }

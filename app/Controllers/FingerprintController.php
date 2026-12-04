@@ -31,7 +31,7 @@ final class FingerprintController
         if (!$employeeId) {
             abort(400, __('Your account is not linked to an employee record.'));
         }
-        if ($employeeId !== Auth::employeeId() && !Auth::isStaff()) {
+        if ($employeeId !== Auth::employeeId() && !Auth::can('employees')) {
             abort(403);
         }
         $emp = DB::one("SELECT * FROM employees WHERE id = ? AND status = 'active'", [$employeeId]);
@@ -65,7 +65,7 @@ final class FingerprintController
         if (!$ctx || $ctx['expires'] < time()) {
             abort(400, __('The fingerprint request expired. Please try again.'));
         }
-        if ($ctx['employee_id'] !== Auth::employeeId() && !Auth::isStaff()) {
+        if ($ctx['employee_id'] !== Auth::employeeId() && !Auth::can('employees')) {
             abort(403);
         }
         $credential = input('credential');
@@ -129,7 +129,7 @@ final class FingerprintController
     {
         Auth::requireLogin();
         $cred = DB::one('SELECT * FROM webauthn_credentials WHERE id = ?', [(int) $id]);
-        if (!$cred || ((int) $cred['employee_id'] !== Auth::employeeId() && !Auth::isStaff())) {
+        if (!$cred || ((int) $cred['employee_id'] !== Auth::employeeId() && !Auth::can('employees'))) {
             abort(404);
         }
         DB::run('DELETE FROM webauthn_credentials WHERE id = ?', [$cred['id']]);
