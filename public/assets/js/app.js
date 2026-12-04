@@ -242,36 +242,4 @@
     document.addEventListener('focusout', () => { tip.hidden = true; });
     document.addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
   }
-
-  // Dashboard live punch feed
-  const feed = $('[data-live-feed]');
-  if (feed) {
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    let last = feed.dataset.first || '';
-    const refresh = async () => {
-      try {
-        const res = await fetch(feed.dataset.liveFeed, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-        if (!res.ok) return;
-        const data = await res.json();
-        const first = data.punches[0] ? data.punches[0].date + data.punches[0].time + data.punches[0].name : '';
-        if (first !== last) {
-          feed.innerHTML = data.punches.length
-            ? data.punches.map((p, i) => `<li class="${i === 0 && last ? 'flash' : ''}"><span class="time">${esc(p.time)}</span>
-                <span class="who"><b>${esc(p.name)}</b><small>${esc(p.source)}${p.device ? ' · ' + esc(p.device) : ''}</small></span>
-                <small class="muted">${esc(p.date)}</small></li>`).join('')
-            : `<li class="muted">${esc(T('No punches yet'))}</li>`;
-          last = first;
-        }
-        data.devices.forEach((d) => {
-          const badge = document.querySelector(`[data-device-status="${d.id}"]`);
-          if (badge) {
-            badge.className = 'badge ' + (d.online ? 'badge-online' : 'badge-offline');
-            badge.innerHTML = `<span class="dot"></span> ${esc(T(d.online ? 'Online' : 'Offline'))}`;
-          }
-        });
-      } catch (_) { /* offline — try again next tick */ }
-    };
-    setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  }
 })();

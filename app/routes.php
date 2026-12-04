@@ -27,7 +27,6 @@ $r->post('/account/password', [C\AuthController::class, 'changePassword']);
 
 // Dashboard
 $r->get('/', [C\DashboardController::class, 'index']);
-$r->get('/dashboard/live', [C\DashboardController::class, 'live']);
 
 // Employees
 $r->get('/employees', [C\EmployeeController::class, 'index']);

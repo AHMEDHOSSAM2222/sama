@@ -1343,48 +1343,42 @@ test('absence streaks: listed from N working days in a row, longest first, looke
     assert_eq([$gone, $new], array_map(static fn ($s) => (int) $s['employee']['id'], AttendanceEngine::absenceStreaks($recent, 5)), 'a higher setting lists fewer');
 });
 
-test('dashboard groups: head count and today per branch, company, department and team; small groups fold into Other', function () {
+test('dashboard branches: head count and who came in today per branch, biggest first, "No branch" last', function () {
     $bank = DB::insert('companies', ['name' => 'Group Bank', 'kind' => 'bank']);
     $office = DB::insert('branches', ['name' => 'Group Office']);
     $bankBranch = DB::insert('branches', ['name' => 'Group Tower', 'company_id' => $bank]);
-    $team = DB::insert('teams', ['name' => 'Group Team', 'company_id' => $bank]);
     $today = '2025-06-01';
-    $row = static fn (int $i, string $status, ?int $branch, ?int $company, ?int $dept, ?int $teamId = null) => ['employee' => [
-        'id' => $i, 'branch_id' => $branch, 'company_id' => $company, 'company' => $company ? 'Group Bank' : null,
-        'department_id' => $dept, 'department' => $dept ? sprintf('Dept %02d', $dept) : null, 'team_id' => $teamId, 'team' => $teamId ? 'Group Team' : null,
-    ], 'days' => [$today => ['status' => $status]]];
+    $row = static fn (string $status, ?int $branch) => ['employee' => ['branch_id' => $branch], 'days' => [$today => ['status' => $status]]];
     $data = [
-        $row(1, 'present', $office, null, 1), $row(2, 'late', $office, null, 1), $row(3, 'absent', $bankBranch, $bank, 1, $team),
-        $row(4, 'mission', null, null, 2), $row(5, 'leave', null, null, 3), $row(6, 'pending', null, null, 4),
-        $row(7, 'weekend', null, null, 5), $row(8, 'holiday', null, null, 6), $row(9, 'absent', null, $bank, 7, $team),
-        $row(10, 'present', null, null, 8), $row(11, 'present', null, null, 9), $row(12, 'present', null, null, null),
-        $row(13, 'not_hired', $office, null, 1),
+        $row('present', $office), $row('late', $office), $row('absent', $office), $row('absent', $bankBranch),
+        $row('mission', null), $row('leave', null), $row('pending', null), $row('weekend', null), $row('holiday', null), $row('present', null),
+        $row('not_hired', $office),
     ];
-    $g = DashboardController::groups($data, $today);
-    assert_eq(['total' => 12, 'present' => 4, 'late' => 1, 'absent' => 2, 'leave' => 2, 'pending' => 1, 'off' => 2], $g['all'], 'not hired yet is left out; mission counts with leave');
-    assert_eq(['Group Office', 'Group Bank · Group Tower', 'No branch'], array_column($g['branch'], 'label'), '"No branch" last although it is the biggest');
-    assert_eq([2, 1, 9], array_column($g['branch'], 'total'));
-    assert_eq(['present' => 1, 'late' => 1], array_intersect_key($g['branch'][0], ['present' => 1, 'late' => 1]));
-    assert_true(str_contains($g['branch'][1]['href'], "branch_id=$bankBranch") && $g['branch'][2]['href'] === '', 'bars link to the branch attendance');
-    assert_eq([['Our own staff (no company)', 10], ['Group Bank', 2]], array_map(static fn ($r) => [$r['label'], $r['total']], $g['company']));
-    assert_eq(8, count($g['department']), '10 departments: the biggest 7 and "Other"');
-    assert_eq(['Dept 01', 3], [$g['department'][0]['label'], $g['department'][0]['total']]);
-    assert_eq(['Other (3)', 3, ''], [$g['department'][7]['label'], $g['department'][7]['total'], $g['department'][7]['href']]);
-    assert_eq([['Group Bank · Group Team', 2, 2]], array_map(static fn ($r) => [$r['label'], $r['total'], $r['absent']], $g['team']));
+    $b = DashboardController::branches($data, $today);
+    assert_eq(['total' => 10, 'present' => 2, 'late' => 1, 'absent' => 2, 'leave' => 2, 'pending' => 1, 'off' => 2], $b['all'], 'not hired yet is left out; a mission counts with leave');
+    assert_eq(['Group Office', 'Group Bank · Group Tower', 'No branch'], array_column($b['list'], 'label'), '"No branch" last although it is the biggest');
+    assert_eq([3, 1, 6], array_column($b['list'], 'total'));
+    assert_eq(['present' => 1, 'late' => 1, 'absent' => 1], array_intersect_key($b['list'][0], ['present' => 1, 'late' => 1, 'absent' => 1]));
+    assert_true(str_contains($b['list'][1]['href'], "branch_id=$bankBranch") && $b['list'][2]['href'] === '', 'a branch opens its attendance');
 });
 
-test('web: the dashboard shows head counts, charts and who is on an absence streak; HR changes the number of days', function () use ($base) {
+test('web: the dashboard shows only the employees of each branch and who is on an absence streak; HR changes the number of days', function () use ($base) {
     $hr = web_login($base, 'hr.full', 'hrfull123');
+    $branch = DB::insert('branches', ['name' => 'Streak Branch']);
+    DB::run("UPDATE employees SET branch_id = ? WHERE code IN ('ST-4', 'ST-1')", [$branch]);
     [$code, $page] = http('GET', "$base/", '', 'text/plain', [$hr]);
     assert_eq(200, $code);
-    foreach (['Branches today', 'Employees by company / bank', 'Employees by department', 'Employees by team', 'Last 7 days', 'class="seg-bar"', 'id="streaks"', 'absent 3 working days in a row or more'] as $part) {
+    assert_true((bool) preg_match('/Streak Branch<\/b>\s*<small>0 of 2 came in/', $page), 'the branch with its head count (neither came in today)');
+    foreach (['Employees in each branch', 'id="streaks"', 'absent 3 working days in a row or more'] as $part) {
         assert_true(str_contains($page, $part), $part);
     }
-    // only the streak card: ST-1 is also in "Absent today"
-    $card = static fn (string $page) => substr($page, (int) strpos($page, 'id="streaks"'), (int) strpos($page, 'Last 7 days') - (int) strpos($page, 'id="streaks"'));
+    foreach (['Live punches', 'Absent today', 'Last 7 days', 'Requests waiting for HR'] as $gone) {
+        assert_true(!str_contains($page, $gone), "no $gone");
+    }
+    $card = static fn (string $page) => substr($page, (int) strpos($page, 'id="streaks"'));
     [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
     $list = $card($page);
-    assert_true(str_contains($list, 'ST-4<') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
+    assert_true(str_contains($list, 'ST-4<') && str_contains($list, '<td>Streak Branch</td>') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
 
     // Settings: send the form back as it is, with 5 days
     [, $form] = http('GET', "$base/settings", '', 'text/plain', [$hr]);
