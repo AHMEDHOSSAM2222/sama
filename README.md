@@ -37,6 +37,34 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 
 ## Installation
 
+### Online in one command (Ubuntu or Debian server)
+
+For a company with several branches this is the simplest: the terminals of every branch and every employee's phone reach the server over the internet, and HTTPS (needed for phone fingerprints) comes free from Let's Encrypt.
+
+1. Rent a small Ubuntu 24.04 server (2 GB of memory is plenty for a few hundred employees) and point a domain or subdomain, for example `hr.example.com`, to its IP address.
+2. On the server, get the code and run the installer:
+
+```bash
+sudo git clone <your repository URL> /var/www/sama
+```
+
+```bash
+sudo bash /var/www/sama/scripts/install-server.sh --domain=hr.example.com --company="My Company"
+```
+
+The installer:
+
+* installs Apache, PHP and MariaDB, and sets the server clock to Cairo (`--timezone=` for another zone)
+* makes a database with its own user and writes `config/config.php`
+* creates the tables and the admin account; the password is printed once
+* gets an HTTPS certificate and sends browsers to `https://`. Fingerprint terminals keep using plain HTTP on `/iclock`, which most terminals need
+* backs up the database and the uploaded files every night to `/var/backups/sama` and keeps 14 days
+* prints what to type on the terminals
+
+Run it again at any time: it keeps what it made. For example, run it once more after the domain starts pointing to the server, to add HTTPS.
+
+Another company on the same server gets its own copy. Clone into another folder (for example `/var/www/acme`) and run the installer from there with that company's domain. Each folder has its own database, site and backups.
+
 ### Option A: XAMPP (Windows)
 
 1. Copy the project folder to `C:\xampp\htdocs\sama`.
@@ -242,7 +270,7 @@ To use another logo, replace these files and keep the same names. The colours ar
 
 ## Upgrading
 
-Copy the new files over the old ones. The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).
+Copy the new files over the old ones (on a server set up with the installer: `cd /var/www/sama && sudo git pull`). The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).
 
 ## Payroll formulas
 
@@ -313,7 +341,8 @@ views/           PHP templates
 lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
-scripts/         simulate-device.php (ZKTeco simulator), send-emails.php (email queue worker)
+scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco simulator),
+                 send-emails.php (email queue worker)
 storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```
