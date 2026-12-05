@@ -1033,9 +1033,14 @@ test('web: HR places an employee in a bank branch; a branch of another bank is r
     assert_eq(200, $code);
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
     $csrf = $m[1];
-    [$code] = http('POST', "$base/companies", http_build_query(['_csrf' => $csrf, 'name' => 'Web Bank', 'kind' => 'bank']), 'application/x-www-form-urlencoded', [$hr]);
+    // the company form asks for the name and the type only
+    preg_match('#<dialog id="company-dialog">.*?</dialog>#s', $page, $dlg);
+    preg_match_all('/<(?:input|select|textarea)[^>]* name="([^"]+)"/', $dlg[0], $fields);
+    assert_eq(['_csrf', 'name', 'kind'], $fields[1]);
+    [$code] = http('POST', "$base/companies", http_build_query(['_csrf' => $csrf, 'name' => 'Web Bank', 'kind' => 'bank', 'phone' => '0100', 'address' => 'Somewhere']), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq(302, $code);
     $bank = (int) DB::val("SELECT id FROM companies WHERE name = 'Web Bank'");
+    assert_eq(['bank', null, null], array_values(DB::one('SELECT kind, phone, address FROM companies WHERE id = ?', [$bank]))); // extra fields are ignored
     http('POST', "$base/branches", http_build_query(['_csrf' => $csrf, 'company_id' => $bank, 'name' => 'Heliopolis']), 'application/x-www-form-urlencoded', [$hr]);
     $branch = (int) DB::val('SELECT id FROM branches WHERE company_id = ? AND name = ?', [$bank, 'Heliopolis']);
     assert_true($branch > 0);

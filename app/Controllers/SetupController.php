@@ -62,7 +62,7 @@ final class SetupController
         view('setup/companies', [
             'title' => __('Companies and banks'),
             'companies' => DB::all(
-                "SELECT c.*,
+                "SELECT c.id, c.name, c.kind,
                         (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id) AS branches,
                         (SELECT COUNT(*) FROM teams t WHERE t.company_id = c.id) AS teams,
                         (SELECT COUNT(*) FROM employees e WHERE e.company_id = c.id AND e.status = 'active') AS employees
@@ -80,13 +80,7 @@ final class SetupController
             flash('error', __('Name is required.'));
             redirect('/companies');
         }
-        $data = [
-            'name' => $name,
-            'kind' => input('kind') === 'bank' ? 'bank' : 'company',
-            'contact_name' => mb_substr(trim((string) input('contact_name', '')), 0, 120) ?: null,
-            'phone' => mb_substr(trim((string) input('phone', '')), 0, 40) ?: null,
-            'address' => mb_substr(trim((string) input('address', '')), 0, 255) ?: null,
-        ];
+        $data = ['name' => $name, 'kind' => input('kind') === 'bank' ? 'bank' : 'company']; // just the name and the type
         if (DB::val('SELECT id FROM companies WHERE name = ? AND id <> ?', [$name, (int) $id])) {
             flash('error', __('A company or bank with this name already exists.'));
             redirect('/companies');

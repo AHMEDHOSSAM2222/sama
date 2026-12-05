@@ -893,7 +893,7 @@ return [
     'Calculated from attendance, leaves and salary settings. Adjust bonuses, then send it to Finance for approval.' => 'محسوبة من الحضور والإجازات وإعدادات الرواتب. عدّل المكافآت وبعدين ابعتها للمالية تعتمدها.',
     'Companies and banks' => 'الشركات والبنوك',
     'Company / bank' => 'الشركة / البنك',
-    'Contact person' => 'مسؤول التواصل',
+    'e.g. CIB' => 'مثلاً: CIB',
     'Delete this company and its branches?' => 'حذف الشركة وكل فروعها؟',
     'Deleted.' => 'تم الحذف.',
     'Finance' => 'المالية',

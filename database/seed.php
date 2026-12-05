@@ -61,8 +61,8 @@ foreach (['Engineering', 'Human Resources', 'Sales', 'Operations', 'Finance'] as
 
 // Client banks and companies we place staff with. Our own staff have no company.
 $company = [];
-foreach ([['CIB', 'bank', 'Hesham Fouad', '0224700000'], ['Banque Misr', 'bank', 'Amira Lotfy', '0223900000'], ['Delta Insurance', 'company', 'Tamer Nabil', '0225800000']] as [$name, $kind, $contact, $phone]) {
-    $company[$name] = DB::insert('companies', ['name' => $name, 'kind' => $kind, 'contact_name' => $contact, 'phone' => $phone]);
+foreach (['CIB' => 'bank', 'Banque Misr' => 'bank', 'Delta Insurance' => 'company'] as $name => $kind) {
+    $company[$name] = DB::insert('companies', ['name' => $name, 'kind' => $kind]);
 }
 // Our three offices; bank staff work in them too
 $branch = [];
