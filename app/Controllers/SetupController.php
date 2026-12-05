@@ -182,13 +182,17 @@ final class SetupController
         $company = input('company_id') === 'none' ? 'none' : input_int('company_id');
         view('setup/teams', [
             'title' => __('Teams'),
-            'teams' => DB::all(
-                "SELECT t.*, c.name AS company, c.kind, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
-                        (SELECT COUNT(*) FROM employees e WHERE e.team_id = t.id AND e.status = 'active') AS employees
-                   FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN employees l ON l.id = t.team_leader_id"
+            'teams' => DB::all( // each team, then the teams inside it; a team's count includes the teams inside it
+                "SELECT t.*, c.name AS company, c.kind, p.name AS parent, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
+                        CONCAT(pl.first_name, ' ', pl.last_name) AS parent_leader_name,
+                        (SELECT COUNT(*) FROM teams s WHERE s.parent_id = t.id) AS inside,
+                        (SELECT COUNT(*) FROM employees e WHERE (e.team_id = t.id OR e.team_id IN (SELECT id FROM teams s WHERE s.parent_id = t.id)) AND e.status = 'active') AS employees
+                   FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN employees l ON l.id = t.team_leader_id
+                   LEFT JOIN teams p ON p.id = t.parent_id LEFT JOIN employees pl ON pl.id = p.team_leader_id"
                 . match (true) { $company === 'none' => ' WHERE t.company_id IS NULL', (bool) $company => ' WHERE t.company_id = ' . (int) $company, default => '' }
-                . ' ORDER BY c.name IS NULL, c.name, t.name'
+                . ' ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name'
             ),
+            'parents' => array_values(array_filter(team_list(), static fn ($t) => $t['parent_id'] === null)), // teams that can hold others
             'companies' => company_list(),
             'company' => $company,
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
@@ -201,10 +205,27 @@ final class SetupController
         $name = trim(mb_substr((string) input('name', ''), 0, 120));
         $company = input_int('company_id');
         $company = $company && DB::val('SELECT id FROM companies WHERE id = ?', [$company]) ? $company : null;
+        $parentId = input_int('parent_id');
+        $parent = $parentId ? DB::one('SELECT id, company_id, parent_id FROM teams WHERE id = ?', [$parentId]) : null;
+        if ($parent) {
+            $company = $parent['company_id'] !== null ? (int) $parent['company_id'] : null; // a team inside a team works for the same company
+        }
         $back = '/teams' . ($company ? '?company_id=' . $company : '');
         if ($name === '') {
             flash('error', __('Name is required.'));
             redirect($back);
+        }
+        if ($parent) {
+            $error = match (true) {
+                (int) $parent['id'] === (int) $id => __('A team cannot be inside itself.'),
+                $parent['parent_id'] !== null => __('That team is already inside another team; a team inside a team cannot hold more teams.'),
+                $id && (bool) DB::val('SELECT COUNT(*) FROM teams WHERE parent_id = ?', [(int) $id]) => __('This team has teams inside it, so it cannot go inside another team.'),
+                default => null,
+            };
+            if ($error) {
+                flash('error', $error);
+                redirect($back);
+            }
         }
         if (DB::val('SELECT id FROM teams WHERE name = ? AND company_id <=> ? AND id <> ?', [$name, $company, (int) $id])) {
             flash('error', __('This company already has a team with this name.'));
@@ -213,6 +234,7 @@ final class SetupController
         $leader = input_int('team_leader_id');
         $data = [
             'company_id' => $company,
+            'parent_id' => $parent ? (int) $parent['id'] : null,
             'name' => $name,
             'team_leader_id' => $leader && DB::val('SELECT id FROM employees WHERE id = ?', [$leader]) ? $leader : null,
         ];
@@ -222,7 +244,8 @@ final class SetupController
                 return;
             }
             DB::update('teams', $data, 'id = ?', [(int) $id]);
-            DB::run('UPDATE employees SET company_id = ? WHERE team_id = ?', [$data['company_id'], (int) $id]); // a team's people work for its company
+            DB::run('UPDATE teams SET company_id = ? WHERE parent_id = ?', [$data['company_id'], (int) $id]); // the teams inside move with it
+            DB::run('UPDATE employees SET company_id = ? WHERE team_id = ? OR team_id IN (SELECT id FROM teams WHERE parent_id = ?)', [$data['company_id'], (int) $id, (int) $id]); // a team's people work for its company
         });
         flash('success', __('Team saved.'));
         redirect($back);
@@ -231,7 +254,7 @@ final class SetupController
     public function deleteTeam(string $id): void
     {
         Auth::requirePermission('organization');
-        DB::run('DELETE FROM teams WHERE id = ?', [(int) $id]); // its employees stay, without a team
+        DB::run('DELETE FROM teams WHERE id = ?', [(int) $id]); // its employees stay, without a team; the teams inside it stand on their own
         flash('success', __('Team deleted.'));
         back('/teams');
     }

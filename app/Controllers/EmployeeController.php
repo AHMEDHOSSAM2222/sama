@@ -10,6 +10,7 @@ use App\Services\DeviceService;
 use App\Services\DocumentService;
 use App\Services\LeaveService;
 use App\Services\RequestService;
+use App\Services\Team;
 use App\Services\Workflow;
 
 final class EmployeeController
@@ -371,16 +372,15 @@ final class EmployeeController
     private function find(int $id): array
     {
         $emp = DB::one(
-            "SELECT e.*, d.name AS department, co.name AS company, tm.name AS team, br.name AS branch, s.name AS shift_name, d.manager_id,
-                    COALESCE(e.team_leader_id, tm.team_leader_id, d.team_leader_id) AS effective_team_leader_id,
+            "SELECT e.*, d.name AS department, co.name AS company, t.name AS team, pt.name AS parent_team, br.name AS branch, s.name AS shift_name, d.manager_id,
+                    " . Team::LEADER . " AS effective_team_leader_id,
                     CONCAT(tl.first_name, ' ', tl.last_name) AS team_leader_name,
                     CONCAT(m.first_name, ' ', m.last_name) AS manager_name
-               FROM employees e
-               LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN shifts s ON s.id = e.shift_id
+               FROM employees e " . Team::JOINS . "
+               LEFT JOIN shifts s ON s.id = e.shift_id
                LEFT JOIN companies co ON co.id = e.company_id
-               LEFT JOIN teams tm ON tm.id = e.team_id
                LEFT JOIN branches br ON br.id = e.branch_id
-               LEFT JOIN employees tl ON tl.id = COALESCE(e.team_leader_id, tm.team_leader_id, d.team_leader_id) AND tl.id <> e.id
+               LEFT JOIN employees tl ON tl.id = " . Team::LEADER . " AND tl.id <> e.id
                LEFT JOIN employees m ON m.id = d.manager_id
               WHERE e.id = ?",
             [$id]

@@ -711,9 +711,10 @@ function branch_list(?int $companyId = null): array
 function team_list(?int $companyId = null): array
 {
     return \App\Core\DB::all(
-        'SELECT t.id, t.name, t.company_id, c.name AS company, t.team_leader_id FROM teams t LEFT JOIN companies c ON c.id = t.company_id'
+        'SELECT t.id, t.name, t.company_id, c.name AS company, t.team_leader_id, t.parent_id, p.name AS parent
+           FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN teams p ON p.id = t.parent_id'
         . ($companyId ? ' WHERE t.company_id = ' . $companyId : '')
-        . ' ORDER BY c.name IS NULL, c.name, t.name'
+        . ' ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name' // a team, then the teams inside it
     );
 }
 
@@ -730,7 +731,7 @@ function team_options(array $teams, mixed $selected): string
             $current = $company;
         }
         $html .= '<option value="' . (int) $t['id'] . '" data-company="' . (int) ($t['company_id'] ?? 0) . '"' . selected($selected, $t['id']) . '>'
-            . e($t['name']) . '</option>';
+            . e(empty($t['parent']) ? $t['name'] : $t['parent'] . ' / ' . $t['name']) . '</option>';
     }
     return $html . ($grouped && $current !== false ? '</optgroup>' : '');
 }
@@ -812,6 +813,9 @@ function org_where(array $filter, string $e = 'e'): array
         }
         if ($filter[$key] === 'none') {
             $where[] = "$e.$key IS NULL";
+        } elseif ($key === 'team_id' && is_int($filter[$key])) { // a team with the teams inside it
+            $where[] = "($e.team_id = ? OR $e.team_id IN (SELECT id FROM teams WHERE parent_id = ?))";
+            array_push($params, $filter[$key], $filter[$key]);
         } elseif (is_int($filter[$key])) {
             $where[] = "$e.$key = ?";
             $params[] = $filter[$key];

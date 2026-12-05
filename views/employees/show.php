@@ -47,7 +47,7 @@ if ($tab === 'access') {
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
           <dt><?= e(__('Company / bank')) ?></dt><dd><?= e($emp['company'] ?: __('Our own staff')) ?></dd>
-          <dt><?= e(__('Team')) ?></dt><dd><?= e($emp['team'] ?: '—') ?></dd>
+          <dt><?= e(__('Team')) ?></dt><dd><?= e($emp['team'] ? ($emp['parent_team'] ? $emp['parent_team'] . ' / ' : '') . $emp['team'] : '—') ?></dd>
           <dt><?= e(__('Branch')) ?></dt><dd><?= e($emp['branch'] ?: '—') ?></dd>
           <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_name'] ? '<a href="' . e(url('/employees/' . $emp['effective_team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' . ($emp['team_leader_id'] ? '' : ' <small class="muted">(' . e(__('department')) . ')</small>') : '—' ?></dd>
           <dt><?= e(__('Administrative manager')) ?></dt><dd><?= e($manager ?: '—') ?></dd>

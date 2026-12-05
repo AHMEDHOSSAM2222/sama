@@ -1231,6 +1231,86 @@ test('web: HR puts an employee in a bank team at our office; another bank\'s tea
     assert_eq($other, (int) DB::val('SELECT company_id FROM employees WHERE id = ?', [$emp]));
 });
 
+test('teams inside a team: the inner team\'s leader approves first, else the outer team\'s; the outer leader sees everyone inside', function () {
+    $bank = DB::insert('companies', ['name' => 'Nest Bank', 'kind' => 'bank']);
+    $d = DB::insert('departments', ['name' => 'Nest Dept']);
+    $mk = static fn (string $code, array $more = []) => DB::insert('employees', ['code' => $code, 'first_name' => 'Nest', 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $d] + $more);
+    $deptLeader = $mk('NEST-DL');
+    DB::update('departments', ['team_leader_id' => $deptLeader], 'id = ?', [$d]);
+    $outerLead = $mk('NEST-OL');
+    $innerLead = $mk('NEST-IL');
+    $outer = DB::insert('teams', ['company_id' => $bank, 'name' => 'Active', 'team_leader_id' => $outerLead]);
+    $inner = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $outer, 'name' => 'PIL Active', 'team_leader_id' => $innerLead]);
+    $bare = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $outer, 'name' => 'PIL Bare']);
+    DB::update('employees', ['company_id' => $bank, 'team_id' => $inner], 'id = ?', [$innerLead]);
+    $a = $mk('NEST-A', ['company_id' => $bank, 'team_id' => $inner]);
+    $b = $mk('NEST-B', ['company_id' => $bank, 'team_id' => $bare]);
+    $c = $mk('NEST-C', ['company_id' => $bank, 'team_id' => $outer]);
+    $first = static function (int $emp, string $date = '2025-09-02'): array {
+        $id = RequestService::createPermission($emp, $date, '09:00', '10:00', 'late_arrival', null);
+        $step = Workflow::steps('permission', [$id])[$id][0];
+        return [$step['role'], (int) $step['approver_id']];
+    };
+    $set = static function (array $ids): array { sort($ids); return $ids; };
+    assert_eq(['team_leader', $innerLead], $first($a), 'the inner team\'s leader');
+    assert_eq(['team_leader', $outerLead], $first($b), 'no leader of its own: the outer team\'s');
+    assert_eq(['team_leader', $outerLead], $first($innerLead), 'the inner leader\'s own requests go up to the outer leader');
+    assert_eq(['team_leader', $outerLead], $first($c));
+    assert_eq($set([$a, $b, $c, $innerLead]), $set(Team::memberIds($outerLead)), 'the outer leader sees everyone inside');
+    assert_eq([$a], Team::memberIds($innerLead), 'the inner leader sees only their team');
+    assert_eq([], array_values(array_intersect([$a, $b, $c, $innerLead], Team::memberIds($deptLeader))));
+
+    // a filter on the outer team covers the teams inside it
+    assert_eq($set([$a, $b, $c, $innerLead]), $set(array_keys(AttendanceEngine::employees(['team_id' => $outer]))));
+    assert_eq($set([$a, $innerLead]), $set(array_keys(AttendanceEngine::employees(['team_id' => $inner]))));
+    [$where, $params] = org_where(['team_id' => $outer]);
+    assert_eq(4, (int) DB::val('SELECT COUNT(*) FROM employees e WHERE ' . implode(' AND ', $where), $params));
+    $labels = array_column(array_filter(team_list($bank), static fn ($t) => true), 'name');
+    assert_eq(['Active', 'PIL Active', 'PIL Bare'], $labels, 'a team, then the teams inside it');
+    assert_true(str_contains(team_options(team_list($bank), ''), '>Active / PIL Active</option>'), 'selects show the outer team');
+
+    // deleting the outer team leaves the inner ones on their own
+    DB::run('DELETE FROM teams WHERE id = ?', [$outer]);
+    assert_eq([null, null], [DB::val('SELECT parent_id FROM teams WHERE id = ?', [$inner]), DB::val('SELECT parent_id FROM teams WHERE id = ?', [$bare])]);
+    assert_eq(['team_leader', $deptLeader], $first($b, '2025-09-03'), 'without the outer team: the department\'s leader');
+});
+
+test('web: HR puts a team inside a team; it takes the outer team\'s bank and moves with it; no deeper nesting', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [, $page] = http('GET', "$base/teams", '', 'text/plain', [$hr]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $post = static fn (string $path, array $data) => http('POST', $base . $path, http_build_query(['_csrf' => $m[1]] + $data), 'application/x-www-form-urlencoded', [$hr])[0];
+    $bank = DB::insert('companies', ['name' => 'Web Nest Bank', 'kind' => 'bank']);
+    $other = DB::insert('companies', ['name' => 'Web Nest Other', 'kind' => 'bank']);
+    assert_eq(302, $post('/teams', ['company_id' => $bank, 'name' => 'Active Web']));
+    $outer = (int) DB::val("SELECT id FROM teams WHERE name = 'Active Web'");
+    assert_eq(302, $post('/teams', ['company_id' => $other, 'parent_id' => $outer, 'name' => 'PIL Web']));
+    $inner = DB::one("SELECT id, company_id, parent_id FROM teams WHERE name = 'PIL Web'");
+    assert_eq([$outer, $bank], [(int) $inner['parent_id'], (int) $inner['company_id']], 'inside Active Web, so in its bank');
+
+    $post('/teams', ['company_id' => $bank, 'parent_id' => $inner['id'], 'name' => 'Deeper Web']);
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM teams WHERE name = 'Deeper Web'"), 'no team inside a team inside a team');
+    [, $page] = http('GET', "$base/teams?company_id=$bank", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'a team inside a team cannot hold more teams'), 'says why');
+    $third = DB::insert('teams', ['company_id' => $bank, 'name' => 'Third Web']);
+    $post("/teams/$outer", ['company_id' => $bank, 'parent_id' => $third, 'name' => 'Active Web']);
+    assert_eq(null, DB::val('SELECT parent_id FROM teams WHERE id = ?', [$outer]), 'a team holding teams stays on its own');
+    $post("/teams/$third", ['company_id' => $bank, 'parent_id' => $third, 'name' => 'Third Web']);
+    assert_eq(null, DB::val('SELECT parent_id FROM teams WHERE id = ?', [$third]), 'not inside itself');
+
+    [, $page] = http('GET', "$base/teams?company_id=$bank", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'class="subteam"') && str_contains($page, 'inside Active Web') && str_contains($page, 'Add a team inside'), 'the teams page shows it under its team');
+    [, $page] = http('GET', "$base/employees/create", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '>Active Web / PIL Web</option>'), 'the employee form shows where the team sits');
+
+    // moving the outer team to another bank moves the inner team and its people
+    $emp = DB::insert('employees', ['code' => 'WEB-NEST', 'first_name' => 'Nested', 'last_name' => 'Web', 'hire_date' => '2024-01-01', 'company_id' => $bank, 'team_id' => $inner['id']]);
+    $post("/teams/$outer", ['company_id' => $other, 'name' => 'Active Web']);
+    assert_eq([$other, $other], [(int) DB::val('SELECT company_id FROM teams WHERE id = ?', [$inner['id']]), (int) DB::val('SELECT company_id FROM employees WHERE id = ?', [$emp])]);
+    [, $page] = http('GET', "$base/employees/$emp", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Active Web / PIL Web'), 'the employee page shows the outer team');
+});
+
 test('lists in pages: the page number is clamped and the page links keep the filters', function () {
     $_GET = ['q' => 'ahmed', 'company_id' => '2', 'page' => '3'];
     [$rows, $p] = paginate(range(1, 250));

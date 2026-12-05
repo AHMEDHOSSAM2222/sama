@@ -144,6 +144,7 @@
       });
     };
     company.addEventListener('change', filter);
+    company.form.addEventListener('values-applied', filter); // a dialog was just filled in for another row
     followers.forEach((select) => select.addEventListener('change', () => {
       const owner = select.selectedOptions[0]?.dataset.company;
       if (owner === undefined) return;

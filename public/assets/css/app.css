@@ -263,6 +263,9 @@ dialog::backdrop { background: rgba(20, 18, 14, .5); }
 dialog .card-header { border-bottom: 1px solid var(--border); }
 
 /* ---------- Dashboard ---------- */
+/* Teams page: a team inside a team sits indented under it */
+td.subteam { padding-inline-start: 34px; position: relative; }
+.subteam-mark { position: absolute; inset-inline-start: 18px; top: 0; height: 22px; width: 10px; border-inline-start: 1.5px solid var(--border-strong, var(--muted)); border-bottom: 1.5px solid var(--border-strong, var(--muted)); border-end-start-radius: 4px; opacity: .6; }
 /* Dashboard: total and per-branch head count tiles */
 a.stat.stat-total { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); }
 .stat-label svg { width: 14px; height: 14px; flex: none; opacity: .8; }

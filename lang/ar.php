@@ -970,7 +970,7 @@ return [
     'Team saved.' => 'تم حفظ التيم.',
     'Team\'s or department\'s team leader' => 'التيم ليدر بتاع التيم أو القسم',
     'Teams' => 'التيمات',
-    'Teams inside a bank or company, e.g. CIB "Active". The team leader approves the team\'s requests first and sees the team under "My team".' => 'التيمات جوه البنك أو الشركة، زي "Active" في CIB. التيم ليدر بيوافق على طلبات التيم الأول وبيشوفهم في "فريقي".',
+    'Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first and sees the team under "My team"; the leader of the outer team also sees the teams inside it.' => 'تيمات داخل بنك أو شركة، مثل CIB «Active»، وتيمات داخل تيم، مثل «PIL Active» داخل «Active». التيم ليدر يوافق على طلبات التيم أولاً ويرى التيم في «فريقي»، وليدر التيم الكبير يرى كذلك التيمات اللي جوّاه.',
     'The admin chooses roles and pages on the Users page.' => 'مدير النظام هو اللي بيحدد الأدوار والصفحات من صفحة المستخدمين.',
     'The banks and companies you work for. Each one has its own teams (e.g. Active), each with a team leader, and its own employees. HR chooses every employee\'s company, team, branch and department on the employee page.' => 'البنوك والشركات اللي بتشتغلوا معاها. كل واحدة ليها تيماتها (زي Active) ولكل تيم تيم ليدر، وليها موظفينها. الـ HR بيحدد شركة وتيم وفرع وقسم كل موظف من صفحة الموظف.',
     'This company already has a team with this name.' => 'الشركة دي فيها تيم بنفس الاسم.',
@@ -1028,4 +1028,18 @@ return [
     'Absence alerts' => 'تنبيهات الانقطاع',
     'Days absent in a row that count as an absence streak' => 'عدد أيام الغياب المتتالية التي تُعتبر انقطاعاً عن العمل',
     'Working days only: weekends and holidays are skipped; a day at work, on leave or on a mission ends the streak. The dashboard lists these employees.' => 'تُحسب أيام العمل فقط: لا تدخل الإجازة الأسبوعية والعطلات الرسمية، وأي يوم حضور أو إجازة أو مأمورية يُنهي الانقطاع. تظهر أسماء هؤلاء الموظفين في لوحة التحكم.',
+
+    // Teams inside a team
+    'inside :team' => 'داخل :team',
+    'Teams inside: :n' => 'تيمات بداخله: :n',
+    'None — :name (team leader of :team) approves' => 'لا يوجد — يوافق :name (ليدر :team)',
+    'New team inside :team' => 'تيم جديد داخل :team',
+    'Add a team inside' => 'إضافة تيم بداخله',
+    'Delete this team? Its employees stay, without a team, and the teams inside it become teams of their own.' => 'حذف هذا التيم؟ يبقى موظفوه بدون تيم، والتيمات اللي جوّاه تبقى تيمات مستقلة.',
+    'Inside team' => 'داخل تيم',
+    'optional: put this team inside another team, e.g. "PIL Active" inside "Active"' => 'اختياري: ضع هذا التيم داخل تيم آخر، مثل «PIL Active» داخل «Active»',
+    'A team on its own' => 'تيم مستقل',
+    'A team cannot be inside itself.' => 'لا يمكن أن يكون التيم داخل نفسه.',
+    'That team is already inside another team; a team inside a team cannot hold more teams.' => 'هذا التيم موجود بالفعل داخل تيم آخر، والتيم الداخلي لا يمكن أن يحتوي على تيمات.',
+    'This team has teams inside it, so it cannot go inside another team.' => 'هذا التيم بداخله تيمات، لذلك لا يمكن وضعه داخل تيم آخر.',
 ];

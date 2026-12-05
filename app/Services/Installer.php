@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 8;
+    public const SCHEMA_VERSION = 9;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -160,6 +160,10 @@ final class Installer
             self::addColumn('users', 'permissions', 'VARCHAR(500) NULL AFTER role');
             self::addColumn('employees', 'team_id', 'INT UNSIGNED NULL AFTER company_id');
             self::addForeignKey('employees', 'fk_emp_team', 'team_id', 'teams(id) ON DELETE SET NULL');
+        }
+        if ($version < 9) { // teams inside a team (e.g. "PIL Active" inside CIB "Active")
+            self::addColumn('teams', 'parent_id', 'INT UNSIGNED NULL AFTER company_id');
+            self::addForeignKey('teams', 'fk_team_parent', 'parent_id', 'teams(id) ON DELETE SET NULL');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

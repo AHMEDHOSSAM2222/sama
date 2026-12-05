@@ -79,9 +79,10 @@ $team = [
     'CIB Inactive' => DB::insert('teams', ['company_id' => $company['CIB'], 'name' => 'Inactive']),
     'Banque Misr Cards' => DB::insert('teams', ['company_id' => $company['Banque Misr'], 'name' => 'Cards']),
 ];
+$team['CIB PIL Active'] = DB::insert('teams', ['company_id' => $company['CIB'], 'parent_id' => $team['CIB Active'], 'name' => 'PIL Active']); // a team inside "Active"
 // Employee code => [company, team, office]; everyone else is our own staff at the Cairo head office
 $placement = [
-    'E004' => ['CIB', 'CIB Active', 'Alexandria'], 'E008' => ['CIB', 'CIB Active', 'Alexandria'],
+    'E004' => ['CIB', 'CIB PIL Active', 'Alexandria'], 'E008' => ['CIB', 'CIB Active', 'Alexandria'],
     'E005' => ['CIB', 'CIB Inactive', 'Assiut'], 'E007' => ['CIB', 'CIB Inactive', 'Assiut'],
     'E009' => ['Banque Misr', 'Banque Misr Cards', 'Cairo'],
 ];
@@ -140,7 +141,7 @@ foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources'
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
 DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages the Alexandria office
-DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active"
+DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active" (and so "PIL Active" inside it, which has no leader of its own)
 DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB Inactive']]); // Youssef leads CIB "Inactive"
 // Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed

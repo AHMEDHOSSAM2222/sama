@@ -72,9 +72,9 @@ final class AttendanceEngine
             $where[] = 'e.company_id = ?';
             $params[] = $filter['company_id'];
         }
-        if (!empty($filter['team_id'])) {
-            $where[] = 'e.team_id = ?';
-            $params[] = $filter['team_id'];
+        if (!empty($filter['team_id'])) { // with the teams inside it
+            $where[] = '(e.team_id = ? OR e.team_id IN (SELECT id FROM teams WHERE parent_id = ?))';
+            array_push($params, $filter['team_id'], $filter['team_id']);
         }
         if (!empty($filter['branch_id'])) {
             $where[] = 'e.branch_id = ?';
