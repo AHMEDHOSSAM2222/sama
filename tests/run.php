@@ -1360,6 +1360,7 @@ test('dashboard branches: head count and who came in today per branch, biggest f
     assert_eq([3, 1, 6], array_column($b['list'], 'total'));
     assert_eq(['present' => 1, 'late' => 1, 'absent' => 1], array_intersect_key($b['list'][0], ['present' => 1, 'late' => 1, 'absent' => 1]));
     assert_true(str_contains($b['list'][1]['href'], "branch_id=$bankBranch") && $b['list'][2]['href'] === '', 'a branch opens its attendance');
+    assert_eq(['/employees?branch_id=' . $office, '/employees?branch_id=none'], [$b['list'][0]['people'], $b['list'][2]['people']], 'and its employees');
 });
 
 test('web: the dashboard shows only the employees of each branch and who is on an absence streak; HR changes the number of days', function () use ($base) {
@@ -1369,6 +1370,7 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     [$code, $page] = http('GET', "$base/", '', 'text/plain', [$hr]);
     assert_eq(200, $code);
     assert_true((bool) preg_match('/Streak Branch<\/b>\s*<small>0 of 2 came in/', $page), 'the branch with its head count (neither came in today)');
+    assert_true(str_contains($page, 'Total employees') && (bool) preg_match('#<a class="stat" href="/employees\?branch_id=' . $branch . '">\s*<div class="stat-label">.*?Streak Branch</div>\s*<div class="stat-value">2</div>#s', $page), 'a number tile per branch that opens its employees');
     foreach (['Employees in each branch', 'id="streaks"', 'absent 3 working days in a row or more'] as $part) {
         assert_true(str_contains($page, $part), $part);
     }

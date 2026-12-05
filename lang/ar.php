@@ -1004,6 +1004,7 @@ return [
 
     // Dashboard charts and absence streaks (انقطاع)
     'Employees in each branch' => 'موظفو كل فرع',
+    'Total employees' => 'إجمالي الموظفين',
     ':came came in today' => 'حضر اليوم :came',
     ':n absent' => 'غائب :n',
     'On leave or mission' => 'في إجازة أو مأمورية',

@@ -72,6 +72,7 @@ final class DashboardController
             $list[$key] ??= [
                 'label' => $b ? ($b['company'] ? $b['company'] . ' · ' . $b['name'] : $b['name']) : __('No branch'),
                 'href'  => $b ? url('/attendance', ['branch_id' => $b['id'], 'company_id' => $b['company_id']]) : '',
+                'people' => url('/employees', ['branch_id' => $b ? $b['id'] : 'none']),
             ] + $blank;
             $list[$key]['total']++;
             $list[$key][$bucket]++;

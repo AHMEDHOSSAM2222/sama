@@ -16,6 +16,19 @@ $all = $branches['all'];
 $list = $branches['list'];
 $came = static fn (array $g) => $g['present'] + $g['late'];
 ?>
+<div class="stats">
+  <a class="stat stat-total" href="<?= e(url('/employees')) ?>">
+    <div class="stat-label"><?= icon('users') ?><?= e(__('Total employees')) ?></div>
+    <div class="stat-value"><?= number_format($all['total']) ?></div>
+  </a>
+  <?php foreach ($list as $g): ?>
+    <a class="stat" href="<?= e($g['people']) ?>">
+      <div class="stat-label"><?= icon('pin') ?><?= e($g['label']) ?></div>
+      <div class="stat-value"><?= number_format($g['total']) ?></div>
+    </a>
+  <?php endforeach; ?>
+</div>
+
 <div class="card">
   <div class="card-header"><h2><?= e(__('Employees in each branch')) ?></h2>
     <?php if ($all['total']): ?><small class="muted"><?= e(__(':n employees', [':n' => number_format($all['total'])]) . ' · ' . __(':came came in today', [':came' => number_format($came($all))])) ?></small><?php endif; ?>
