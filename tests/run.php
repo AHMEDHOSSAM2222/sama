@@ -494,6 +494,23 @@ test('branches: attendance filter, import creates branches, working in a branch 
     assert_eq(null, DB::val('SELECT branch_id FROM employees WHERE id = ?', [$a]));
 });
 
+test('import: names match whatever the capitals and spaces, so "Zeta Bank" finds the bank saved as "zeta bank"', function () {
+    $bank = DB::insert('companies', ['name' => 'zeta bank', 'kind' => 'bank']);
+    $team = DB::insert('teams', ['company_id' => $bank, 'name' => 'zeta pil active']);
+    $branch = DB::insert('branches', ['name' => 'Zeta Office']);
+    $dept = DB::insert('departments', ['name' => 'Zeta Collection']);
+    $r = Importer::employees([
+        ['الكود', 'الاسم', 'الشركة / البنك', 'التيم', 'الفرع', 'القسم'],
+        ['ZT-1', 'حالة اختبار', 'Zeta Bank ', 'ZETA  PIL Active', 'zeta office', 'ZETA COLLECTION'],
+    ]);
+    assert_eq([1, []], [$r['created'], $r['errors']]);
+    $e = DB::one("SELECT company_id, team_id, branch_id, department_id FROM employees WHERE code = 'ZT-1'");
+    assert_eq([$bank, $team, $branch, $dept], array_map('intval', array_values($e)));
+    foreach (['companies' => 'zeta bank', 'teams' => 'zeta pil active', 'branches' => 'zeta office', 'departments' => 'zeta collection'] as $table => $name) {
+        assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM $table WHERE name = ?", [$name]), "No second row in $table");
+    }
+});
+
 // ================================================================= companies and banks
 test('companies: two banks may have a branch with the same name; attendance and the filter follow the company', function () {
     $bankA = DB::insert('companies', ['name' => 'Test Bank', 'kind' => 'bank']);

@@ -56,19 +56,33 @@ final class Importer
             $result['errors'][] = ['row' => 1, 'message' => __('Could not find the column titles. The sheet needs at least "Code" and "Name" columns.')];
             return $result;
         }
-        $departments = array_column(DB::all('SELECT id, name FROM departments'), 'id', 'name');
-        $companies = array_column(DB::all('SELECT id, name FROM companies'), 'id', 'name');
-        $branches = [];   // "companyId|name" => branch id (0 = our own offices)
-        $branchNames = []; // name => list of [branch id, company id|null]
-        foreach (DB::all('SELECT id, name, company_id FROM branches') as $b) {
-            $branches[(int) $b['company_id'] . '|' . $b['name']] = (int) $b['id'];
-            $branchNames[$b['name']][] = [(int) $b['id'], $b['company_id'] ? (int) $b['company_id'] : null];
+        // Names are matched loosely (norm(): case, spaces, Arabic letter forms), so "CIB" or "cib " in the sheet finds the
+        // bank saved as "cib" instead of adding a second one.
+        $departments = [];
+        foreach (DB::all('SELECT id, name FROM departments') as $d) {
+            $departments[self::norm($d['name'])] ??= (int) $d['id'];
         }
-        $teams = [];     // "companyId|name" => team id (0 = our own team)
-        $teamNames = []; // name => list of [team id, company id|null]
-        foreach (DB::all('SELECT id, name, company_id FROM teams') as $t) {
-            $teams[(int) $t['company_id'] . '|' . $t['name']] = (int) $t['id'];
-            $teamNames[$t['name']][] = [(int) $t['id'], $t['company_id'] ? (int) $t['company_id'] : null];
+        $companies = [];
+        foreach (DB::all('SELECT id, name FROM companies ORDER BY id') as $c) {
+            $companies[self::norm($c['name'])] ??= (int) $c['id'];
+        }
+        $branches = [];   // "companyId|norm(name)" => branch id (0 = our own offices)
+        $branchNames = []; // norm(name) => list of [branch id, company id|null]
+        foreach (DB::all('SELECT id, name, company_id FROM branches ORDER BY id') as $b) {
+            $key = (int) $b['company_id'] . '|' . self::norm($b['name']);
+            if (!isset($branches[$key])) {
+                $branches[$key] = (int) $b['id'];
+                $branchNames[self::norm($b['name'])][] = [(int) $b['id'], $b['company_id'] ? (int) $b['company_id'] : null];
+            }
+        }
+        $teams = [];     // "companyId|norm(name)" => team id (0 = our own team)
+        $teamNames = []; // norm(name) => list of [team id, company id|null]
+        foreach (DB::all('SELECT id, name, company_id FROM teams ORDER BY id') as $t) {
+            $key = (int) $t['company_id'] . '|' . self::norm($t['name']);
+            if (!isset($teams[$key])) {
+                $teams[$key] = (int) $t['id'];
+                $teamNames[self::norm($t['name'])][] = [(int) $t['id'], $t['company_id'] ? (int) $t['company_id'] : null];
+            }
         }
         $shifts = [];
         foreach (DB::all('SELECT id, name FROM shifts') as $s) {
@@ -105,20 +119,20 @@ final class Importer
             }
             if ($get('department') !== '') {
                 $dept = mb_substr($get('department'), 0, 120);
-                $departments[$dept] ??= DB::insert('departments', ['name' => $dept]);
-                $data['department_id'] = $departments[$dept];
+                $departments[self::norm($dept)] ??= DB::insert('departments', ['name' => $dept]);
+                $data['department_id'] = $departments[self::norm($dept)];
             }
             $companyId = null;
             if ($get('company') !== '') { // a new company / bank name creates it, like departments
                 $company = mb_substr($get('company'), 0, 120);
-                $companies[$company] ??= DB::insert('companies', ['name' => $company, 'kind' => preg_match('/bank|بنك|مصرف/iu', $company) ? 'bank' : 'company']);
-                $companyId = (int) $companies[$company];
+                $companies[self::norm($company)] ??= DB::insert('companies', ['name' => $company, 'kind' => preg_match('/bank|banque|بنك|مصرف/iu', $company) ? 'bank' : 'company']);
+                $companyId = (int) $companies[self::norm($company)];
                 $data['company_id'] = $companyId;
             }
             if ($get('team') !== '') { // a team belongs to the row's company (or the employee's current one); a new name creates it
                 $team = mb_substr($get('team'), 0, 120);
                 $teamCompany = $companyId ?? (($c = DB::val('SELECT company_id FROM employees WHERE code = ?', [$code])) ? (int) $c : null);
-                $known = $teamNames[$team] ?? [];
+                $known = $teamNames[self::norm($team)] ?? [];
                 if ($teamCompany === null && count($known) === 1) { // the only team with that name decides the company
                     [$data['team_id'], $owner] = $known[0];
                     if ($owner) {
@@ -127,20 +141,21 @@ final class Importer
                 } elseif ($teamCompany === null && count($known) > 1) {
                     $result['errors'][] = ['row' => $line, 'message' => __('Team ":t" exists in more than one company — add a "Company / bank" column.', [':t' => $team])];
                 } else {
-                    $key = ($teamCompany ?? 0) . '|' . $team;
+                    $key = ($teamCompany ?? 0) . '|' . self::norm($team);
                     if (!isset($teams[$key])) {
                         $teams[$key] = DB::insert('teams', ['company_id' => $teamCompany, 'name' => $team]);
-                        $teamNames[$team][] = [$teams[$key], $teamCompany];
+                        $teamNames[self::norm($team)][] = [$teams[$key], $teamCompany];
                     }
                     $data['team_id'] = $teams[$key];
                 }
             }
             if ($get('branch') !== '') { // a new branch name creates the branch (under the row's company)
                 $branch = mb_substr($get('branch'), 0, 120);
-                $known = $branchNames[$branch] ?? [];
-                $officeOnly = isset($branches['0|' . $branch]) && ($companyId === null || !isset($branches[$companyId . '|' . $branch]));
+                $bn = self::norm($branch);
+                $known = $branchNames[$bn] ?? [];
+                $officeOnly = isset($branches['0|' . $bn]) && ($companyId === null || !isset($branches[$companyId . '|' . $bn]));
                 if ($officeOnly) { // our own office by that name: staff of any company can work there
-                    $known = [[$branches['0|' . $branch], null]];
+                    $known = [[$branches['0|' . $bn], null]];
                     $companyId = null;
                 }
                 if ($companyId === null && count($known) === 1) { // the only branch with that name decides the company
@@ -151,10 +166,10 @@ final class Importer
                 } elseif ($companyId === null && count($known) > 1) {
                     $result['errors'][] = ['row' => $line, 'message' => __('Branch ":b" exists in more than one company — add a "Company / bank" column.', [':b' => $branch])];
                 } else {
-                    $key = ($companyId ?? 0) . '|' . $branch;
+                    $key = ($companyId ?? 0) . '|' . $bn;
                     if (!isset($branches[$key])) {
                         $branches[$key] = DB::insert('branches', ['company_id' => $companyId, 'name' => $branch]);
-                        $branchNames[$branch][] = [$branches[$key], $companyId];
+                        $branchNames[$bn][] = [$branches[$key], $companyId];
                     }
                     $data['branch_id'] = $branches[$key];
                 }

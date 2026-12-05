@@ -223,7 +223,7 @@ Go to **Import from Excel** and download a template. Column titles can be in Eng
 
 * **Employees**: `Code` (الكود), `Name` (الاسم), `Team` (التيم), `Branch` (الفرع), `Department` (القسم), `Job title`, `Hire date`, `Base salary`, `Allowances`, `Phone`, `Email`, `National ID`, `Device PIN` (رقم البصمة), `Shift`, `Team leader code`, `Status`.
   Optional `Company / bank` (الشركة / البنك) column: teams and the bank's own branches are looked up inside that company, and missing companies and teams are created. A branch name that is one of your offices is used for staff of any company. The column is needed when two companies have a team or branch with the same name.
-  Rows are matched by code (existing employees are updated), and missing branches and departments are created.
+  Rows are matched by code (existing employees are updated), and missing branches and departments are created. Company, team, branch and department names are matched whatever the capitals, extra spaces or Arabic letter forms ("CIB" in the sheet finds the bank saved as "cib"), so no duplicates are made.
 * **Attendance**: `Code` or `Device PIN`, plus either `Date` + `Check in` / `Check out`, `Date` + `Time` (one row per punch), or one date-time column.
   Punches that already exist are skipped.
 
