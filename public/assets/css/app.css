@@ -39,38 +39,37 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121110;
-    --surface: #1b1a17;
-    --surface-2: #211f1b;
-    --text: #eeeae0;
-    --muted: #a9a191;
-    --faint: #7f7869;
-    --border: #2e2b24;
-    --primary: #f0c010;
-    --primary-hover: #ffd23a;
-    --primary-strong: #f5cf45;
-    --primary-soft: #2c250f;
-    --on-primary: #1a1400;
-    --ring: #9c8f4f;
-    --sidebar: #0c0b0a;
-    --sidebar-active: #221f19;
-    --ok: #4ade80;      --ok-soft: #12291b;
-    --warn: #fb923c;    --warn-soft: #2d1d10;
-    --danger: #f87171;  --danger-soft: #331717;
-    --info: #93b4fd;    --info-soft: #172241;
-    --neutral-soft: #26231e;
-    --c-present: #15803d; --c-present-ink: #ffffff;
-    --c-late:    #cf9000; --c-late-ink:    #1a1814;
-    --c-absent:  #dc3c3d; --c-absent-ink:  #ffffff;
-    --c-leave:   #338ced; --c-leave-ink:   #ffffff;
-    --c-pending: #6f685b; --c-pending-ink: #ffffff;
-    --c-off:     #3a3730; --c-off-ink:     #eeeae0;
-    --c-axis:    #3d3a33;
-    --shadow: none;
-    color-scheme: dark;
-  }
+/* Dark look: picked with the moon button, or the device setting until one is picked (theme_script() in helpers.php) */
+:root[data-theme="dark"] {
+  --bg: #121110;
+  --surface: #1b1a17;
+  --surface-2: #211f1b;
+  --text: #eeeae0;
+  --muted: #a9a191;
+  --faint: #7f7869;
+  --border: #2e2b24;
+  --primary: #f0c010;
+  --primary-hover: #ffd23a;
+  --primary-strong: #f5cf45;
+  --primary-soft: #2c250f;
+  --on-primary: #1a1400;
+  --ring: #9c8f4f;
+  --sidebar: #0c0b0a;
+  --sidebar-active: #221f19;
+  --ok: #4ade80;      --ok-soft: #12291b;
+  --warn: #fb923c;    --warn-soft: #2d1d10;
+  --danger: #f87171;  --danger-soft: #331717;
+  --info: #93b4fd;    --info-soft: #172241;
+  --neutral-soft: #26231e;
+  --c-present: #15803d; --c-present-ink: #ffffff;
+  --c-late:    #cf9000; --c-late-ink:    #1a1814;
+  --c-absent:  #dc3c3d; --c-absent-ink:  #ffffff;
+  --c-leave:   #338ced; --c-leave-ink:   #ffffff;
+  --c-pending: #6f685b; --c-pending-ink: #ffffff;
+  --c-off:     #3a3730; --c-off-ink:     #eeeae0;
+  --c-axis:    #3d3a33;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -203,6 +202,11 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .pager-current { background: var(--primary); border-color: var(--primary); color: var(--on-primary, #1a1a1a); font-weight: 700; }
 .pager-gap { color: var(--muted); padding: 0 2px; }
 .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+.icon-btn-sm { width: 32px; height: 32px; }
+/* Light/dark button and logo: only the one for the other look (button) or the current look (logo) shows */
+:root[data-theme="dark"] .theme-to-dark, :root:not([data-theme="dark"]) .theme-to-light,
+:root[data-theme="dark"] .logo-on-light, :root:not([data-theme="dark"]) .logo-on-dark { display: none; }
+a.icon-btn:hover { text-decoration: none; background: var(--surface-2); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--primary-strong); font: inherit; cursor: pointer; }
 .link-btn.danger { color: var(--danger); }
 
@@ -349,9 +353,9 @@ a.hbar-row:hover, a.hbar-row:focus-visible { background: var(--surface-2); text-
 
 /* ---------- Guest / login ---------- */
 body.guest { min-height: 100vh; display: grid; place-items: center; background: radial-gradient(1200px 600px at 10% -10%, #f8e7a8 0, transparent 60%), radial-gradient(900px 500px at 110% 110%, #ece4c3 0, transparent 60%), var(--bg); padding: 24px; }
-@media (prefers-color-scheme: dark) { body.guest { background: radial-gradient(1200px 600px at 10% -10%, #2c250f 0, transparent 60%), var(--bg); } }
+[data-theme="dark"] body.guest { background: radial-gradient(1200px 600px at 10% -10%, #2c250f 0, transparent 60%), var(--bg); }
 .guest-wrap { width: min(420px, 100%); }
-.guest-lang { text-align: end; margin-bottom: 12px; font-size: 13px; }
+.guest-lang { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-bottom: 12px; font-size: 13px; }
 .auth-card { padding: 28px; }
 .auth-card { border-top: 3px solid var(--primary); }
 .auth-logo { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 22px; text-align: center; }

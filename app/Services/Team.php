@@ -8,8 +8,8 @@ use App\Core\DB;
 /**
  * Who belongs to someone's team: the employees they lead as team leader (set on the employee, else on the employee's
  * team inside a company or bank, else on the team that team sits in, else on their department), everyone in the teams
- * inside a team they lead, plus everyone in the departments they manage as administrative manager and in the branches
- * they manage. Only active employees, never the person themself.
+ * inside a team they lead, plus everyone in the departments they manage as administrative manager. Only active
+ * employees, never the person themself.
  */
 final class Team
 {
@@ -33,10 +33,9 @@ final class Team
               WHERE e.status = 'active' AND e.id <> ?
                 AND (" . self::LEADER . ' = ?
                      OR pt.team_leader_id = ?
-                     OR d.manager_id = ?
-                     OR e.branch_id IN (SELECT id FROM branches WHERE manager_id = ?))
+                     OR d.manager_id = ?)
               ORDER BY e.first_name, e.last_name',
-            [$employeeId, $employeeId, $employeeId, $employeeId, $employeeId]
+            [$employeeId, $employeeId, $employeeId, $employeeId]
         );
         return array_map('intval', array_column($rows, 'id'));
     }

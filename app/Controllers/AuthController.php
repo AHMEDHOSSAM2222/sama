@@ -119,6 +119,15 @@ final class AuthController
         back('/');
     }
 
+    /** Light or dark look, remembered on this browser (the button in the top bar switches without reloading). */
+    public function theme(string $mode): void
+    {
+        if (in_array($mode, ['light', 'dark'], true)) {
+            setcookie('theme', $mode, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax']);
+        }
+        back('/');
+    }
+
     public function account(): void
     {
         Auth::requireLogin();

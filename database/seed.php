@@ -66,12 +66,8 @@ foreach ([['CIB', 'bank', 'Hesham Fouad', '0224700000'], ['Banque Misr', 'bank',
 }
 // Our three offices; bank staff work in them too
 $branch = [];
-foreach ([
-    'Cairo' => ['Nasr City, Cairo (head office)', '0222600000'],
-    'Assiut' => ['El Gomhoreya St, Assiut', '0882300000'],
-    'Alexandria' => ['Smouha, Alexandria', '0334200000'],
-] as $name => [$address, $phone]) {
-    $branch[$name] = DB::insert('branches', ['company_id' => null, 'name' => $name, 'address' => $address, 'phone' => $phone]);
+foreach (['Cairo', 'Assiut', 'Alexandria'] as $name) {
+    $branch[$name] = DB::insert('branches', ['company_id' => null, 'name' => $name]);
 }
 // Teams inside the banks; their leaders are set below, once the employees exist
 $team = [
@@ -140,7 +136,6 @@ foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources'
     DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
-DB::update('branches', ['manager_id' => $emps[7]['id']], 'id = ?', [$branch['Alexandria']]); // Laila manages the Alexandria office
 DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active" (and so "PIL Active" inside it, which has no leader of its own)
 DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB Inactive']]); // Youssef leads CIB "Inactive"
 // Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader

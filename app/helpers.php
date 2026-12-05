@@ -98,6 +98,37 @@ function brand_head(): string
         . '<meta name="theme-color" content="#161512">';
 }
 
+/** The look this browser chose with the light/dark button: 'light', 'dark', or '' to follow the device. */
+function theme(): string
+{
+    $mode = $_COOKIE['theme'] ?? '';
+    return $mode === 'light' || $mode === 'dark' ? $mode : '';
+}
+
+/** data-theme for <html>; without a choice, the script from theme_script() fills it in from the device setting. */
+function theme_attr(): string
+{
+    return theme() !== '' ? ' data-theme="' . theme() . '"' : '';
+}
+
+/**
+ * Runs in <head> before the page is drawn, so it never flashes the wrong colours: follows the device's light/dark
+ * setting (also when it changes) until the visitor picks one with the button.
+ */
+function theme_script(): string
+{
+    return "<script>(function(d){var m=matchMedia('(prefers-color-scheme: dark)'),f=function(){if(!/(^|; )theme=(light|dark)/.test(document.cookie))d.dataset.theme=m.matches?'dark':'light'};f();m.addEventListener&&m.addEventListener('change',f)})(document.documentElement)</script>";
+}
+
+/** Two links, one shown at a time by the CSS: go dark (moon) or go light (sun). app.js switches without a reload. */
+function theme_toggle(string $class = 'icon-btn'): string
+{
+    $link = static fn (string $mode, string $icon, string $label): string => '<a class="' . e($class) . ' theme-to-' . $mode
+        . '" href="' . e(url('/theme/' . $mode)) . '" data-theme-set="' . $mode . '" title="' . e(__($label)) . '" aria-label="'
+        . e(__($label)) . '">' . icon($icon) . '</a>';
+    return $link('dark', 'moon', 'Dark mode') . $link('light', 'sun', 'Light mode');
+}
+
 /**
  * The company logo. $on says what it sits on: 'light' (original colours), 'dark' (light lettering),
  * or 'auto' to follow the visitor's light/dark mode.
@@ -109,8 +140,8 @@ function logo_img(string $class = 'logo', string $on = 'auto'): string
     return match ($on) {
         'dark'  => $img('logo-light.png'),
         'light' => $img('logo.png'),
-        default => '<picture><source srcset="' . e(asset('img/logo-light.png')) . '" media="(prefers-color-scheme: dark)">'
-            . $img('logo.png') . '</picture>',
+        default => str_replace('<img class="', '<img class="logo-on-light ', $img('logo.png'))
+            . str_replace('<img class="', '<img class="logo-on-dark ', $img('logo-light.png')), // CSS shows the one for the current look
     };
 }
 
@@ -541,6 +572,8 @@ function icon(string $name): string
         'print'       => '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
         'pin'         => '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
         'clip'        => '<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>',
+        'moon'        => '<path d="M20.5 14.1A8.5 8.5 0 1 1 9.9 3.5a7 7 0 0 0 10.6 10.6z"/>',
+        'sun'         => '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
         'bell'        => '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
     ];
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'

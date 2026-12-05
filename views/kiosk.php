@@ -1,8 +1,9 @@
 <?php use App\Core\Lang; use App\Core\Settings; ?>
 <!doctype html>
-<html lang="<?= e(Lang::current()) ?>" dir="<?= e(Lang::dir()) ?>">
+<html lang="<?= e(Lang::current()) ?>" dir="<?= e(Lang::dir()) ?>"<?= theme_attr() ?>>
 <head>
 <meta charset="utf-8">
+<?= theme_script() ?>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 <meta name="base-url" content="<?= e(rtrim(url('/'), '/')) ?>">

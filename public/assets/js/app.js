@@ -11,6 +11,18 @@
     el.addEventListener('click', () => document.body.classList.toggle('sidebar-open'))
   );
 
+  // Light/dark button: switch at once and remember it on this browser (without JavaScript the link reloads the page)
+  $$('[data-theme-set]').forEach((link) =>
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      const mode = link.dataset.themeSet;
+      document.documentElement.dataset.theme = mode;
+      document.cookie = `theme=${mode}; path=/; max-age=31536000; samesite=lax`;
+      const other = $(`[data-theme-set="${mode === 'dark' ? 'light' : 'dark'}"]`, link.parentElement);
+      if (other && document.activeElement === link) other.focus(); // the pressed button hides; keep the keyboard in place
+    })
+  );
+
   // Close the user / notification menus when clicking elsewhere
   document.addEventListener('click', (e) => {
     $$('details.user-menu[open], details.notif-menu[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); });

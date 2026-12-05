@@ -116,17 +116,17 @@ final class SetupController
         view('setup/branches', [
             'title' => __('Branches'),
             'branches' => DB::all(
-                "SELECT b.*, c.name AS company, CONCAT(m.first_name, ' ', m.last_name) AS manager_name,
+                "SELECT b.id, b.name, b.company_id, c.name AS company,
                         (SELECT COUNT(*) FROM employees e WHERE e.branch_id = b.id AND e.status = 'active') AS employees,
                         (SELECT COUNT(*) FROM devices d WHERE d.branch_id = b.id) AS devices
-                   FROM branches b LEFT JOIN companies c ON c.id = b.company_id LEFT JOIN employees m ON m.id = b.manager_id"
+                   FROM branches b LEFT JOIN companies c ON c.id = b.company_id"
                 . ($company ? ' WHERE b.company_id = ' . $company : '') . '
                   ORDER BY c.name IS NOT NULL, c.name, b.name'
             ),
             'companies' => company_list(),
             'company' => $company,
+            'companyName' => $company ? DB::val('SELECT name FROM companies WHERE id = ?', [$company]) : null,
             'unassigned' => (int) DB::val("SELECT COUNT(*) FROM employees WHERE status = 'active' AND branch_id IS NULL"),
-            'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
         ]);
     }
 
@@ -145,14 +145,7 @@ final class SetupController
             flash('error', __('A branch with this name already exists.'));
             redirect($back);
         }
-        $manager = input_int('manager_id');
-        $data = [
-            'company_id' => $company,
-            'name' => $name,
-            'address' => mb_substr(trim((string) input('address', '')), 0, 255) ?: null,
-            'phone' => mb_substr(trim((string) input('phone', '')), 0, 40) ?: null,
-            'manager_id' => $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? $manager : null,
-        ];
+        $data = ['company_id' => $company, 'name' => $name]; // a branch is just its name (under a bank when added from its filter)
         DB::tx(static function () use ($id, $data): void {
             if (!$id) {
                 DB::insert('branches', $data);

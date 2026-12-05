@@ -853,6 +853,9 @@ return [
     'Branches' => 'الفروع',
     'Branch' => 'الفرع',
     'New branch' => 'فرع جديد',
+    'New branch of :company' => 'فرع جديد لـ :company',
+    'Branch name' => 'اسم الفرع',
+    'e.g. Cairo' => 'مثلاً: القاهرة',
     'Edit branch' => 'تعديل الفرع',
     'Branch saved.' => 'تم حفظ الفرع.',
     'A branch with this name already exists.' => 'يوجد فرع بنفس الاسم.',
@@ -862,10 +865,8 @@ return [
     'Show them' => 'عرضهم',
     'No branches yet. Add your first branch, e.g. "Head office".' => 'لا توجد فروع بعد. أضف أول فرع، مثل "المقر الرئيسي".',
     'Address' => 'العنوان',
-    'Branch manager' => 'مدير الفرع',
     'Terminals' => 'أجهزة البصمة',
     'Delete this branch? Employees and terminals stay, without a branch.' => 'حذف هذا الفرع؟ سيبقى الموظفون والأجهزة بدون فرع.',
-    'sees the attendance of everyone in the branch under "My team"' => 'يرى حضور كل موظفي الفرع في صفحة "فريقي"',
     'All branches' => 'كل الفروع',
     'No branch' => 'بدون فرع',
     'Add branches first' => 'أضف الفروع أولاً',
@@ -1042,4 +1043,7 @@ return [
     'A team cannot be inside itself.' => 'لا يمكن أن يكون التيم داخل نفسه.',
     'That team is already inside another team; a team inside a team cannot hold more teams.' => 'هذا التيم موجود بالفعل داخل تيم آخر، والتيم الداخلي لا يمكن أن يحتوي على تيمات.',
     'This team has teams inside it, so it cannot go inside another team.' => 'هذا التيم بداخله تيمات، لذلك لا يمكن وضعه داخل تيم آخر.',
+    // Light / dark look
+    'Dark mode' => 'الوضع الغامق',
+    'Light mode' => 'الوضع الفاتح',
 ];

@@ -26,9 +26,10 @@ $showApprovals = $can('requests') || ($u && $u['employee_id'] && ($isApprover ||
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
 <!doctype html>
-<html lang="<?= e(Lang::current()) ?>" dir="<?= e(Lang::dir()) ?>">
+<html lang="<?= e(Lang::current()) ?>" dir="<?= e(Lang::dir()) ?>"<?= theme_attr() ?>>
 <head>
 <meta charset="utf-8">
+<?= theme_script() ?>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
 <meta name="base-url" content="<?= e(rtrim(url('/'), '/')) ?>">
@@ -90,6 +91,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <button type="button" class="icon-btn menu-toggle" data-toggle-sidebar aria-label="Menu"><?= icon('menu') ?></button>
       <h1 class="page-title"><?= e($title ?? '') ?></h1>
       <div class="topbar-actions">
+        <?= theme_toggle() ?>
         <?php if (Lang::current() === 'ar'): ?>
           <a class="lang-switch" href="<?= e(url('/lang/en')) ?>"><?= icon('globe') ?> English</a>
         <?php else: ?>

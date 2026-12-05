@@ -22,6 +22,7 @@ $r->get('/register', [C\AuthController::class, 'showRegister']);
 $r->post('/register', [C\AuthController::class, 'register']);
 $r->post('/logout', [C\AuthController::class, 'logout']);
 $r->get('/lang/{code}', [C\AuthController::class, 'lang']);
+$r->get('/theme/{mode}', [C\AuthController::class, 'theme']);
 $r->get('/account', [C\AuthController::class, 'account']);
 $r->post('/account/password', [C\AuthController::class, 'changePassword']);
 

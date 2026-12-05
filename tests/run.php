@@ -472,19 +472,17 @@ test('sick leave: the photo is visible to the employee, their approvers and HR o
 });
 
 // ================================================================= branches
-test('branches: attendance filter, branch managers see their branch as their team, import creates branches', function () {
+test('branches: attendance filter, import creates branches, working in a branch makes nobody a team leader', function () {
     $cairo = DB::insert('branches', ['name' => 'Cairo HQ']);
     $alex = DB::insert('branches', ['name' => 'Alex']);
     $boss = DB::insert('employees', ['code' => 'BR-M', 'first_name' => 'Branch', 'last_name' => 'Boss', 'hire_date' => '2024-01-01', 'branch_id' => $alex]);
     $a = DB::insert('employees', ['code' => 'BR-A', 'first_name' => 'Alex', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'branch_id' => $alex]);
     $c = DB::insert('employees', ['code' => 'BR-C', 'first_name' => 'Cairo', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'branch_id' => $cairo]);
-    DB::update('branches', ['manager_id' => $boss], 'id = ?', [$alex]);
 
     $rows = AttendanceEngine::compute('2025-03-03', '2025-03-03', ['branch_id' => $alex]);
     assert_eq([$a, $boss], array_keys($rows)); // by name
     assert_eq('Alex', $rows[$a]['employee']['branch']);
-    assert_eq([$a], Team::memberIds($boss));
-    assert_true(!in_array($c, Team::memberIds($boss), true));
+    assert_eq([], Team::memberIds($boss)); // a branch has no manager: only team leaders and department managers have a team
 
     $r = Importer::employees([['Code', 'Name', 'Branch'], ['BR-I', 'Imported Person', 'Mansoura'], ['BR-J', 'Second Person', 'Mansoura'], ['BR-C', 'Cairo Worker', 'Alex']]);
     assert_eq([2, 1], [$r['created'], $r['updated']]);
@@ -977,15 +975,40 @@ test('web: an employee sends sick leave with a photo; the employee, their leader
     assert_true(str_contains($inbox, "/leaves/$id/attachment"));
 });
 
+test('web: light and dark look, remembered in a cookie', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [$code, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true(preg_match('/<html [^>]*>/', $page, $tag) === 1 && !str_contains($tag[0], 'data-theme'), 'No choice yet: the device setting decides');
+    assert_true(str_contains($page, "prefers-color-scheme: dark"), 'The head script follows the device setting');
+    assert_true(str_contains($page, 'data-theme-set="dark"') && str_contains($page, 'data-theme-set="light"'), 'The button is in the top bar');
+    [$code, , $headers] = http('GET', "$base/theme/dark", '', 'text/plain', [$hr, 'Referer: ' . $base . '/branches']);
+    assert_eq(302, $code);
+    assert_true((bool) preg_grep('/^Set-Cookie:\s*theme=dark;/i', $headers), 'The choice is remembered');
+    assert_true((bool) preg_grep('#^Location: ' . preg_quote($base, '#') . '/branches$#', $headers), 'Back to the same page');
+    [, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr . '; theme=dark']);
+    assert_true(str_contains($page, 'dir="ltr" data-theme="dark">') || str_contains($page, 'dir="rtl" data-theme="dark">'));
+    [, $page] = http('GET', "$base/login", '', 'text/plain', ['Cookie: theme=light']);
+    assert_true(str_contains($page, 'data-theme="light"') && str_contains($page, 'data-theme-set="dark"'), 'The sign-in page has the button too');
+    [, , $headers] = http('GET', "$base/theme/purple", '', 'text/plain', [$hr]);
+    assert_true(!preg_grep('/^Set-Cookie:\s*theme=/i', $headers), 'Only light or dark');
+});
+
 test('web: HR manages branches and filters attendance, employees and payroll by branch', function () use ($base) {
     $hr = web_login($base, 'hr.full', 'hrfull123');
     [$code, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
     assert_eq(200, $code);
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
-    [$code] = http('POST', "$base/branches", http_build_query(['_csrf' => $m[1], 'name' => 'Giza', 'address' => 'Dokki', 'phone' => '0100']), 'application/x-www-form-urlencoded', [$hr]);
+    // the branch form asks for the name only
+    preg_match('#<dialog id="branch-dialog">.*?</dialog>#s', $page, $dlg);
+    preg_match_all('/<(?:input|select|textarea)[^>]* name="([^"]+)"/', $dlg[0], $fields);
+    assert_eq(['_csrf', 'company_id', 'name'], $fields[1]);
+    assert_true(str_contains($dlg[0], 'type="hidden" name="company_id"'), 'The company comes from the page filter, not a field');
+    [$code] = http('POST', "$base/branches", http_build_query(['_csrf' => $m[1], 'name' => 'Giza', 'address' => 'Dokki', 'manager_id' => '1']), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq(302, $code);
     $giza = (int) DB::val("SELECT id FROM branches WHERE name = 'Giza'");
     assert_true($giza > 0);
+    assert_eq([null, null], array_values(DB::one('SELECT address, manager_id FROM branches WHERE id = ?', [$giza]))); // extra fields are ignored
     DB::update('employees', ['branch_id' => $giza], "code = 'T1'");
     [$t1, $t2] = [(int) DB::val("SELECT id FROM employees WHERE code = 'T1'"), (int) DB::val("SELECT id FROM employees WHERE code = 'T2'")];
     foreach (["/attendance?date=2025-03-03&branch_id=$giza" => '/attendance/employee/', "/attendance/monthly?month=2025-03&branch_id=$giza" => '/attendance/employee/', "/employees?branch_id=$giza" => '/employees/'] as $path => $link) {
