@@ -123,6 +123,7 @@ final class EmployeeController
             'title'    => full_name($emp),
             'emp'      => $emp,
             'tab'      => $tab,
+            'seesPay'  => self::seesPay(),
             'month'    => $month,
             'days'     => $att['days'] ?? [],
             'summary'  => $att ? AttendanceEngine::summarize($att['days']) : null,
@@ -219,12 +220,21 @@ final class EmployeeController
             ['name' => 'Missions', 'headers' => ['From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status', 'Approval'],
                 'rows' => array_map(static fn ($m) => [$m['start_date'], $m['end_date'], $m['from_time'] ? substr($m['from_time'], 0, 5) : '', $m['to_time'] ? substr($m['to_time'], 0, 5) : '',
                     $m['destination'], $m['purpose'], __(ucfirst($m['status'])), $stepText($m, $missionSteps[(int) $m['id']] ?? [])], $missions)],
-            ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
-                'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))],
+            self::seesPay()
+                ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
+                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))]
+                : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'],
+                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['absence_deduction'], $p['late_deduction'], $p['unpaid_leave_deduction'], $p['other_deductions']], $this->payslips($eid))],
             ['name' => 'Documents', 'headers' => ['Title', 'Category', 'File', 'Uploaded', 'Expires'],
                 'rows' => array_map(static fn ($d) => [$d['title'], $d['category'] ? __($d['category']) : '', $d['original_name'], substr($d['created_at'], 0, 10), $d['expires_on']],
                     DB::all('SELECT * FROM employee_documents WHERE employee_id = ? ORDER BY created_at DESC', [$eid]))],
         ]);
+    }
+
+    /** Net pay and payslips are for HR and Finance: users with the Payroll or Approve payroll page (and the admin). */
+    private static function seesPay(): bool
+    {
+        return Auth::can(['payroll', 'payroll_approve']);
     }
 
     private function leaves(int $eid): array

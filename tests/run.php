@@ -1203,6 +1203,26 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(['Month', 'Status', 'Net pay', 'Deductions (EGP)', '', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
     $p = DB::one('SELECT absence_deduction, net_pay FROM payslips WHERE id = ?', [$slip]);
     assert_true($code === 200 && str_contains($page, money($p['net_pay'])), 'net pay is shown');
+    // someone with the Employees page but no payroll page sees the deductions only: no net pay, no payslip
+    DB::insert('users', ['username' => 'emps.web', 'password_hash' => password_hash('emps1234', PASSWORD_DEFAULT), 'role' => 'hr', 'permissions' => 'employees']);
+    $emps = web_login($base, 'emps.web', 'emps1234');
+    [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$emps]);
+    preg_match('#<table class="salary-history">.*?</table>#s', $page, $table);
+    preg_match_all('#<th(?:\s[^>]*)?>([^<]*)#', $table[0] ?? '', $titles);
+    assert_eq(['Month', 'Status', 'Deductions (EGP)', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    assert_true($code === 200 && !str_contains($table[0], money($p['net_pay'])) && !str_contains($table[0], '/payslips/'), 'no net pay and no payslip link');
+    // the same in the full-record Excel file (Payroll is its 7th sheet)
+    $sheet = static function (string $cookie) use ($base, $member): string {
+        [, $xlsx] = http('GET', "$base/employees/$member/export", '', 'text/plain', [$cookie]);
+        $file = tempnam(sys_get_temp_dir(), 'x');
+        file_put_contents($file, $xlsx);
+        $xml = (string) \App\Services\Zip::open($file)?->getFromName('xl/worksheets/sheet7.xml');
+        unlink($file);
+        return $xml;
+    };
+    $xml = $sheet($emps);
+    assert_true(str_contains($xml, 'Absence') && !str_contains($xml, 'Net pay'), 'export without net pay');
+    assert_true(str_contains($sheet($hr), 'Net pay'), 'HR export keeps net pay');
 
     Settings::set('payroll_finance_approval', '0'); // turned off: HR finalizes directly
     $run2 = PayrollService::generate('2025-06', $hrUser);
