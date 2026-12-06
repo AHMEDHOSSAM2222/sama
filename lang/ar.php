@@ -27,6 +27,12 @@ return [
     'Back' => 'رجوع',
     'Print' => 'طباعة',
     'Something went wrong.' => 'حدث خطأ ما.',
+    'Server error' => 'خطأ في السيرفر',
+    'Shown only to the admin, to help find the cause:' => 'التفاصيل دي بتظهر للأدمن بس، عشان تساعد في معرفة السبب:',
+    'A value is too long for the column ":c". The row was skipped.' => 'قيمة أطول من المسموح في عمود ":c"، فالصف ده اتخطى.',
+    '":v" is already used by another record. The row was skipped.' => '":v" مستخدم في سجل تاني، فالصف ده اتخطى.',
+    'A number in this row is too large. The row was skipped.' => 'فيه رقم كبير جداً في الصف ده، فاتخطى.',
+    'This row could not be saved (:m). The row was skipped.' => 'الصف ده ما اتحفظش (:m)، فاتخطى.',
     'Go to start page' => 'الذهاب للصفحة الرئيسية',
 
     // Roles & statuses

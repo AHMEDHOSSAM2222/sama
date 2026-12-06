@@ -63,13 +63,25 @@ try {
 } catch (Throwable $e) {
     error_log((string) $e);
     http_response_code(500);
-    $message = App::config('debug') ? $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() : 'Something went wrong.';
+    // The admin (or debug mode) sees the cause, so it can be reported; everyone else a plain message
+    $showCause = (bool) App::config('debug');
+    if (!$showCause && !$isDevice) {
+        try {
+            $showCause = \App\Core\Auth::isAdmin();
+        } catch (Throwable) {
+        }
+    }
+    $cause = $e->getMessage() . ' @ ' . str_replace(BASE_PATH . DIRECTORY_SEPARATOR, '', $e->getFile()) . ':' . $e->getLine();
     if ($isDevice) {
         echo 'ERROR';
     } elseif (is_json_request()) {
-        json_response(['error' => $message], 500);
+        json_response(['error' => $showCause ? $cause : __('Something went wrong.')], 500);
     } else {
-        echo '<!doctype html><meta charset="utf-8"><title>Error</title><body style="font-family:system-ui;padding:40px">'
-            . '<h1>500 — Server error</h1><p>' . e($message) . '</p>';
+        echo '<!doctype html><html lang="' . e(\App\Core\Lang::current()) . '" dir="' . e(\App\Core\Lang::dir()) . '"><meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1"><title>500</title>'
+            . '<body style="font-family:system-ui,Tahoma,sans-serif;padding:40px 16px;max-width:760px;margin:auto">'
+            . '<h1>500 — ' . e(__('Server error')) . '</h1><p>' . e(__('Something went wrong.')) . '</p>'
+            . ($showCause ? '<p>' . e(__('Shown only to the admin, to help find the cause:')) . '</p>'
+                . '<pre dir="ltr" style="white-space:pre-wrap;background:#f4f1ea;padding:12px;border-radius:8px">' . e($cause) . '</pre>' : '');
     }
 }

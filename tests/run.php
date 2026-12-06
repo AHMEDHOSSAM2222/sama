@@ -407,6 +407,40 @@ test('xlsx without PHP\'s zip extension: the built-in zip reads and writes the s
     }
 });
 
+test('import: invisible marks, harakat, over-long values and refused rows never break the whole sheet', function () {
+    $dept = (int) DB::val("SELECT id FROM departments WHERE name = 'التحصيل'") ?: DB::insert('departments', ['name' => 'التحصيل']);
+    $rows = [
+        ['الكود', 'الاسم', 'القسم', 'الموبايل', 'الوظيفة'],
+        ["MK1\u{200F}", "Rami\u{00A0}Fawzy", "التحصيل\u{200F}", '0100', 'Collector'],  // right-to-left mark, no-break space
+        ['MK2', 'Hala Adel', 'التَّحصيل', '0101', 'Collector'],                          // harakat
+        ['MK3', str_repeat('عبد الرحمن ', 9), 'التحصيل', str_repeat('0100 / ', 9), 'Collector'], // 90-letter name, 60-letter phone
+        ['MK4', 'Long Title', 'التحصيل', '0102', str_repeat('x', 20)],
+    ];
+    // the database refuses one row (job title column made tiny for this test): only that row is skipped
+    DB::run('ALTER TABLE employees MODIFY job_title VARCHAR(12) NULL');
+    try {
+        $r = Importer::employees($rows);
+    } finally {
+        DB::run('ALTER TABLE employees MODIFY job_title VARCHAR(120) NULL');
+    }
+    assert_eq(3, $r['created']);
+    assert_eq(1, $r['skipped']);
+    assert_eq(5, $r['errors'][0]['row']);
+    assert_true(str_contains($r['errors'][0]['message'], 'job_title'), $r['errors'][0]['message']);
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM departments WHERE name LIKE '%حصيل%'")); // no second "التحصيل"
+    $e = DB::one("SELECT code, first_name, last_name, department_id FROM employees WHERE code = 'MK1'");
+    assert_eq(['MK1', 'Rami', 'Fawzy', $dept], [$e['code'], $e['first_name'], $e['last_name'], (int) $e['department_id']]);
+    assert_eq($dept, (int) DB::val("SELECT department_id FROM employees WHERE code = 'MK2'"));
+    $long = DB::one("SELECT first_name, last_name, phone FROM employees WHERE code = 'MK3'");
+    assert_eq(80, mb_strlen($long['last_name']));
+    assert_eq(40, mb_strlen($long['phone']));
+    // attendance: a code typed in small letters finds the employee
+    $a = Importer::attendance([['Code', 'Date', 'Time'], ['mk1', '2025-03-03', '08:55']], null);
+    assert_eq([1, []], [$a['created'], $a['errors']]);
+    DB::run("DELETE FROM attendance_logs WHERE employee_id IN (SELECT id FROM employees WHERE code LIKE 'MK_')");
+    DB::run("DELETE FROM employees WHERE code LIKE 'MK_'");
+});
+
 test('date and time parsing for imports', function () {
     assert_eq('2025-03-15', Importer::parseDate('15/03/2025'));
     assert_eq('2025-03-15', Importer::parseDate('2025-03-15'));
