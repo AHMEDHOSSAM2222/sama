@@ -1196,6 +1196,14 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$fin])[0]);
 
+    // the employee page's salary tab: net pay and the deductions that make it up, no earnings columns
+    [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$hr]);
+    preg_match('#<table class="salary-history">.*?</thead>#s', $page, $head);
+    preg_match_all('#<th(?:\s[^>]*)?>([^<]*)#', $head[0] ?? '', $titles);
+    assert_eq(['Month', 'Status', 'Net pay', 'Deductions (EGP)', '', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    $p = DB::one('SELECT absence_deduction, net_pay FROM payslips WHERE id = ?', [$slip]);
+    assert_true($code === 200 && str_contains($page, money($p['net_pay'])), 'net pay is shown');
+
     Settings::set('payroll_finance_approval', '0'); // turned off: HR finalizes directly
     $run2 = PayrollService::generate('2025-06', $hrUser);
     assert_eq(302, $post($hr, "/payroll/$run2/finalize"));

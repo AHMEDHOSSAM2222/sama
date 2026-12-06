@@ -189,16 +189,21 @@ if ($tab === 'access') {
 <div class="card">
   <div class="card-header"><h2><?= e(__('Salary history')) ?></h2></div>
   <?php if (!$slips): ?><div class="empty-state"><?= e(__('No payslips yet.')) ?></div><?php else: ?>
-  <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Month')) ?></th><th><?= e(__('Status')) ?></th><th class="right"><?= e(__('Base')) ?></th><th class="right"><?= e(__('Allowances')) ?></th>
-      <th class="right"><?= e(__('Overtime')) ?></th><th class="right"><?= e(__('Bonus')) ?></th><th class="right"><?= e(__('Deductions')) ?></th><th class="right"><?= e(__('Net pay')) ?></th><th></th></tr></thead>
+  <?php /* Net pay and what was taken off it; the full payslip (earnings too) opens from the print button */ ?>
+  <?php $deduction = static fn ($v) => (float) $v > 0 ? e(money($v, false)) : '<span class="muted">0.00</span>'; ?>
+  <div class="table-wrap"><table class="salary-history">
+    <thead>
+      <tr><th rowspan="2"><?= e(__('Month')) ?></th><th rowspan="2"><?= e(__('Status')) ?></th><th rowspan="2" class="right"><?= e(__('Net pay')) ?></th>
+        <th colspan="4" class="th-group"><?= e(__('Deductions')) ?> (<?= e(\App\Core\Settings::get('currency')) ?>)</th><th rowspan="2"></th></tr>
+      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other deductions')) ?></th></tr>
+    </thead>
     <tbody>
     <?php foreach ($slips as $p): ?>
-      <tr><td><b><?= e($p['period']) ?></b></td><td><?= status_badge($p['run_status']) ?></td>
-        <td class="right num"><?= e(money($p['earned_base'], false)) ?></td><td class="right num"><?= e(money($p['allowances'], false)) ?></td>
-        <td class="right num"><?= e(money($p['overtime_pay'], false)) ?></td><td class="right num"><?= e(money($p['bonus'], false)) ?></td>
-        <td class="right num">−<?= e(money($p['total_deductions'], false)) ?></td><td class="right num"><b><?= e(money($p['net_pay'])) ?></b></td>
-        <td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $p['id'])) ?>"><?= icon('print') ?></a></td></tr>
+      <tr><td class="nowrap"><b><?= e($p['period']) ?></b></td><td><?= status_badge($p['run_status']) ?></td>
+        <td class="right num nowrap"><b><?= e(money($p['net_pay'])) ?></b></td>
+        <td class="right num"><?= $deduction($p['absence_deduction']) ?></td><td class="right num"><?= $deduction($p['late_deduction']) ?></td>
+        <td class="right num"><?= $deduction($p['unpaid_leave_deduction']) ?></td><td class="right num"><?= $deduction($p['other_deductions']) ?></td>
+        <td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $p['id'])) ?>" title="<?= e(__('Payslip')) ?>" aria-label="<?= e(__('Payslip')) ?>"><?= icon('print') ?></a></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table></div>

@@ -160,6 +160,8 @@ a.stat:hover { text-decoration: none; border-color: var(--primary); }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px 14px; text-align: start; border-bottom: 1px solid var(--border); vertical-align: middle; }
 th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+th.th-group { text-align: center; padding-bottom: 6px; }
+.salary-history thead tr:first-child th[rowspan] { vertical-align: bottom; }
 tbody tr:hover { background: var(--surface-2); }
 tbody tr:last-child td { border-bottom: 0; }
 td.actions { white-space: nowrap; text-align: end; }
