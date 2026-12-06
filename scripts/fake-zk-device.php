@@ -14,6 +14,9 @@ declare(strict_types=1);
  * State keys: serial, name, firmware, timezone, comm_key (0 = none), att_size (8, 16 or 40), user_size (28 or 72),
  * legacy (true = no buffered reads, like very old firmware), tcp (false = UDP only),
  * busy (true = behaves like a terminal another program is connected to: TCP accepted then closed, UDP ignored),
+ * mute (list of command numbers left unanswered, e.g. [1504] = stalls while sending a table),
+ * rwb_stream (true = answers a buffered read with the data stream at once), drop_ack (N = loses the final
+ * ACK of the next N UDP data blocks, like a lost packet),
  * users[], attendance[].
  */
 
@@ -129,6 +132,10 @@ function handle(Conn $c, string $packet, string $stateFile): array
         return $out;
     };
     $cmd = $h['cmd'];
+    if (in_array($cmd, $s['mute'] ?? [], true)) {
+        save_state($stateFile, $s);
+        return [];
+    }
     if ($cmd === Zk::CMD_CONNECT) {
         $c->session = random_int(1, 60000);
         $c->authed = (int) $s['comm_key'] === 0;
@@ -175,13 +182,19 @@ function handle(Conn $c, string $packet, string $stateFile): array
             }
             $r = unpack('cone/vcmd/Vfct/Vext', $data);
             $c->pending = table($s, $r['cmd'] === Zk::CMD_USERTEMP_RRQ ? 'users' : 'attendance');
-            $out = strlen($c->pending) <= 64   // small tables come back at once, like real terminals
-                ? [$reply(Zk::CMD_DATA, $c->pending)]
-                : [$reply(Zk::ACK_OK, "\0" . pack('V', strlen($c->pending)) . pack('V', 0))];
+            $out = match (true) {
+                !empty($s['rwb_stream']) => $stream($c->pending),
+                strlen($c->pending) <= 64 => [$reply(Zk::CMD_DATA, $c->pending)],   // small tables come back at once
+                default => [$reply(Zk::ACK_OK, "\0" . pack('V', strlen($c->pending)) . pack('V', 0))],
+            };
             break;
         case Zk::CMD_READ_CHUNK:
             $r = unpack('Vstart/Vsize', $data);
             $out = $stream(substr($c->pending, $r['start'], $r['size']));
+            if ($c->peer !== null && ($s['drop_ack'] ?? 0) > 0) {
+                array_pop($out);   // the final ACK_OK gets lost on the way
+                $s['drop_ack']--;
+            }
             break;
         case Zk::CMD_ATTLOG_RRQ:
         case Zk::CMD_USERTEMP_RRQ:

@@ -139,6 +139,13 @@ final class ZkClient
         }
         $sec = (int) $this->timeout;
         stream_set_timeout($sock, $sec, (int) (($this->timeout - $sec) * 1e6));
+        if ($t === 'udp' && function_exists('socket_import_stream')) {
+            // A table arrives as a burst of UDP packets; Windows' default receive buffer is small.
+            $raw = @socket_import_stream($sock);
+            if ($raw) {
+                @socket_set_option($raw, SOL_SOCKET, SO_RCVBUF, 1 << 20);
+            }
+        }
         $this->sock = $sock;
     }
 
@@ -531,6 +538,11 @@ final class ZkClient
         if ($code === self::CMD_DATA) {
             return $data;
         }
+        if ($code === self::CMD_PREPARE_DATA) {   // some firmware streams the table straight away
+            $out = $this->collectStream();
+            $this->command(self::CMD_FREE_DATA);
+            return $out;
+        }
         if ($code === self::ACK_OK && strlen($data) >= 5) {
             $size = unpack('V', substr($data, 1, 4))[1];
             $max = $this->transport === 'tcp' ? 0xFFC0 : 16 * 1024;
@@ -552,7 +564,16 @@ final class ZkClient
     {
         for ($try = 0; $try < 3; $try++) {
             $this->send(self::CMD_READ_CHUNK, pack('VV', $start, $size));
-            $data = $this->collect();
+            try {
+                $data = $this->collect();
+            } catch (\RuntimeException $e) {
+                if ($this->transport === 'tcp' || $try === 2) {
+                    throw $e;
+                }
+                $this->log("  block $start:$size incomplete, asking again");
+                $this->drain();   // a UDP packet was lost: drop the rest of this answer and ask again
+                continue;
+            }
             if (strlen($data) >= $size) {
                 return substr($data, 0, $size);
             }
@@ -571,6 +592,12 @@ final class ZkClient
         if ($code !== self::CMD_PREPARE_DATA) {
             throw new \RuntimeException('the terminal refused to send data (code ' . $code . ')');
         }
+        return $this->collectStream();
+    }
+
+    /** The DATA packets after PREPARE_DATA, up to the final ACK_OK. */
+    private function collectStream(): string
+    {
         $out = '';
         while (true) {
             [$code, , , $data] = $this->receive();
@@ -581,6 +608,19 @@ final class ZkClient
             } else {
                 throw new \RuntimeException('data transfer interrupted (code ' . $code . ')');
             }
+        }
+    }
+
+    /** Throws away UDP packets that are still arriving. */
+    private function drain(): void
+    {
+        while (true) {
+            $r = [$this->sock];
+            $w = $e = null;
+            if (!@stream_select($r, $w, $e, 0, 300000)) {
+                return;
+            }
+            @stream_socket_recvfrom($this->sock, 65535);
         }
     }
 

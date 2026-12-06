@@ -977,6 +977,22 @@ test('ZK client: a terminal busy with another program is retried once and explai
     $zk->disconnect();
 });
 
+test('ZK client: table sent as a stream at once, and a lost UDP packet is asked for again', function () use ($fake) {
+    fake_zk_state($fake, static fn ($s) => ['rwb_stream' => true] + $s);
+    foreach (['tcp', 'udp'] as $t) {
+        $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 2))->connect();
+        assert_eq(3, count($zk->attendance()), $t);
+        $zk->disconnect();
+    }
+    fake_zk_state($fake, static fn ($s) => ['rwb_stream' => false, 'drop_ack' => 1] + $s);
+    $lines = [];
+    $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, 'udp', 1))->onLog(static function ($l) use (&$lines) { $lines[] = $l; })->connect();
+    assert_eq(3, count($zk->attendance()));
+    $zk->disconnect();
+    assert_true((bool) preg_grep('/incomplete, asking again/', $lines), 'the block was asked for again');
+    assert_eq(0, fake_zk_state($fake)['drop_ack']);
+});
+
 test('pull terminal: queued employees uploaded, punches downloaded once, clock fixed, real serial read', function () use ($fake, $emp) {
     fake_zk_state($fake, static fn ($s) => ['clock_offset' => -3600] + $s);
     DB::update('employees', ['card_number' => '12345'], 'id = ?', [$emp]);
@@ -1024,6 +1040,28 @@ test('pull terminal: an employee who leaves is removed at the next download; old
     assert_eq(0, DevicePull::run($d)['new']);   // much older than the newest stored punch
     DeviceService::queue((int) $d['id'], "DATA QUERY ATTLOG StartTime=2025-03-01 00:00:00\tEndTime=2025-04-30 23:59:59");
     assert_eq(1, DevicePull::run($d)['new']);
+});
+
+test('pull terminal: a terminal that stalls while sending punches says which step stopped; nothing else is lost', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    DB::update('devices', ['transport' => 'tcp'], 'id = ?', [$d['id']]);
+    $d['transport'] = 'tcp';
+    DeviceService::queue((int) $d['id'], "DATA UPDATE USERINFO PIN=1\tName=Stall Test");
+    fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_READ_CHUNK]] + $s);
+    try {
+        assert_throws(fn () => DevicePull::run($d), RuntimeException::class, 'stopped answering while reading punches');
+        $err = (string) DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]);
+        assert_true(str_contains(DevicePull::explain($err, $d), 'Connected to the terminal (the Comm Key is right), but it stopped answering while reading punches'), $err);
+        assert_eq('pending', DB::val("SELECT status FROM device_commands WHERE device_id = ? AND command LIKE '%Stall Test%'", [$d['id']]));
+    } finally {
+        fake_zk_state($fake, static fn ($s) => ['mute' => []] + $s);
+        DB::update('devices', ['transport' => 'auto'], 'id = ?', [$d['id']]);
+    }
+    $d['transport'] = 'auto';
+    $r = DevicePull::run($d);
+    assert_eq(1, $r['done']);
+    $udp = ['ip_address' => '10.10.10.29', 'port' => 4370, 'transport' => 'udp'];
+    assert_true(str_contains(DevicePull::explain('no answer (timeout)', $udp), 'set to UDP only'));
 });
 
 test('pull terminal: an unreachable terminal records the error and keeps its commands queued', function () {

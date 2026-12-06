@@ -47,13 +47,15 @@ final class DevicePull
         $zk = self::connect($device);
         $id = (int) $device['id'];
         $result = ['read' => 0, 'new' => 0, 'done' => 0, 'failed' => 0, 'clock' => null];
+        $step = 'reading its details';
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
+            $step = 'setting its clock';
             if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
                 $result['clock'] = $info['time'];
             }
 
-            $reboot = [];
+            $reboot = $commands = [];
             foreach (DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
                 $command = (string) $c['command'];
                 if (str_starts_with($command, 'DATA QUERY ATTLOG')) {   // "Re-download punches since …"
@@ -64,12 +66,12 @@ final class DevicePull
                 } elseif (trim($command) === 'REBOOT') {
                     $reboot[] = (int) $c['id'];
                 } else {
-                    $code = self::exec($zk, $command);
-                    self::finish((int) $c['id'], $code);
-                    $result[$code >= 0 ? 'done' : 'failed']++;
+                    $commands[] = $c;
                 }
             }
 
+            // Punches first: they matter most, and are saved even if sending employees fails afterwards.
+            $step = 'reading punches';
             $rows = $zk->attendance();
             $result['read'] = count($rows);
             $since = $from !== null ? $from . ' 00:00:00' : self::since($id);
@@ -81,6 +83,14 @@ final class DevicePull
                 }
             })());
 
+            $step = 'sending employees';
+            foreach ($commands as $c) {
+                $code = self::exec($zk, (string) $c['command']);
+                self::finish((int) $c['id'], $code);
+                $result[$code >= 0 ? 'done' : 'failed']++;
+            }
+
+            $step = 'reading its details';
             $sizes = $zk->sizes(true);
             $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
             foreach ($reboot as $cid) {
@@ -88,6 +98,10 @@ final class DevicePull
                 $result['done']++;
             }
         } catch (\Throwable $e) {
+            if ($e instanceof \RuntimeException && !$e instanceof \PDOException) {
+                // Say which step stopped: connecting and the Comm Key worked.
+                $e = new \RuntimeException('connected, but the terminal stopped answering while ' . $step . ': ' . $e->getMessage(), (int) $e->getCode(), $e);
+            }
             self::saved($device, null, $e->getMessage());
             throw $e;
         } finally {
@@ -103,15 +117,23 @@ final class DevicePull
         if (str_contains($error, 'Comm Key')) {
             return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
         }
+        if (preg_match('/stopped answering while (reading its details|setting its clock|reading punches|sending employees)/', $error, $m)) {
+            return __('Connected to the terminal (the Comm Key is right), but it stopped answering while :step. Click "Download punches now" again: punches already saved are kept and duplicates are ignored. If it keeps stopping at the same step, change Protocol on this page (TCP or UDP), save and try again, and run scripts/zk-test.php on this computer to see where it stops. Technical detail: :e', [
+                ':step' => __($m[1]), ':e' => $error,
+            ]);
+        }
         $where = [':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error];
+        $only = ($device['transport'] ?? 'auto') !== 'auto'
+            ? ' ' . __('Protocol on this page is set to :p only: set it to "Automatic (TCP, then UDP)", save and try again.', [':p' => strtoupper((string) $device['transport'])])
+            : '';
         if (str_contains($error, 'closed it without answering') || str_contains($error, 'connected, but the terminal did not answer')) {
-            return __('The terminal at :ip accepted the connection but did not answer. That usually means another program is connected to it right now: ZKTeco software on a PC (ZKTime, ZKBio Time, Attendance Management…) or another attendance system. ZKTeco terminals talk to one program at a time, so close that program or turn off its automatic download / real-time monitoring, then try again. It also happens for a minute after the terminal restarts. Technical detail: :e', $where);
+            return __('The terminal at :ip accepted the connection but did not answer. That usually means another program is connected to it right now: ZKTeco software on a PC (ZKTime, ZKBio Time, Attendance Management…) or another attendance system. ZKTeco terminals talk to one program at a time, so close that program or turn off its automatic download / real-time monitoring, then try again. It also happens for a minute after the terminal restarts. Technical detail: :e', $where) . $only;
         }
         if (str_contains($error, 'port closed') && !str_contains($error, 'cannot reach')) {
             return __('Something at :ip answered, but port :port is closed. Check the port on the terminal (Menu → Comm. → PC Connection, usually 4370) and that :ip is the terminal\'s address (Menu → Comm. → Ethernet). Technical detail: :e', $where);
         }
         if (preg_match('/cannot reach|no answer|timeout|timed out|port closed/', $error)) {
-            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where);
+            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where) . $only;
         }
         return __('Cannot connect to the terminal: :e', [':e' => $error]);
     }

@@ -8,7 +8,8 @@ declare(strict_types=1);
  *   php scripts/zk-test.php --ip=10.10.10.29 [--port=4370] [--key=0] [--timeout=5]
  *   Windows (XAMPP): C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\zk-test.php --ip=10.10.10.29 --key=0
  *
- * It tries TCP and then UDP and, when a connection works, prints the terminal's details.
+ * It tries TCP and then UDP and, when a connection works, reads the terminal's details, its users and all
+ * its punches (nothing is changed on the terminal), like "Download punches now" does.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -40,11 +41,21 @@ $ok = false;
 foreach (['tcp', 'udp'] as $t) {
     try {
         $zk = (new ZkClient($o['ip'], $port, $key, $t, $timeout))->onLog($log)->connect();
+        $log('-- connected and logged in; reading the terminal details');
         $info = $zk->info();
+        $log('-- reading users');
+        $users = $zk->users();
+        $log('-- reading punches');
+        $punches = $zk->attendance();
         $zk->disconnect();
         echo "\n" . strtoupper($t) . " WORKS\n";
         foreach ($info as $k => $v) {
             printf("  %-9s %s\n", $k, $v);
+        }
+        printf("  %-9s %d read\n  %-9s %d read\n", 'users', count($users), 'punches', count($punches));
+        usort($punches, static fn ($a, $b) => strcmp($a['time'], $b['time']));
+        foreach (array_slice($punches, -3) as $p) {
+            echo "  last      PIN {$p['pin']}  {$p['time']}\n";
         }
         $ok = true;
     } catch (Throwable $e) {
