@@ -380,6 +380,33 @@ test('xlsx written by the app reads back (Arabic text, numbers, leading zeros)',
     assert_eq(['E2', 'Mona & <Co>', '9000'], $rows[2]);
 });
 
+test('xlsx without PHP\'s zip extension: the built-in zip reads and writes the same files', function () {
+    $sheets = [
+        ['name' => 'الموظفين', 'headers' => ['الكود', 'الاسم', 'الراتب'], 'rows' => [['E1', 'أحمد حسن', '24000.50'], ['007', 'Mona & <Co>', 9000]]],
+        ['name' => 'Second', 'headers' => ['A'], 'rows' => [['x']]],
+    ];
+    $expected = [['الكود', 'الاسم', 'الراتب'], ['E1', 'أحمد حسن', '24000.5'], ['007', 'Mona & <Co>', '9000']];
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    try {
+        Xlsx::$nativeZip = false;
+        assert_true(Xlsx::available());
+        file_put_contents($file, Xlsx::write($sheets, true));
+        assert_eq($expected, Xlsx::read($file, 'test.xlsx'));
+        if (class_exists(ZipArchive::class)) {
+            Xlsx::$nativeZip = true;                       // the built-in file opens with PHP's zip extension too
+            assert_eq($expected, Xlsx::read($file, 'test.xlsx'));
+            file_put_contents($file, Xlsx::write($sheets, true));
+            Xlsx::$nativeZip = false;                      // and a file from the extension opens with the built-in reader
+            assert_eq($expected, Xlsx::read($file, 'test.xlsx'));
+        }
+        file_put_contents($file, substr((string) file_get_contents($file), 0, 300)); // cut short: refused, not half read
+        assert_throws(fn () => Xlsx::read($file, 'test.xlsx'), RuntimeException::class, 'not a valid Excel');
+    } finally {
+        Xlsx::$nativeZip = true;
+        unlink($file);
+    }
+});
+
 test('date and time parsing for imports', function () {
     assert_eq('2025-03-15', Importer::parseDate('15/03/2025'));
     assert_eq('2025-03-15', Importer::parseDate('2025-03-15'));

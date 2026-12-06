@@ -256,7 +256,7 @@ Go to **Import from Excel** and download a template. Column titles can be in Eng
   Punches that already exist are skipped.
 
 Dates can be `YYYY-MM-DD` or `DD/MM/YYYY`, or real Excel date cells. Arabic digits and `AM/PM` or `ص/م` times are understood.
-Old `.xls` files must be saved as `.xlsx` (or CSV) first. Reading `.xlsx` needs PHP's `zip` extension, which is on by default in XAMPP.
+Old `.xls` files must be saved as `.xlsx` (or CSV) first. Excel files are read and written with PHP's `zip` extension when it is on, and with the app's own code when it is off (XAMPP ships with `extension=zip` commented out in `php.ini`), so nothing has to be changed in `php.ini`.
 
 ## Logo and colours
 

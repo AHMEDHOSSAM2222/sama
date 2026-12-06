@@ -8,15 +8,51 @@ use ZipArchive;
 /**
  * Minimal Excel (.xlsx) reader and writer — no external libraries.
  * Reading also accepts .csv (comma, semicolon or tab; UTF-8 or Windows-1256 Arabic).
+ * Uses PHP's zip extension when it is on, and the built-in Zip class when it is off.
  */
 final class Xlsx
 {
     private const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
     private const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
+    /** False makes it use the built-in Zip class even when PHP's zip extension is on (the tests check both). */
+    public static bool $nativeZip = true;
+
     public static function available(): bool
     {
-        return class_exists(ZipArchive::class);
+        return self::native() || function_exists('gzinflate');
+    }
+
+    private static function native(): bool
+    {
+        return self::$nativeZip && class_exists(ZipArchive::class);
+    }
+
+    private static function openZip(string $path): ZipArchive|Zip|null
+    {
+        if (!self::native()) {
+            return Zip::open($path);
+        }
+        $zip = new ZipArchive();
+        return $zip->open($path) === true ? $zip : null;
+    }
+
+    /** @param array<string,string> $files name => content */
+    private static function zipFiles(array $files): string
+    {
+        if (!self::native()) {
+            return Zip::build($files);
+        }
+        $tmp = tempnam(sys_get_temp_dir(), 'xlsx');
+        $zip = new ZipArchive();
+        $zip->open($tmp, ZipArchive::OVERWRITE);
+        foreach ($files as $name => $content) {
+            $zip->addFromString((string) $name, $content);
+        }
+        $zip->close();
+        $data = (string) file_get_contents($tmp);
+        @unlink($tmp);
+        return $data;
     }
 
     // ================================================================== reading
@@ -40,8 +76,8 @@ final class Xlsx
         if (!self::available()) {
             throw new \RuntimeException(__('The PHP zip extension is needed to read .xlsx files. Enable it in php.ini or upload a CSV file.'));
         }
-        $zip = new ZipArchive();
-        if ($zip->open($path) !== true) {
+        $zip = self::openZip($path);
+        if ($zip === null) {
             throw new \RuntimeException(__('This file is not a valid Excel workbook.'));
         }
         try {
@@ -94,7 +130,7 @@ final class Xlsx
         return $xml;
     }
 
-    private static function firstSheetPath(ZipArchive $zip): string
+    private static function firstSheetPath(ZipArchive|Zip $zip): string
     {
         $wb = $zip->getFromName('xl/workbook.xml');
         $rels = $zip->getFromName('xl/_rels/workbook.xml.rels');
@@ -114,7 +150,7 @@ final class Xlsx
     }
 
     /** @return list<string> */
-    private static function sharedStrings(ZipArchive $zip): array
+    private static function sharedStrings(ZipArchive|Zip $zip): array
     {
         $content = $zip->getFromName('xl/sharedStrings.xml');
         if ($content === false) {
@@ -135,7 +171,7 @@ final class Xlsx
     }
 
     /** @return array<int,bool> style index => is a date/time format */
-    private static function dateStyles(ZipArchive $zip): array
+    private static function dateStyles(ZipArchive|Zip $zip): array
     {
         $content = $zip->getFromName('xl/styles.xml');
         if ($content === false) {
@@ -245,10 +281,7 @@ final class Xlsx
      */
     public static function write(array $sheets, bool $rtl = false): string
     {
-        $tmp = tempnam(sys_get_temp_dir(), 'xlsx');
-        $zip = new ZipArchive();
-        $zip->open($tmp, ZipArchive::OVERWRITE);
-
+        $sheetFiles = [];
         $overrides = '';
         $sheetEntries = '';
         $rels = '';
@@ -259,28 +292,29 @@ final class Xlsx
             $overrides .= '<Override PartName="/xl/worksheets/sheet' . $n . '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
             $sheetEntries .= '<sheet name="' . self::esc($name) . '" sheetId="' . $n . '" r:id="rId' . $n . '"/>';
             $rels .= '<Relationship Id="rId' . $n . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' . $n . '.xml"/>';
-            $zip->addFromString("xl/worksheets/sheet$n.xml", self::sheetXml($sheet['headers'], $sheet['rows'], $rtl));
+            $sheetFiles["xl/worksheets/sheet$n.xml"] = self::sheetXml($sheet['headers'], $sheet['rows'], $rtl);
         }
         $count = count($sheets);
         $rels .= '<Relationship Id="rId' . ($count + 1) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
 
         $head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n";
-        $zip->addFromString('[Content_Types].xml', $head
+        $files = [];
+        $files['[Content_Types].xml'] = $head
             . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             . '<Default Extension="xml" ContentType="application/xml"/>'
             . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
-            . $overrides . '</Types>');
-        $zip->addFromString('_rels/.rels', $head
+            . $overrides . '</Types>';
+        $files['_rels/.rels'] = $head
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
-            . '</Relationships>');
-        $zip->addFromString('xl/workbook.xml', $head
-            . '<workbook xmlns="' . self::NS . '" xmlns:r="' . self::NS_R . '"><sheets>' . $sheetEntries . '</sheets></workbook>');
-        $zip->addFromString('xl/_rels/workbook.xml.rels', $head
-            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $rels . '</Relationships>');
-        $zip->addFromString('xl/styles.xml', $head
+            . '</Relationships>';
+        $files['xl/workbook.xml'] = $head
+            . '<workbook xmlns="' . self::NS . '" xmlns:r="' . self::NS_R . '"><sheets>' . $sheetEntries . '</sheets></workbook>';
+        $files['xl/_rels/workbook.xml.rels'] = $head
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $rels . '</Relationships>';
+        $files['xl/styles.xml'] = $head
             . '<styleSheet xmlns="' . self::NS . '">'
             . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
             . '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
@@ -290,11 +324,8 @@ final class Xlsx
             . '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             . '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
             . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
-            . '</styleSheet>');
-        $zip->close();
-        $data = (string) file_get_contents($tmp);
-        @unlink($tmp);
-        return $data;
+            . '</styleSheet>';
+        return self::zipFiles($files + $sheetFiles);
     }
 
     private static function sheetXml(array $headers, iterable $rows, bool $rtl): string
