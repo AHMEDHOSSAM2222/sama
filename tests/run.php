@@ -234,6 +234,14 @@ test('payroll: absence, lateness, overtime and unpaid leave', function () use ($
     PayrollService::calculate($runId, '2025-03');
     assert_eq('29000.00', DB::val('SELECT net_pay FROM payslips WHERE id = ?', [$s['id']])); // 28,725 + 500 − 225
 
+    // The same deductions in days of pay (daily rate 1,000): absence 1, lateness 62.50 → 0.06, unpaid 1, other 225 → 0.23
+    $s = DB::one('SELECT * FROM payslips WHERE id = ?', [$s['id']]);
+    assert_eq('1000.0000', $s['daily_rate']);
+    $days = array_map(static fn ($f) => deduction_days($s, $f), ['absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions', 'total_deductions']);
+    assert_eq([1.0, 0.06, 1.0, 0.23, 2.29], $days);
+    assert_eq(['−1', '−0.06', '−0.5', '0', '—'], [fmt_days(1.0), fmt_days(0.06), fmt_days(0.5), fmt_days(0.0), fmt_days(null)]);
+    assert_eq(null, deduction_days(['daily_rate' => 0, 'other_deductions' => 50], 'other_deductions')); // no salary to divide by
+
     // Finalized payroll cannot be regenerated.
     DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$runId]);
     assert_throws(fn () => PayrollService::generate('2025-03', null), DomainException::class, 'finalized');
@@ -1196,16 +1204,21 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$fin])[0]);
 
-    // the employee sees their deductions, not their pay: on My payslips and on the payslip itself
+    // the employee sees their deductions in days of pay, not their pay: on My payslips and on the payslip itself
+    DB::update('payslips', ['daily_rate' => 400, 'absence_deduction' => 800, 'late_deduction' => 200, 'unpaid_leave_deduction' => 0, 'other_deductions' => 0, 'total_deductions' => 1000], 'id = ?', [$slip]);
     foreach (['/me/payslips', "/payslips/$slip"] as $path) {
         [$code, $page] = http('GET', $base . $path, '', 'text/plain', [$emp]);
         assert_true($code === 200 && str_contains($page, 'Absence') && str_contains($page, 'Other deductions'), "$path shows the deductions");
-        foreach (['Net pay', 'Gross', 'Earnings', 'Base salary'] as $hidden) {
+        foreach (['>−2<', '>−0.5<', '>−2.5<'] as $days) {
+            assert_true(str_contains($page, $days), "$path shows $days days");
+        }
+        foreach (['Net pay', 'Gross', 'Earnings', 'Base salary', '800.00', '200.00'] as $hidden) {
             assert_true(!str_contains($page, $hidden), "$path hides $hidden from the employee");
         }
     }
     [, $page] = http('GET', "$base/payslips/$slip", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'Net pay') && str_contains($page, 'Earnings'), 'HR sees the whole payslip');
+    assert_true(str_contains($page, '>−0.5<') && str_contains($page, '200.00'), 'HR sees the deductions in days and in money');
 
     // the employee page's salary tab: net pay and the deductions that make it up, no earnings columns
     [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$hr]);
@@ -1220,7 +1233,8 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$emps]);
     preg_match('#<table class="salary-history">.*?</table>#s', $page, $table);
     preg_match_all('#<th(?:\s[^>]*)?>([^<]*)#', $table[0] ?? '', $titles);
-    assert_eq(['Month', 'Status', 'Deductions (EGP)', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    assert_eq(['Month', 'Status', 'Deductions (days)', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    assert_true(str_contains($table[0], '>−0.5<') && !str_contains($table[0], '200.00'), 'deductions in days, not money');
     assert_true($code === 200 && !str_contains($table[0], money($p['net_pay'])) && !str_contains($table[0], '/payslips/'), 'no net pay and no payslip link');
     // the same in the full-record Excel file (Payroll is its 7th sheet)
     $sheet = static function (string $cookie) use ($base, $member): string {
@@ -1232,7 +1246,7 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
         return $xml;
     };
     $xml = $sheet($emps);
-    assert_true(str_contains($xml, 'Absence') && !str_contains($xml, 'Net pay'), 'export without net pay');
+    assert_true(str_contains($xml, 'Absence (days)') && str_contains($xml, '-0.5') && !str_contains($xml, 'Net pay'), 'export without net pay, deductions in days');
     assert_true(str_contains($sheet($hr), 'Net pay'), 'HR export keeps net pay');
 
     Settings::set('payroll_finance_approval', '0'); // turned off: HR finalizes directly

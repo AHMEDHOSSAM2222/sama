@@ -190,20 +190,23 @@ if ($tab === 'access') {
   <div class="card-header"><h2><?= e(__('Salary history')) ?></h2></div>
   <?php if (!$slips): ?><div class="empty-state"><?= e(__('No payslips yet.')) ?></div><?php else: ?>
   <?php /* Net pay and what was taken off it; the full payslip (earnings too) opens from the print button.
-           Net pay and the payslip are shown only to HR and Finance (the Payroll or Approve payroll page). */ ?>
-  <?php $deduction = static fn ($v) => (float) $v > 0 ? e(money($v, false)) : '<span class="muted">0.00</span>'; ?>
+           Net pay, money amounts and the payslip are shown only to HR and Finance (the Payroll or Approve payroll page). */ ?>
+  <?php /* HR and Finance see the deductions in money; everyone else in days of pay */
+        $deduction = $seesPay
+          ? static fn (array $p, string $f) => (float) $p[$f] > 0 ? e(money($p[$f], false)) : '<span class="muted">0.00</span>'
+          : static fn (array $p, string $f) => days_html(deduction_days($p, $f)); ?>
   <div class="table-wrap"><table class="salary-history">
     <thead>
       <tr><th rowspan="2"><?= e(__('Month')) ?></th><th rowspan="2"><?= e(__('Status')) ?></th><?php if ($seesPay): ?><th rowspan="2" class="right"><?= e(__('Net pay')) ?></th><?php endif; ?>
-        <th colspan="4" class="th-group"><?= e(__('Deductions')) ?> (<?= e(\App\Core\Settings::get('currency')) ?>)</th><?php if ($seesPay): ?><th rowspan="2"></th><?php endif; ?></tr>
+        <th colspan="4" class="th-group"><?= $seesPay ? e(__('Deductions')) . ' (' . e(\App\Core\Settings::get('currency')) . ')' : e(__('Deductions (days)')) ?></th><?php if ($seesPay): ?><th rowspan="2"></th><?php endif; ?></tr>
       <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other deductions')) ?></th></tr>
     </thead>
     <tbody>
     <?php foreach ($slips as $p): ?>
       <tr><td class="nowrap"><b><?= e($p['period']) ?></b></td><td><?= status_badge($p['run_status']) ?></td>
         <?php if ($seesPay): ?><td class="right num nowrap"><b><?= e(money($p['net_pay'])) ?></b></td><?php endif; ?>
-        <td class="right num"><?= $deduction($p['absence_deduction']) ?></td><td class="right num"><?= $deduction($p['late_deduction']) ?></td>
-        <td class="right num"><?= $deduction($p['unpaid_leave_deduction']) ?></td><td class="right num"><?= $deduction($p['other_deductions']) ?></td>
+        <td class="right num"><?= $deduction($p, 'absence_deduction') ?></td><td class="right num"><?= $deduction($p, 'late_deduction') ?></td>
+        <td class="right num"><?= $deduction($p, 'unpaid_leave_deduction') ?></td><td class="right num"><?= $deduction($p, 'other_deductions') ?></td>
         <?php if ($seesPay): ?><td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $p['id'])) ?>" title="<?= e(__('Payslip')) ?>" aria-label="<?= e(__('Payslip')) ?>"><?= icon('print') ?></a></td><?php endif; ?></tr>
     <?php endforeach; ?>
     </tbody>

@@ -395,6 +395,36 @@ function money(float|string|null $amount, bool $withCurrency = true): string
     return $withCurrency ? $s . ' ' . Settings::get('currency') : $s;
 }
 
+/** A payslip deduction in days of pay (its amount ÷ the payslip's daily rate); null when there is no salary to divide by. */
+function deduction_days(array $slip, string $field): ?float
+{
+    $rate = (float) ($slip['daily_rate'] ?? 0);
+    return $rate > 0 ? round((float) ($slip[$field] ?? 0) / $rate, 2) : null;
+}
+
+/** Days taken off as "−0.5" (none: "0", no salary: "—"). */
+function fmt_days(?float $days): string
+{
+    if ($days === null) {
+        return '—';
+    }
+    if (abs($days) < 0.005) {
+        return '0';
+    }
+    return '−' . rtrim(rtrim(number_format(abs($days), 2, '.', ''), '0'), '.');
+}
+
+/** fmt_days() for a table cell: left-to-right so the minus stays in front in Arabic, and muted when nothing was taken. */
+function days_html(?float $days, bool $bold = false): string
+{
+    $text = e(fmt_days($days));
+    if ($days === null || abs($days) < 0.005) {
+        return '<span class="muted">' . $text . '</span>';
+    }
+    $text = '<span dir="ltr">' . $text . '</span>';
+    return $bold ? '<b>' . $text . '</b>' : $text;
+}
+
 function day_name(int $dow, bool $short = true): string
 {
     $names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

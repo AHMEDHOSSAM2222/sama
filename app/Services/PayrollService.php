@@ -14,6 +14,7 @@ use App\Core\Settings;
  *   − absence    = absent days × daily rate × absence rate
  *   − lateness   = (late + early-leave minutes) × minute rate × late rate
  *   − unpaid     = unpaid leave days × daily rate
+ * Each payslip keeps its daily rate, so a deduction can also be shown in days (amount ÷ daily rate).
  * Base salary and allowances are pro-rated for employees hired during the month.
  */
 final class PayrollService
@@ -85,7 +86,7 @@ final class PayrollService
             $deductions = round($absence + $late + $unpaid + $other, 2);
 
             $values = [
-                'base_salary' => $base, 'earned_base' => $earned, 'allowances' => $allowances,
+                'base_salary' => $base, 'daily_rate' => round($daily, 4), 'earned_base' => $earned, 'allowances' => $allowances,
                 'working_days' => $t['scheduled'], 'present_days' => $t['present'] + $t['mission'], 'absent_days' => $t['absent'],
                 'paid_leave_days' => $t['paid_leave'], 'unpaid_leave_days' => $t['unpaid_leave'],
                 'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => $t['overtime'],

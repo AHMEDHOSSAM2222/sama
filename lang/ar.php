@@ -1052,4 +1052,10 @@ return [
     // Light / dark look
     'Dark mode' => 'الوضع الغامق',
     'Light mode' => 'الوضع الفاتح',
+    // Payslip deductions in days of pay
+    'Deductions (days)' => 'الخصومات (بالأيام)',
+    'Absence (days)' => 'الغياب (أيام)',
+    'Lateness (days)' => 'التأخير (أيام)',
+    'Unpaid leave (days)' => 'إجازة بدون أجر (أيام)',
+    'Other deductions (days)' => 'خصومات أخرى (أيام)',
 ];

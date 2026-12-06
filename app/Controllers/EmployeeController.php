@@ -223,8 +223,11 @@ final class EmployeeController
             self::seesPay()
                 ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
                     'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))]
-                : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'],
-                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['absence_deduction'], $p['late_deduction'], $p['unpaid_leave_deduction'], $p['other_deductions']], $this->payslips($eid))],
+                : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence (days)', 'Lateness (days)', 'Unpaid leave (days)', 'Other deductions (days)'],
+                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), ...array_map(
+                        static fn ($f) => ($d = deduction_days($p, $f)) ? -$d : 0,
+                        ['absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions']
+                    )], $this->payslips($eid))],
             ['name' => 'Documents', 'headers' => ['Title', 'Category', 'File', 'Uploaded', 'Expires'],
                 'rows' => array_map(static fn ($d) => [$d['title'], $d['category'] ? __($d['category']) : '', $d['original_name'], substr($d['created_at'], 0, 10), $d['expires_on']],
                     DB::all('SELECT * FROM employee_documents WHERE employee_id = ? ORDER BY created_at DESC', [$eid]))],

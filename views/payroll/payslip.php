@@ -23,14 +23,14 @@
       </tbody>
     </table>
     <?php endif; ?>
+    <?php /* days of pay taken off for everyone; the amount only for HR and Finance */ ?>
     <table>
-      <thead><tr><th><?= e(__('Deductions')) ?></th><th class="right"><?= e(Settings::get('currency')) ?></th></tr></thead>
+      <thead><tr><th><?= e(__('Deductions')) ?></th><th class="right"><?= e(__('Days')) ?></th><?php if ($seesPay): ?><th class="right"><?= e(Settings::get('currency')) ?></th><?php endif; ?></tr></thead>
       <tbody>
-        <tr><td><?= e(__('Absence')) ?></td><td class="right num"><?= $m($slip['absence_deduction']) ?></td></tr>
-        <tr><td><?= e(__('Lateness')) ?></td><td class="right num"><?= $m($slip['late_deduction']) ?></td></tr>
-        <tr><td><?= e(__('Unpaid leave')) ?></td><td class="right num"><?= $m($slip['unpaid_leave_deduction']) ?></td></tr>
-        <tr><td><?= e(__('Other deductions')) ?></td><td class="right num"><?= $m($slip['other_deductions']) ?></td></tr>
-        <tr><td><b><?= e(__('Total deductions')) ?></b></td><td class="right num"><b><?= $m($slip['total_deductions']) ?></b></td></tr>
+      <?php foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions'] as $f => $label): ?>
+        <tr><td><?= e(__($label)) ?></td><td class="right num"><?= days_html(deduction_days($slip, $f)) ?></td><?php if ($seesPay): ?><td class="right num"><?= $m($slip[$f]) ?></td><?php endif; ?></tr>
+      <?php endforeach; ?>
+        <tr><td><b><?= e(__('Total deductions')) ?></b></td><td class="right num"><?= days_html(deduction_days($slip, 'total_deductions'), true) ?></td><?php if ($seesPay): ?><td class="right num"><b><?= $m($slip['total_deductions']) ?></b></td><?php endif; ?></tr>
       </tbody>
     </table>
   </div>

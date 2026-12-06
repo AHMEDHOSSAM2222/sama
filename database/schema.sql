@@ -269,6 +269,7 @@ CREATE TABLE IF NOT EXISTS payslips (
   run_id                 INT UNSIGNED NOT NULL,
   employee_id            INT UNSIGNED NOT NULL,
   base_salary            DECIMAL(12,2) NOT NULL DEFAULT 0,
+  daily_rate             DECIMAL(12,4) NOT NULL DEFAULT 0,  -- base salary ÷ day divisor, so deductions can be shown in days
   earned_base            DECIMAL(12,2) NOT NULL DEFAULT 0,
   allowances             DECIMAL(12,2) NOT NULL DEFAULT 0,
   working_days           SMALLINT NOT NULL DEFAULT 0,

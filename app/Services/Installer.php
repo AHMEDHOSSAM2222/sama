@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 9;
+    public const SCHEMA_VERSION = 10;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -164,6 +164,11 @@ final class Installer
         if ($version < 9) { // teams inside a team (e.g. "PIL Active" inside CIB "Active")
             self::addColumn('teams', 'parent_id', 'INT UNSIGNED NULL AFTER company_id');
             self::addForeignKey('teams', 'fk_team_parent', 'parent_id', 'teams(id) ON DELETE SET NULL');
+        }
+        if ($version < 10) { // payslip deductions shown in days: keep each payslip's daily rate
+            if (self::addColumn('payslips', 'daily_rate', 'DECIMAL(12,4) NOT NULL DEFAULT 0 AFTER base_salary')) {
+                DB::run('UPDATE payslips SET daily_rate = base_salary / ?', [max(1, Settings::float('day_divisor'))]);
+            }
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
