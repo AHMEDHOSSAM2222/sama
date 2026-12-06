@@ -1047,6 +1047,10 @@ test('scripts/pull-devices.php downloads from every IP terminal', function () us
     $text = implode("\n", $out);
     assert_eq(0, $rc, $text);
     assert_true(str_contains($text, 'Alexandria K14 (127.0.0.1): 1 new punches'), $text);
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=2 2>&1", $out, $rc);
+    $text = implode("\n", $out);
+    assert_true($rc === 0 && str_contains($text, 'TCP WORKS') && str_contains($text, '> cmd 1000') && str_contains($text, 'K14ALEX01'), $text);
 });
 
 test('web: add a terminal by IP address, test the connection and download from the page', function () use ($base, $fake) {

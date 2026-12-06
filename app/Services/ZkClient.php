@@ -55,6 +55,8 @@ final class ZkClient
     private ?array $users = null;
     private int $userSize = 0;
     private bool $dirty = false;   // users changed: the terminal needs CMD_REFRESHDATA
+    /** @var (\Closure(string $line): void)|null */
+    private ?\Closure $log = null;
 
     public function __construct(
         private string $host,
@@ -68,6 +70,20 @@ final class ZkClient
     public function transport(): string
     {
         return $this->transport;
+    }
+
+    /** Reports every step and packet (scripts/zk-test.php uses it to show what the terminal answers). */
+    public function onLog(\Closure $log): self
+    {
+        $this->log = $log;
+        return $this;
+    }
+
+    private function log(string $line): void
+    {
+        if ($this->log) {
+            ($this->log)($line);
+        }
     }
 
     // ------------------------------------------------------------------ connection
@@ -113,8 +129,10 @@ final class ZkClient
     private function open(string $t): void
     {
         $this->transport = $t;
+        $this->log(strtoupper($t) . " connect {$this->host}:{$this->port}");
         $sock = @stream_socket_client($t . '://' . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout);
         if (!$sock) {
+            $this->log("  failed: $errstr");
             throw new \RuntimeException(stripos((string) $errstr, 'refused') !== false
                 ? 'port closed (connection refused)'
                 : 'cannot reach the address (' . ($errstr ?: 'no connection') . ')');
@@ -458,6 +476,7 @@ final class ZkClient
         if ($this->transport === 'tcp') {
             $packet = pack('vvV', 0x5050, 0x7282, strlen($packet)) . $packet;
         }
+        $this->log(sprintf('  > cmd %d  %s', $cmd, bin2hex(substr($packet, 0, 64))));
         if (@fwrite($this->sock, $packet) !== strlen($packet)) {
             throw new \RuntimeException('connection lost');
         }
@@ -477,6 +496,7 @@ final class ZkClient
             $w = $e = null;
             $sec = (int) $this->timeout;
             if (!@stream_select($r, $w, $e, $sec, (int) (($this->timeout - $sec) * 1e6))) {
+                $this->log('  < nothing within ' . round($this->timeout, 1) . ' s');
                 throw new \RuntimeException('no answer (timeout)');
             }
             $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
@@ -485,6 +505,7 @@ final class ZkClient
             }
         }
         $h = unpack('vcode/vsum/vsession/vreply', $packet);
+        $this->log(sprintf('  < reply %d  session %d  %d bytes  %s', $h['code'], $h['session'], strlen($packet), bin2hex(substr($packet, 0, 48))));
         return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
     }
 
@@ -495,6 +516,7 @@ final class ZkClient
             $chunk = @fread($this->sock, $n - strlen($buf));
             if ($chunk === false || $chunk === '') {
                 $meta = stream_get_meta_data($this->sock);
+                $this->log(!empty($meta['timed_out']) ? '  < nothing within ' . round($this->timeout, 1) . ' s' : '  < the terminal closed the connection');
                 throw new \RuntimeException(!empty($meta['timed_out']) ? 'no answer (timeout)' : 'connection closed');
             }
             $buf .= $chunk;
