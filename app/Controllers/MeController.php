@@ -207,6 +207,7 @@ final class MeController
         $user = Auth::requireEmployee();
         view('me/payslips', [
             'title' => __('My payslips'),
+            'seesPay' => Auth::can(['payroll', 'payroll_approve']), // employees see their deductions, not their pay
             'slips' => DB::all(
                 "SELECT p.*, r.period FROM payslips p JOIN payroll_runs r ON r.id = p.run_id
                   WHERE p.employee_id = ? AND r.status = 'finalized' ORDER BY r.period DESC",

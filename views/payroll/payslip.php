@@ -10,7 +10,8 @@
     <dt><?= e(__('Late / early leave')) ?></dt><dd><?= e(fmt_minutes((int) $slip['late_minutes'])) ?> / <?= e(fmt_minutes((int) $slip['early_leave_minutes'])) ?></dd>
     <dt><?= e(__('Overtime')) ?></dt><dd><?= e(fmt_minutes((int) $slip['overtime_minutes'])) ?></dd>
   </dl>
-  <div class="grid grid-2">
+  <div class="<?= $seesPay ? 'grid grid-2' : '' ?>">
+    <?php if ($seesPay): ?>
     <table>
       <thead><tr><th><?= e(__('Earnings')) ?></th><th class="right"><?= e(Settings::get('currency')) ?></th></tr></thead>
       <tbody>
@@ -21,6 +22,7 @@
         <tr><td><b><?= e(__('Gross pay')) ?></b></td><td class="right num"><b><?= $m($slip['gross_pay']) ?></b></td></tr>
       </tbody>
     </table>
+    <?php endif; ?>
     <table>
       <thead><tr><th><?= e(__('Deductions')) ?></th><th class="right"><?= e(Settings::get('currency')) ?></th></tr></thead>
       <tbody>
@@ -33,5 +35,5 @@
     </table>
   </div>
   <?php if ($slip['note']): ?><p><small><?= e($slip['note']) ?></small></p><?php endif; ?>
-  <div class="net"><?= e(__('Net pay')) ?>: <?= e(money($slip['net_pay'])) ?></div>
+  <?php if ($seesPay): ?><div class="net"><?= e(__('Net pay')) ?>: <?= e(money($slip['net_pay'])) ?></div><?php endif; ?>
 </div>

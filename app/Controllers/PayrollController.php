@@ -191,7 +191,9 @@ final class PayrollController
         if (!$slip || (!Auth::can(self::VIEW, $user) && !$own)) {
             abort(404, __('Payslip not found.'));
         }
-        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip], 'layout_print');
+        // An employee opening their own payslip sees the attendance and the deductions; the pay is for HR and Finance
+        $seesPay = Auth::can(self::VIEW, $user);
+        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip, 'seesPay' => $seesPay], 'layout_print');
     }
 
     public function adjust(string $id): void

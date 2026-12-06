@@ -1196,6 +1196,17 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$fin])[0]);
 
+    // the employee sees their deductions, not their pay: on My payslips and on the payslip itself
+    foreach (['/me/payslips', "/payslips/$slip"] as $path) {
+        [$code, $page] = http('GET', $base . $path, '', 'text/plain', [$emp]);
+        assert_true($code === 200 && str_contains($page, 'Absence') && str_contains($page, 'Other deductions'), "$path shows the deductions");
+        foreach (['Net pay', 'Gross', 'Earnings', 'Base salary'] as $hidden) {
+            assert_true(!str_contains($page, $hidden), "$path hides $hidden from the employee");
+        }
+    }
+    [, $page] = http('GET', "$base/payslips/$slip", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Net pay') && str_contains($page, 'Earnings'), 'HR sees the whole payslip');
+
     // the employee page's salary tab: net pay and the deductions that make it up, no earnings columns
     [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$hr]);
     preg_match('#<table class="salary-history">.*?</thead>#s', $page, $head);
