@@ -1046,6 +1046,18 @@ test('web: add a terminal by IP address, test the connection and download from t
     assert_eq(302, $code);
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
     assert_true(str_contains($show, 'Connected over UDP') && str_contains($show, 'serial TX628ASY1'), 'test connection flash');
+    // The terminal has a Comm Key: the page says so and what to do; typing it on the page fixes it.
+    fake_zk_state($fake, static fn ($s) => ['comm_key' => 777] + $s);
+    http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);
+    [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'has a Comm Key (communication password) and 0 is not it'), 'Comm Key advice');
+    $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => '777', 'transport' => 'udp'];
+    http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
+    http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);
+    [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'Connected over UDP') && !str_contains($show, 'Last try'), 'connected after typing the Comm Key');
+    fake_zk_state($fake, static fn ($s) => ['comm_key' => 0] + $s);
+    DB::update('devices', ['comm_key' => 0], 'id = ?', [$d['id']]);
     $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => 'bad ip!', 'port' => '4370'];
     http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq('127.0.0.1', DB::val('SELECT ip_address FROM devices WHERE id = ?', [$d['id']]));

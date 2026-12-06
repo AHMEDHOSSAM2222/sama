@@ -132,7 +132,8 @@ final class ZkClient
         if ($code === self::ACK_UNAUTH) {
             [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
             if ($code === self::ACK_UNAUTH) {
-                throw new \RuntimeException('wrong Comm Key (communication password)');
+                // The terminal has a Comm Key and this one is not it (Menu → Comm. → PC Connection → Comm Key).
+                throw new \RuntimeException('wrong Comm Key: the terminal refused Comm Key ' . $this->commKey);
             }
         }
         if ($code !== self::ACK_OK) {

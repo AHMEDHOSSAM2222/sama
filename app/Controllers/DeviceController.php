@@ -176,7 +176,7 @@ final class DeviceController
                         ':users' => $i['users'], ':fp' => $i['fingers'], ':logs' => $i['records'], ':time' => $i['time'] ?? '—',
                     ]));
                 } catch (\Throwable $e) {
-                    flash('error', __('Cannot connect to the terminal: :e', [':e' => $e->getMessage()]));
+                    flash('error', DevicePull::explain($e->getMessage(), $device));
                 }
                 return;
             case 'download':
@@ -221,7 +221,7 @@ final class DeviceController
             }
             flash($r['failed'] ? 'error' : 'success', $prefix . $msg);
         } catch (\Throwable $e) {
-            flash('error', $prefix . __('Cannot connect to the terminal: :e', [':e' => $e->getMessage()]) . ' '
+            flash('error', $prefix . DevicePull::explain($e->getMessage(), $device) . ' '
                 . __('Queued changes will be sent the next time it connects.'));
         }
     }

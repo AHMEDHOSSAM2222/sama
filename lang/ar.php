@@ -1115,4 +1115,6 @@ return [
     'UDP (older terminals)' => 'UDP (الأجهزة القديمة)',
     'The server downloads punches from the terminal\'s IP address' => 'السيرفر بينزّل الحركات من عنوان IP بتاع الجهاز',
     'The terminal sends punches to the server' => 'الجهاز بيبعت الحركات للسيرفر',
+    'The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.' => 'الجهاز عليه كلمة سر اتصال (Comm Key) ومش :key. افتح على الجهاز Menu ← Comm. ← PC Connection (في الموديلات القديمة: Menu ← Options ← Comm Opt) وشوف رقم الـ Comm Key، واكتب نفس الرقم في خانة "كلمة سر الاتصال" في الصفحة دي، ودوس حفظ، وبعدين "اختبار الاتصال". العنوان والمنفذ صح: الجهاز رد.',
+    'The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e' => 'الجهاز مردّش على :ip المنفذ :port. اتأكد إنه شغال ومتوصل بالشبكة، ومن عنوان الـ IP (Menu ← Comm. ← Ethernet)، وإن السيرفر يقدر يوصل للشبكة دي (نفس شبكة المكتب أو VPN أو Port forwarding). التفاصيل: :e',
 ];

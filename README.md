@@ -200,6 +200,8 @@ For terminals **without Cloud Server / ADMS**, for example older **TX628**, **K1
    * Windows (XAMPP): Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
 4. Enrol fingerprints on the terminal itself, with the employee's Device PIN as the user ID.
 
+If it says **wrong Comm Key**, the terminal answered (so the IP address and port are right) but it has a communication password: read it on the terminal (**Menu → Comm. → PC Connection → Comm Key**, on older models **Menu → Options → Comm Opt → COMM Key**), type the same number in **Comm Key** on the terminal's page, click **Save**, then **Test connection**. If it says the terminal **did not answer**, check the IP address, that the terminal is on the network, and that the server can reach it (see below).
+
 What happens on each download: queued commands run (new, changed and left employees; an admin that only exists on the terminal is left alone), the terminal clock is set to the server time when it is more than a minute off (Settings key `device_sync_clock`), and punches newer than the last stored ones are saved (duplicates are ignored). **Re-download punches** reads them again from a date. Old 28-byte firmware only accepts numeric PINs and 8-letter names. Copying fingerprint templates between terminals works only on push terminals.
 
 **The server has to reach the terminal's IP.** That is automatic when the server is in the same office network. For branches in other cities, either:

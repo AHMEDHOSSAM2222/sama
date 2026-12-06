@@ -59,7 +59,7 @@
           </select></div>
         <?= render('devices/connection', ['device' => $device]) ?>
         <?php if ($pull && $device['last_error']): ?>
-          <div class="alert alert-error" style="margin:0"><?= e(__('Last try :time failed: :e', [':time' => $device['last_pull_at'], ':e' => $device['last_error']])) ?></div>
+          <div class="alert alert-error" style="margin:0" title="<?= e($device['last_error']) ?>"><?= e(__('Last try :time failed: :e', [':time' => $device['last_pull_at'], ':e' => App\Services\DevicePull::explain($device['last_error'], $device)])) ?></div>
         <?php endif; ?>
         <dl class="dl">
           <dt><?= e(__('Serial number')) ?></dt><dd class="mono"><?= e($device['serial_number']) ?></dd>

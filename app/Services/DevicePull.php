@@ -97,6 +97,21 @@ final class DevicePull
         return $result;
     }
 
+    /** Turns a connection error into advice for HR (the technical text stays in devices.last_error). */
+    public static function explain(string $error, array $device): string
+    {
+        if (str_contains($error, 'Comm Key')) {
+            return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
+        }
+        if (str_contains($error, 'timeout') || str_contains($error, 'refused') || str_contains($error, 'no answer')
+            || str_contains($error, 'timed out') || str_contains($error, 'No route') || str_contains($error, 'unreachable')) {
+            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', [
+                ':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error,
+            ]);
+        }
+        return __('Cannot connect to the terminal: :e', [':e' => $error]);
+    }
+
     private static function connect(array $device): ZkClient
     {
         if (empty($device['ip_address'])) {
