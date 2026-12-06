@@ -137,6 +137,19 @@
     sync();
   });
 
+  // A select that shows only the matching blocks: <select data-switch="mode"> … <div data-case="mode:pull">.
+  // Inputs in hidden blocks are disabled, so they are neither required nor sent.
+  $$('select[data-switch]').forEach((select) => {
+    const name = select.dataset.switch;
+    const sync = () => $$('[data-case^="' + name + ':"]', select.form).forEach((block) => {
+      const on = block.dataset.case.slice(name.length + 1).split(',').includes(select.value);
+      block.hidden = !on;
+      $$('input, select, textarea', block).forEach((i) => { i.disabled = !on; });
+    });
+    select.addEventListener('change', sync);
+    sync();
+  });
+
   // Employee form: the team and branch lists follow the chosen company / bank, and picking a team or a bank's branch picks
   // its company. Our own offices (data-company="0") fit staff of any company; a team belongs to exactly one company.
   $$('select[data-company-select]').forEach((company) => {

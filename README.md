@@ -7,7 +7,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 
 | Area | What you get |
 |---|---|
-| **Fingerprint terminals** | ZKTeco and compatible devices connect directly using the **ADMS / Cloud Server (push) protocol**. Punches arrive in real time. You can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other terminal. Employees are uploaded to terminals automatically. Remote commands: reboot, re-download punches, clear log, device info |
+| **Fingerprint terminals** | ZKTeco and compatible devices connect in one of two ways. **Cloud Server / ADMS (push)**: the terminal sends punches in real time; you can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other push terminal. **By IP address (pull, port 4370)**: for terminals without Cloud Server (older TX628, K14, F18…) the server connects to the terminal every few minutes and downloads the punches, and a small bridge script covers branch terminals the server cannot reach. Either way employees are uploaded to terminals automatically, the terminal clock is kept right, and remote commands work: reboot, re-download punches, clear log |
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
 | **Dashboard (لوحة التحكم)** | Number tiles on top: **total employees** and the **employee count of each branch** (a tile opens that branch's employees). Then the **employees in each branch** (head count, who came in today, who is absent, as a bar per branch that opens the branch's attendance, with a table view) and the **absence streak** list below. Works in Arabic, on phones and in dark mode |
@@ -159,7 +159,7 @@ Team leaders and administrative managers need nothing extra: those come from the
 
 ## Fingerprint option 1: ZKTeco terminals (ADMS push)
 
-Works with ZKTeco devices that have **"Cloud Server Setting" / ADMS**. Examples: K40, K50, MB360, MB460, SpeedFace, ProFace X, uFace, iClock.
+Works with ZKTeco devices that have **"Cloud Server Setting" / ADMS**. No such menu on your terminal? Use option 1b (by IP address). Examples: K40, K50, MB360, MB460, SpeedFace, ProFace X, uFace, iClock.
 Many rebranded devices use the same firmware.
 
 1. On the terminal, open **Menu → Comm. → Cloud Server Setting**:
@@ -186,6 +186,41 @@ php scripts/simulate-device.php --url=http://localhost:8000 --sn=SIM0001 --punch
 ```
 
 Approve `SIM0001` in the web page and run the command again. Add `--loop` to keep polling for commands. When it receives a remote enrolment, it answers with a fake template.
+
+## Fingerprint option 1b: ZKTeco terminals by IP address (pull, port 4370)
+
+For terminals **without Cloud Server / ADMS**, for example older **TX628**, **K14**, F18, iClock 360. The server talks to the terminal the way the ZKTeco desktop software does: it connects to the terminal's IP address on **port 4370** (TCP, or UDP for older firmware), sends it the queued employee changes and downloads new punches.
+
+1. On the terminal: **Menu → Comm. → Ethernet**: give it a fixed IP address (e.g. `192.168.1.201`).
+   **Menu → Comm. → PC Connection**: note the **Comm Key** (0 = none) and the port (4370).
+2. On **Fingerprint terminals**, click **Add terminal**, choose **By IP address (pull)**, and enter the IP address, port and Comm Key. The serial number is read from the terminal.
+   The server connects right away: all active employees are uploaded (Device PIN = user ID on the terminal) and the stored punches are downloaded. **Test connection** shows the model, serial number, counts and the terminal's clock.
+3. Schedule the download every 5 minutes (the online installer already did this):
+   * Linux: `*/5 * * * * www-data php /var/www/sama/scripts/pull-devices.php`
+   * Windows (XAMPP): Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
+4. Enrol fingerprints on the terminal itself, with the employee's Device PIN as the user ID.
+
+What happens on each download: queued commands run (new, changed and left employees; an admin that only exists on the terminal is left alone), the terminal clock is set to the server time when it is more than a minute off (Settings key `device_sync_clock`), and punches newer than the last stored ones are saved (duplicates are ignored). **Re-download punches** reads them again from a date. Old 28-byte firmware only accepts numeric PINs and 8-letter names. Copying fingerprint templates between terminals works only on push terminals.
+
+**The server has to reach the terminal's IP.** That is automatic when the server is in the same office network. For branches in other cities, either:
+* connect the branches with a **VPN** (most office routers do site-to-site VPN), or
+* forward port **4370** on the branch router to the terminal and enter the router's public IP or a dynamic-DNS name (allow only the server's IP if the router can), or
+* if the server is online and the branch has no fixed IP: run the **bridge** on any always-on PC in that branch. It reads the terminal over the LAN and forwards everything to the server like a push terminal, so nothing has to be opened on the router. It needs only PHP: copy `scripts/zk-bridge.php` and `app/Services/ZkClient.php` into one folder and run
+  ```bash
+  php zk-bridge.php --server=https://hr.example.com --device=192.168.1.201 --key=0 --loop=60
+  ```
+  The terminal then appears on **Fingerprint terminals** as pending: approve it once. On Windows, run it at log-on with Task Scheduler (`php.exe` from XAMPP or the PHP zip, with the `openssl` extension enabled for https).
+
+Example with three branches: **Alexandria K14** — if its menu has *Cloud Server Setting*, use option 1 (push), otherwise add it by IP; **Cairo and Assiut TX628** — add them by IP (or a bridge PC in the branch when the server is online and the branch router cannot be opened). Set each terminal's **branch** on its page.
+
+**No terminal yet?** A fake terminal speaks the same protocol:
+
+```bash
+php scripts/fake-zk-device.php --port=4370 --state=fake-zk.json
+php scripts/fake-zk-device.php --state=fake-zk.json --punch=1,2
+```
+
+Add it by IP `127.0.0.1`. The second command stores punches for PINs 1 and 2; the next download picks them up. The JSON file is the terminal's memory (users, punches, Comm Key, record format).
 
 ## Fingerprint option 2: phone, laptop or kiosk (WebAuthn)
 
@@ -317,7 +352,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, and login/CSRF protection.
+It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, the ZKTeco port 4370 protocol against a fake terminal (TCP and UDP, every record format, Comm Key, old firmware, uploading users, downloading punches once, clock fix, unreachable terminal, the bridge script), and login/CSRF protection.
 
 ## Security notes
 
@@ -335,6 +370,7 @@ app/
   Core/          App, DB (PDO), Router, Auth, Settings, Lang
   Controllers/   one controller per area (+ IclockController for terminals)
   Services/      AttendanceEngine, PayrollService, LeaveService, RequestService, Workflow, DeviceService,
+                 ZkClient (ZKTeco port 4370 protocol), DevicePull,
                  WebAuthn, Cbor, Xlsx, Importer, DocumentService, Mailer, SmtpClient, Notifier,
                  Installer (incl. migrations)
   helpers.php    view/url/csrf/date helpers
@@ -343,8 +379,9 @@ views/           PHP templates
 lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
-scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco simulator),
-                 send-emails.php (email queue worker)
+scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco push simulator),
+                 pull-devices.php (reads IP terminals, run every 5 min), zk-bridge.php (branch PC bridge),
+                 fake-zk-device.php (fake IP terminal), send-emails.php (email queue worker)
 storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```

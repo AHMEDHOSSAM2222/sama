@@ -7,13 +7,14 @@ use App\Core\DB;
 use App\Core\Settings;
 
 /**
- * Builds and queues commands for fingerprint terminals that speak the ZKTeco
- * ADMS ("iclock" push) protocol. Terminals poll /iclock/getrequest and receive
- * the queued commands; results come back on /iclock/devicecmd.
+ * Builds and queues commands for fingerprint terminals, written in the ZKTeco ADMS ("iclock") syntax.
+ * Push terminals poll /iclock/getrequest and receive the queued commands (results come back on
+ * /iclock/devicecmd); for IP ("pull") terminals DevicePull runs them over port 4370.
  */
 final class DeviceService
 {
     public const ONLINE_SECONDS = 180;
+    public const PULL_ONLINE_SECONDS = 900;   // IP terminals are visited by the scheduled job every few minutes
 
     public static function queue(int $deviceId, string $command): void
     {
@@ -23,7 +24,8 @@ final class DeviceService
     /** Queues a command on every approved terminal (optionally except one). Returns how many. */
     public static function queueAll(string $command, ?int $exceptDeviceId = null): int
     {
-        $ids = DB::all('SELECT id FROM devices WHERE approved = 1');
+        // Fingerprint templates can only be copied to push terminals.
+        $ids = DB::all('SELECT id FROM devices WHERE approved = 1' . (self::isTemplate($command) ? " AND mode = 'push'" : ''));
         $n = 0;
         foreach ($ids as $d) {
             if ((int) $d['id'] !== $exceptDeviceId) {
@@ -32,6 +34,44 @@ final class DeviceService
             }
         }
         return $n;
+    }
+
+    public static function isTemplate(string $command): bool
+    {
+        return str_starts_with($command, 'DATA UPDATE FINGERTMP ') || str_starts_with($command, 'DATA UPDATE BIODATA ');
+    }
+
+    /**
+     * Saves punches from a terminal; the same punch twice is ignored. Returns how many were new.
+     * @param iterable<array{0:string, 1:string, 2:int, 3:int}> $rows [PIN, 'Y-m-d H:i:s', key state, verify mode]
+     */
+    public static function storePunches(int $deviceId, iterable $rows): int
+    {
+        $pins = [];
+        foreach (DB::all("SELECT id, device_pin FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''") as $e) {
+            $pins[$e['device_pin']] = (int) $e['id'];
+        }
+        $usePunchState = Settings::bool('device_use_punch_state');
+        $stmt = DB::pdo()->prepare(
+            "INSERT IGNORE INTO attendance_logs (employee_id, device_pin, punch_time, punch_type, source, verify_mode, device_id)
+             VALUES (?, ?, ?, ?, 'device', ?, ?)"
+        );
+        return DB::tx(static function () use ($rows, $pins, $usePunchState, $stmt, $deviceId): int {
+            $new = 0;
+            foreach ($rows as [$pin, $time, $status, $verify]) {
+                $pin = trim((string) $pin);
+                $stmt->execute([
+                    $pins[$pin] ?? null,
+                    mb_substr($pin, 0, 24),
+                    $time,
+                    $usePunchState ? self::punchType((int) $status) : 'auto',
+                    self::verifyMode((int) $verify),
+                    $deviceId,
+                ]);
+                $new += $stmt->rowCount();
+            }
+            return $new;
+        });
     }
 
     public static function clean(?string $value, int $max = 0): string
@@ -95,9 +135,10 @@ final class DeviceService
         }
     }
 
-    /** Queues every active employee (and stored fingerprints) to one terminal. Returns user count. */
+    /** Queues every active employee (and stored fingerprints, for push terminals) to one terminal. Returns user count. */
     public static function syncAll(int $deviceId): int
     {
+        $push = DB::val('SELECT mode FROM devices WHERE id = ?', [$deviceId]) !== 'pull';
         $emps = DB::all("SELECT id, device_pin, first_name, last_name, card_number FROM employees WHERE status = 'active' AND device_pin IS NOT NULL AND device_pin <> ''");
         $tpls = [];
         foreach (DB::all('SELECT * FROM fingerprint_templates WHERE valid = 1') as $t) {
@@ -105,16 +146,16 @@ final class DeviceService
         }
         foreach ($emps as $e) {
             self::queue($deviceId, self::userCommand($e));
-            foreach ($tpls[(int) $e['id']] ?? [] as $t) {
+            foreach ($push ? $tpls[(int) $e['id']] ?? [] : [] as $t) {
                 self::queue($deviceId, self::templateCommand($e['device_pin'], $t));
             }
         }
         return count($emps);
     }
 
-    public static function isOnline(?string $lastSeen): bool
+    public static function isOnline(?string $lastSeen, string $mode = 'push'): bool
     {
-        return $lastSeen !== null && time() - strtotime($lastSeen) < self::ONLINE_SECONDS;
+        return $lastSeen !== null && time() - strtotime($lastSeen) < ($mode === 'pull' ? self::PULL_ONLINE_SECONDS : self::ONLINE_SECONDS);
     }
 
     public static function verifyMode(int $code): string

@@ -244,6 +244,13 @@ cat > "/etc/cron.d/$NAME-backup" <<CRON
 30 2 * * * root umask 077; d=\$(date +\\%F); mysqldump --defaults-extra-file=$DB_CNF --single-transaction --no-tablespaces $DB_NAME | gzip > $BACKUPS/db-\$d.sql.gz; tar czf $BACKUPS/files-\$d.tar.gz -C $APP storage; find $BACKUPS -type f -mtime +14 -delete
 CRON
 chmod 644 "/etc/cron.d/$NAME-backup"
+
+step "Fingerprint terminals added by IP address: download punches every 5 minutes"
+cat > "/etc/cron.d/$NAME-terminals" <<CRON
+# Sama HR in $APP: read the terminals added by IP address (port 4370) every 5 minutes (written by scripts/install-server.sh)
+*/5 * * * * www-data php $APP/scripts/pull-devices.php >> /tmp/$NAME-terminals.log 2>&1
+CRON
+chmod 644 "/etc/cron.d/$NAME-terminals"
 # Take the first backup now, which also proves the backup works
 (umask 077; mysqldump --defaults-extra-file="$DB_CNF" --single-transaction --no-tablespaces "$DB_NAME" | gzip > "$BACKUPS/db-$(date +%F).sql.gz")
 (umask 077; tar czf "$BACKUPS/files-$(date +%F).tar.gz" -C "$APP" storage)

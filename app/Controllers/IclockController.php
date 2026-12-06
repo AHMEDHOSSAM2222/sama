@@ -169,16 +169,7 @@ final class IclockController
 
     private function importAttlog(array $device, string $body): int
     {
-        $pins = [];
-        foreach (DB::all("SELECT id, device_pin FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''") as $e) {
-            $pins[$e['device_pin']] = (int) $e['id'];
-        }
-        $usePunchState = Settings::bool('device_use_punch_state');
-        $stmt = DB::pdo()->prepare(
-            "INSERT IGNORE INTO attendance_logs (employee_id, device_pin, punch_time, punch_type, source, verify_mode, device_id)
-             VALUES (?, ?, ?, ?, 'device', ?, ?)"
-        );
-        $n = 0;
+        $rows = [];
         foreach (preg_split('/\r\n|\n|\r/', trim($body)) as $line) {
             $f = explode("\t", $line);
             if (count($f) < 2) {
@@ -191,17 +182,10 @@ final class IclockController
             }
             $status = isset($f[2]) && is_numeric(trim($f[2])) ? (int) $f[2] : 255;
             $verify = isset($f[3]) && is_numeric(trim($f[3])) ? (int) $f[3] : 1;
-            $stmt->execute([
-                $pins[$pin] ?? null,
-                mb_substr($pin, 0, 24),
-                $time,
-                $usePunchState ? DeviceService::punchType($status) : 'auto',
-                DeviceService::verifyMode($verify),
-                $device['id'],
-            ]);
-            $n++;
+            $rows[] = [$pin, $time, $status, $verify];
         }
-        return $n;
+        DeviceService::storePunches((int) $device['id'], $rows);
+        return count($rows);
     }
 
     private function importOperlog(array $device, string $body): int

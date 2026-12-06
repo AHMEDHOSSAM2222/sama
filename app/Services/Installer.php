@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 12;
+    public const SCHEMA_VERSION = 13;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -176,6 +176,15 @@ final class Installer
             DB::pdo()->exec("ALTER TABLE approval_steps MODIFY role ENUM('team_leader','head','manager','hr') NOT NULL");
         }
         // Version 12 only adds a table (holiday_teams: teams that work on a holiday), which createSchema() above creates.
+        if ($version < 13) { // terminals the server downloads from by IP (port 4370) instead of terminals that push
+            self::addColumn('devices', 'mode', "ENUM('push','pull') NOT NULL DEFAULT 'push' AFTER branch_id");
+            self::addColumn('devices', 'ip_address', 'VARCHAR(255) NULL AFTER mode');
+            self::addColumn('devices', 'port', 'INT UNSIGNED NULL AFTER ip_address');
+            self::addColumn('devices', 'comm_key', 'INT UNSIGNED NULL AFTER port');
+            self::addColumn('devices', 'transport', "ENUM('auto','tcp','udp') NOT NULL DEFAULT 'auto' AFTER comm_key");
+            self::addColumn('devices', 'last_pull_at', 'DATETIME NULL AFTER transport');
+            self::addColumn('devices', 'last_error', 'VARCHAR(255) NULL AFTER last_pull_at');
+        }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

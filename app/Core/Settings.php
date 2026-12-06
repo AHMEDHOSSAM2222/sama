@@ -29,6 +29,7 @@ final class Settings
         'auto_register_devices'  => '1',    // unknown terminals appear as "pending approval"
         'auto_sync_devices'      => '1',    // push employee changes to terminals automatically
         'sync_fingerprints'      => '1',    // copy fingerprints enrolled on one terminal to the others
+        'device_sync_clock'      => '1',    // set the clock of IP terminals to the server time when it is off by > 1 min
         'device_use_punch_state' => '0',    // trust the in/out key pressed on the terminal
         // Approval chain for leaves, permissions and missions: team leader → head of collection (else administrative manager) → HR
         'approval_team_leader'   => '1',

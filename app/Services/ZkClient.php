@@ -1,0 +1,617 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+/**
+ * Talks to ZKTeco terminals over their built-in "standalone SDK" protocol (UDP or TCP, port 4370).
+ * This is the protocol the ZKTeco desktop software uses, so it works on terminals that have no
+ * ADMS / Cloud server option (older TX628, K14, F18, iClock …): the server connects to the
+ * terminal's IP address and downloads punches / uploads users.
+ *
+ * No database or framework code in here, so scripts/zk-bridge.php can use this file on its own.
+ * Packet format follows zkemsdk / pyzk.
+ */
+final class ZkClient
+{
+    public const CMD_CONNECT = 1000;
+    public const CMD_EXIT = 1001;
+    public const CMD_ENABLEDEVICE = 1002;
+    public const CMD_DISABLEDEVICE = 1003;
+    public const CMD_RESTART = 1004;
+    public const CMD_REFRESHDATA = 1013;
+    public const CMD_GET_VERSION = 1100;
+    public const CMD_AUTH = 1102;
+    public const CMD_PREPARE_DATA = 1500;
+    public const CMD_DATA = 1501;
+    public const CMD_FREE_DATA = 1502;
+    public const CMD_READ_BUFFER = 1503;
+    public const CMD_READ_CHUNK = 1504;
+    public const CMD_USER_WRQ = 8;
+    public const CMD_USERTEMP_RRQ = 9;
+    public const CMD_OPTIONS_RRQ = 11;
+    public const CMD_ATTLOG_RRQ = 13;
+    public const CMD_CLEAR_ATTLOG = 15;
+    public const CMD_DELETE_USER = 18;
+    public const CMD_GET_FREE_SIZES = 50;
+    public const CMD_GET_TIME = 201;
+    public const CMD_SET_TIME = 202;
+
+    public const ACK_OK = 2000;
+    public const ACK_ERROR = 2001;
+    public const ACK_UNAUTH = 2005;
+
+    public const FCT_USER = 5;
+    public const REFUSED = 1;   // exception code: the terminal answered "no" (the connection itself is fine)
+    public const USHRT_MAX = 65535;
+
+    /** @var resource|null */
+    private $sock = null;
+    private string $transport = '';
+    private int $session = 0;
+    private int $reply = self::USHRT_MAX - 1;
+    private ?array $sizes = null;
+    private ?array $users = null;
+    private int $userSize = 0;
+    private bool $dirty = false;   // users changed: the terminal needs CMD_REFRESHDATA
+
+    public function __construct(
+        private string $host,
+        private int $port = 4370,
+        private int $commKey = 0,
+        private string $mode = 'auto',     // auto | tcp | udp
+        private float $timeout = 5.0,
+    ) {
+    }
+
+    public function transport(): string
+    {
+        return $this->transport;
+    }
+
+    // ------------------------------------------------------------------ connection
+
+    public function connect(): self
+    {
+        $errors = [];
+        foreach ($this->mode === 'auto' ? ['tcp', 'udp'] : [$this->mode] as $t) {
+            try {
+                $this->open($t);
+                $this->handshake();
+                return $this;
+            } catch (\RuntimeException $e) {
+                $this->close();
+                if (str_contains($e->getMessage(), 'Comm Key')) {
+                    throw $e;  // the terminal answered: trying the other transport will not help
+                }
+                $errors[] = strtoupper($t) . ': ' . $e->getMessage();
+            }
+        }
+        throw new \RuntimeException(implode(' / ', $errors));
+    }
+
+    public function disconnect(): void
+    {
+        if ($this->sock) {
+            try {
+                $this->refresh();
+                $this->command(self::CMD_EXIT);
+            } catch (\RuntimeException) {
+            }
+        }
+        $this->close();
+    }
+
+    private function open(string $t): void
+    {
+        $this->transport = $t;
+        $sock = @stream_socket_client($t . '://' . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout);
+        if (!$sock) {
+            throw new \RuntimeException($errstr ?: 'cannot connect');
+        }
+        $sec = (int) $this->timeout;
+        stream_set_timeout($sock, $sec, (int) (($this->timeout - $sec) * 1e6));
+        $this->sock = $sock;
+    }
+
+    private function close(): void
+    {
+        if ($this->sock) {
+            @fclose($this->sock);
+        }
+        $this->sock = null;
+        $this->sizes = $this->users = null;
+    }
+
+    private function handshake(): void
+    {
+        $this->session = 0;
+        $this->reply = self::USHRT_MAX - 1;
+        [$code, , $session] = $this->command(self::CMD_CONNECT);
+        $this->session = $session;
+        if ($code === self::ACK_UNAUTH) {
+            [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
+            if ($code === self::ACK_UNAUTH) {
+                throw new \RuntimeException('wrong Comm Key (communication password)');
+            }
+        }
+        if ($code !== self::ACK_OK) {
+            throw new \RuntimeException('the terminal refused the connection (code ' . $code . ')');
+        }
+    }
+
+    // ------------------------------------------------------------------ device info
+
+    /** Firmware, serial number, name, user / fingerprint / punch counts and the terminal clock. */
+    public function info(): array
+    {
+        $sizes = $this->sizes(true);
+        return [
+            'firmware' => $this->firmware(),
+            'serial'   => $this->option('~SerialNumber'),
+            'name'     => $this->option('~DeviceName'),
+            'platform' => $this->option('~Platform'),
+            'users'    => $sizes['users'],
+            'fingers'  => $sizes['fingers'],
+            'records'  => $sizes['records'],
+            'time'     => $this->getTime(),
+        ];
+    }
+
+    public function firmware(): string
+    {
+        [$code, $data] = $this->command(self::CMD_GET_VERSION);
+        return $code === self::ACK_OK ? trim(explode("\0", $data)[0]) : '';
+    }
+
+    public function option(string $name): string
+    {
+        [$code, $data] = $this->command(self::CMD_OPTIONS_RRQ, $name . "\0");
+        if ($code !== self::ACK_OK) {
+            return '';
+        }
+        $value = explode("\0", $data)[0];
+        $eq = strpos($value, '=');
+        return trim($eq === false ? $value : substr($value, $eq + 1));
+    }
+
+    /** @return array{users:int, fingers:int, records:int, users_cap:int, rec_cap:int} */
+    public function sizes(bool $fresh = false): array
+    {
+        if ($this->sizes !== null && !$fresh) {
+            return $this->sizes;
+        }
+        [$code, $data] = $this->command(self::CMD_GET_FREE_SIZES);
+        $s = ['users' => 0, 'fingers' => 0, 'records' => 0, 'users_cap' => 0, 'rec_cap' => 0];
+        if ($code === self::ACK_OK && strlen($data) >= 80) {
+            $f = array_values(unpack('l20', substr($data, 0, 80)));
+            $s = ['users' => $f[4], 'fingers' => $f[6], 'records' => $f[8], 'users_cap' => $f[15], 'rec_cap' => $f[16]];
+        }
+        return $this->sizes = $s;
+    }
+
+    public function getTime(): ?string
+    {
+        [$code, $data] = $this->command(self::CMD_GET_TIME);
+        return $code === self::ACK_OK && strlen($data) >= 4 ? self::decodeTime(unpack('V', $data)[1]) : null;
+    }
+
+    public function setTime(string $datetime): bool
+    {
+        return $this->command(self::CMD_SET_TIME, pack('V', self::encodeTime($datetime)))[0] === self::ACK_OK;
+    }
+
+    /** Makes the terminal reload its user table after changes (done once, not after every user). */
+    public function refresh(): void
+    {
+        if ($this->dirty) {
+            $this->command(self::CMD_REFRESHDATA);
+            $this->dirty = false;
+        }
+    }
+
+    public function restart(): bool
+    {
+        $this->refresh();
+        $ok = $this->command(self::CMD_RESTART)[0] === self::ACK_OK;
+        $this->close();
+        return $ok;
+    }
+
+    public function clearAttendance(): bool
+    {
+        $ok = $this->command(self::CMD_CLEAR_ATTLOG)[0] === self::ACK_OK;
+        $this->sizes = null;
+        return $ok;
+    }
+
+    // ------------------------------------------------------------------ users
+
+    /** @return list<array{uid:int, user_id:string, name:string, privilege:int, password:string, card:int, group:string}> */
+    public function users(bool $fresh = false): array
+    {
+        if ($this->users !== null && !$fresh) {
+            return $this->users;
+        }
+        $this->refresh();
+        $count = $this->sizes($fresh)['users'];
+        if ($count === 0) {
+            return $this->users = [];
+        }
+        $data = self::stripSize($this->readData(self::CMD_USERTEMP_RRQ, self::FCT_USER, chr(self::FCT_USER)));
+        $size = intdiv(strlen($data), $count);
+        $size = in_array($size, [28, 72], true) ? $size : (strlen($data) % 72 === 0 ? 72 : 28);
+        $this->userSize = $size;
+        $out = [];
+        foreach (str_split($data, $size) as $rec) {
+            if (strlen($rec) < $size) {
+                break;
+            }
+            if ($size === 28) {
+                $u = unpack('vuid/Cpriv/a5pass/a8name/Vcard/x/Cgroup/vtz/Vuser_id', $rec);
+                $userId = (string) $u['user_id'];
+                $group = (string) $u['group'];
+            } else {
+                $u = unpack('vuid/Cpriv/a8pass/a24name/Vcard/x/a7group/x/a24user_id', $rec);
+                $userId = self::cstr($u['user_id']);
+                $group = self::cstr($u['group']);
+            }
+            $out[] = [
+                'uid' => $u['uid'], 'user_id' => $userId, 'name' => trim(self::cstr($u['name'])),
+                'privilege' => $u['priv'], 'password' => self::cstr($u['pass']), 'card' => $u['card'], 'group' => $group,
+            ];
+        }
+        return $this->users = $out;
+    }
+
+    /** Adds or updates a user, keyed by the user ID / PIN typed on the terminal. */
+    public function setUser(string $userId, string $name, string $card = '', int $privilege = 0): void
+    {
+        $userId = trim($userId);
+        $existing = null;
+        $maxUid = 0;
+        foreach ($this->users() as $u) {
+            $maxUid = max($maxUid, $u['uid']);
+            if ($u['user_id'] === $userId) {
+                $existing = $u;
+            }
+        }
+        $uid = $existing['uid'] ?? $maxUid + 1;
+        if ($uid > self::USHRT_MAX - 1) {
+            throw new \RuntimeException('the terminal is full', self::REFUSED);
+        }
+        $size = $this->userSize ?: ($this->transport === 'tcp' ? 72 : 28);
+        $password = (string) ($existing['password'] ?? '');
+        $priv = $existing ? $existing['privilege'] : $privilege;   // never demote a terminal admin
+        $card = ctype_digit($card) ? (int) $card : (int) ($existing['card'] ?? 0);
+        if ($size === 28) {
+            if (!ctype_digit($userId) || (int) $userId > 0xFFFFFFFF) {
+                throw new \RuntimeException('this terminal only accepts numeric PINs: ' . $userId, self::REFUSED);
+            }
+            $packet = pack('vCa5a8VxCvV', $uid, $priv, $password, self::cut($name, 8), $card, (int) ($existing['group'] ?? 1) ?: 1, 0, (int) $userId);
+        } else {
+            $packet = pack('vCa8a24a4xa7xa24', $uid, $priv, $password, self::cut($name, 24), pack('V', $card), (string) ($existing['group'] ?? '1') ?: '1', $userId);
+        }
+        [$code] = $this->command(self::CMD_USER_WRQ, $packet);
+        if ($code !== self::ACK_OK) {
+            throw new \RuntimeException('the terminal did not accept user ' . $userId, self::REFUSED);
+        }
+        $this->dirty = true;
+        $this->userSize = $size;
+        // Keep the cached list current instead of re-reading the whole table after every user.
+        $row = ['uid' => $uid, 'user_id' => $userId, 'name' => self::cut($name, $size === 28 ? 8 : 24), 'privilege' => $priv,
+                'password' => $password, 'card' => $card, 'group' => (string) ($existing['group'] ?? '1')];
+        $this->users = array_values(array_filter($this->users ?? [], static fn ($u) => $u['uid'] !== $uid));
+        $this->users[] = $row;
+        $this->sizes = null;
+    }
+
+    /** Deletes a user (and its fingerprints) by user ID / PIN. Returns false when it is not on the terminal. */
+    public function deleteUser(string $userId): bool
+    {
+        foreach ($this->users() as $u) {
+            if ($u['user_id'] === trim($userId)) {
+                [$code] = $this->command(self::CMD_DELETE_USER, pack('v', $u['uid']));
+                if ($code !== self::ACK_OK) {
+                    throw new \RuntimeException('the terminal did not delete user ' . $userId, self::REFUSED);
+                }
+                $this->dirty = true;
+                $this->users = array_values(array_filter($this->users ?? [], static fn ($x) => $x['uid'] !== $u['uid']));
+                $this->sizes = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ punches
+
+    /**
+     * All punches stored on the terminal.
+     * @return list<array{pin:string, time:string, state:int, verify:int}>
+     *         state = key pressed (0 check-in, 1 check-out, 2 break-out, 3 break-in, 4 OT-in, 5 OT-out),
+     *         verify = how the person was identified (1 fingerprint, 15 face, 0/3 password, 2/4 card …)
+     */
+    public function attendance(): array
+    {
+        $count = $this->sizes(true)['records'];
+        if ($count === 0) {
+            return [];
+        }
+        $data = self::stripSize($this->readData(self::CMD_ATTLOG_RRQ));
+        $size = intdiv(strlen($data), $count);
+        if (!in_array($size, [8, 16, 40], true)) {
+            $size = strlen($data) % 40 === 0 ? 40 : (strlen($data) % 16 === 0 ? 16 : 8);
+        }
+        $byUid = [];
+        if ($size === 8) {   // oldest format stores the internal uid: map it to the PIN
+            foreach ($this->users() as $u) {
+                $byUid[$u['uid']] = $u['user_id'];
+            }
+        }
+        $out = [];
+        foreach (str_split($data, $size) as $rec) {
+            if (strlen($rec) < $size) {
+                break;
+            }
+            if ($size === 8) {
+                $r = unpack('vuid/Cverify/Vtime/Cstate', $rec);
+                $pin = $byUid[$r['uid']] ?? (string) $r['uid'];
+            } elseif ($size === 16) {
+                $r = unpack('Vpin/Vtime/Cverify/Cstate', $rec);
+                $pin = (string) $r['pin'];
+            } else {
+                $r = unpack('vuid/a24pin/Cverify/Vtime/Cstate', $rec);
+                $pin = self::cstr($r['pin']);
+            }
+            $time = self::decodeTime($r['time']);
+            if ($pin !== '' && $time !== null) {
+                $out[] = ['pin' => $pin, 'time' => $time, 'state' => $r['state'], 'verify' => $r['verify']];
+            }
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ ADMS command bridge
+
+    /**
+     * Runs a command written in the ADMS ("iclock") syntax that the server queues for terminals,
+     * so one command queue serves both kinds of terminal. Returns the ADMS return code
+     * (0 = done, negative = failed; -1002 = not possible over this protocol).
+     */
+    public function runAdmsCommand(string $command): int
+    {
+        $pairs = static function (string $s): array {
+            $out = [];
+            foreach (explode("\t", $s) as $part) {
+                $eq = strpos($part, '=');
+                if ($eq !== false) {
+                    $out[strtoupper(trim(substr($part, 0, $eq)))] = substr($part, $eq + 1);
+                }
+            }
+            return $out;
+        };
+        if (str_starts_with($command, 'DATA UPDATE USERINFO ')) {
+            $kv = $pairs(substr($command, 21));
+            if (($kv['PIN'] ?? '') === '') {
+                return -1;
+            }
+            $this->setUser($kv['PIN'], $kv['NAME'] ?? '', $kv['CARD'] ?? '', (int) ($kv['PRI'] ?? 0));
+            return 0;
+        }
+        if (str_starts_with($command, 'DATA DELETE USERINFO ')) {
+            $this->deleteUser($pairs(substr($command, 21))['PIN'] ?? '');
+            return 0;
+        }
+        return match (trim($command)) {
+            'CLEAR LOG' => $this->clearAttendance() ? 0 : -1,
+            'REBOOT' => $this->restart() ? 0 : -1,
+            'INFO', 'CHECK' => 0,
+            default => -1002,
+        };
+    }
+
+    // ------------------------------------------------------------------ packets
+
+    /** @return array{0:int, 1:string, 2:int} [reply code, data, session id] */
+    private function command(int $cmd, string $data = ''): array
+    {
+        $this->send($cmd, $data);
+        [$code, $session, $reply, $body] = $this->receive();
+        $this->reply = $reply;
+        return [$code, $body, $session];
+    }
+
+    private function send(int $cmd, string $data): void
+    {
+        if (!$this->sock) {
+            throw new \RuntimeException('not connected');
+        }
+        $checksum = self::checksum(pack('v4', $cmd, 0, $this->session, $this->reply) . $data);
+        $this->reply = ($this->reply + 1) % self::USHRT_MAX;
+        $packet = pack('v4', $cmd, $checksum, $this->session, $this->reply) . $data;
+        if ($this->transport === 'tcp') {
+            $packet = pack('vvV', 0x5050, 0x7282, strlen($packet)) . $packet;
+        }
+        if (@fwrite($this->sock, $packet) !== strlen($packet)) {
+            throw new \RuntimeException('connection lost');
+        }
+    }
+
+    /** @return array{0:int, 1:int, 2:int, 3:string} [code, session, reply id, data] */
+    private function receive(): array
+    {
+        if ($this->transport === 'tcp') {
+            $top = unpack('vm1/vm2/Vlen', $this->readExact(8));
+            if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
+                throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
+            }
+            $packet = $this->readExact($top['len']);
+        } else {
+            $r = [$this->sock];
+            $w = $e = null;
+            $sec = (int) $this->timeout;
+            if (!@stream_select($r, $w, $e, $sec, (int) (($this->timeout - $sec) * 1e6))) {
+                throw new \RuntimeException('no answer (timeout)');
+            }
+            $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
+            if (strlen($packet) < 8) {
+                throw new \RuntimeException('no answer');
+            }
+        }
+        $h = unpack('vcode/vsum/vsession/vreply', $packet);
+        return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
+    }
+
+    private function readExact(int $n): string
+    {
+        $buf = '';
+        while (strlen($buf) < $n) {
+            $chunk = @fread($this->sock, $n - strlen($buf));
+            if ($chunk === false || $chunk === '') {
+                $meta = stream_get_meta_data($this->sock);
+                throw new \RuntimeException(!empty($meta['timed_out']) ? 'no answer (timeout)' : 'connection closed');
+            }
+            $buf .= $chunk;
+        }
+        return $buf;
+    }
+
+    /** Reads a large table (users / punches): buffered read on current firmware, direct command on old firmware. */
+    private function readData(int $cmd, int $fct = 0, string $legacyArg = ''): string
+    {
+        [$code, $data] = $this->command(self::CMD_READ_BUFFER, pack('cvVV', 1, $cmd, $fct, 0));
+        if ($code === self::CMD_DATA) {
+            return $data;
+        }
+        if ($code === self::ACK_OK && strlen($data) >= 5) {
+            $size = unpack('V', substr($data, 1, 4))[1];
+            $max = $this->transport === 'tcp' ? 0xFFC0 : 16 * 1024;
+            $out = '';
+            for ($start = 0; $start < $size; $start += $max) {
+                $out .= $this->readChunk($start, min($max, $size - $start));
+            }
+            $this->command(self::CMD_FREE_DATA);
+            return $out;
+        }
+        // Old firmware without buffered reads.
+        $this->send($cmd, $legacyArg);
+        $out = $this->collect();
+        $this->command(self::CMD_FREE_DATA);
+        return $out;
+    }
+
+    private function readChunk(int $start, int $size): string
+    {
+        for ($try = 0; $try < 3; $try++) {
+            $this->send(self::CMD_READ_CHUNK, pack('VV', $start, $size));
+            $data = $this->collect();
+            if (strlen($data) >= $size) {
+                return substr($data, 0, $size);
+            }
+        }
+        throw new \RuntimeException("cannot read data block $start:$size");
+    }
+
+    /** Receives a reply that is either one DATA packet or PREPARE_DATA, DATA… and a final ACK_OK. */
+    private function collect(): string
+    {
+        [$code, , $reply, $data] = $this->receive();
+        $this->reply = $reply;
+        if ($code === self::CMD_DATA) {
+            return $data;
+        }
+        if ($code !== self::CMD_PREPARE_DATA) {
+            throw new \RuntimeException('the terminal refused to send data (code ' . $code . ')');
+        }
+        $out = '';
+        while (true) {
+            [$code, , , $data] = $this->receive();
+            if ($code === self::CMD_DATA) {
+                $out .= $data;
+            } elseif ($code === self::ACK_OK) {
+                return $out;
+            } else {
+                throw new \RuntimeException('data transfer interrupted (code ' . $code . ')');
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers (public for tests / fake device)
+
+    public static function checksum(string $buf): int
+    {
+        $sum = 0;
+        $len = strlen($buf);
+        for ($i = 0; $i + 1 < $len; $i += 2) {
+            $sum += ord($buf[$i]) | (ord($buf[$i + 1]) << 8);
+            if ($sum > self::USHRT_MAX) {
+                $sum -= self::USHRT_MAX;
+            }
+        }
+        if ($len % 2) {
+            $sum += ord($buf[$len - 1]);
+        }
+        while ($sum > self::USHRT_MAX) {
+            $sum -= self::USHRT_MAX;
+        }
+        $sum = ~$sum;
+        while ($sum < 0) {
+            $sum += self::USHRT_MAX;
+        }
+        return $sum;
+    }
+
+    /** Scrambles the Comm Key with the session id (zkemsdk MakeKey). */
+    public static function commKey(int $key, int $session, int $ticks = 50): string
+    {
+        $k = 0;
+        for ($i = 0; $i < 32; $i++) {
+            $k = ($k << 1) | (($key >> $i) & 1);
+        }
+        $b = array_values(unpack('C4', pack('V', ($k + $session) & 0xFFFFFFFF)));
+        $b = [$b[0] ^ ord('Z'), $b[1] ^ ord('K'), $b[2] ^ ord('S'), $b[3] ^ ord('O')];
+        $b = [$b[2], $b[3], $b[0], $b[1]];
+        $t = $ticks & 0xFF;
+        return pack('C4', $b[0] ^ $t, $b[1] ^ $t, $t, $b[3] ^ $t);
+    }
+
+    public static function decodeTime(int $t): ?string
+    {
+        $sec = $t % 60; $t = intdiv($t, 60);
+        $min = $t % 60; $t = intdiv($t, 60);
+        $hour = $t % 24; $t = intdiv($t, 24);
+        $day = $t % 31 + 1; $t = intdiv($t, 31);
+        $month = $t % 12 + 1;
+        $year = intdiv($t, 12) + 2000;
+        return checkdate($month, $day, $year) ? sprintf('%04d-%02d-%02d %02d:%02d:%02d', $year, $month, $day, $hour, $min, $sec) : null;
+    }
+
+    public static function encodeTime(string $datetime): int
+    {
+        [$y, $m, $d, $h, $i, $s] = array_map('intval', preg_split('/[^0-9]+/', $datetime) + [0, 0, 0, 0, 0, 0]);
+        return ((($y % 100) * 12 * 31 + ($m - 1) * 31 + $d - 1) * 86400) + ($h * 60 + $i) * 60 + $s;
+    }
+
+    private static function cstr(string $s): string
+    {
+        $p = strpos($s, "\0");
+        $s = $p === false ? $s : substr($s, 0, $p);
+        return mb_check_encoding($s, 'UTF-8') ? $s : mb_convert_encoding($s, 'UTF-8', 'ISO-8859-1');
+    }
+
+    /** Cuts a UTF-8 string to at most $bytes bytes without breaking a character. */
+    private static function cut(string $s, int $bytes): string
+    {
+        return mb_strcut(trim($s), 0, $bytes, 'UTF-8');
+    }
+
+    /** Tables start with their total size; old firmware may not send it. */
+    private static function stripSize(string $data): string
+    {
+        if (strlen($data) >= 4 && unpack('V', $data)[1] === strlen($data) - 4) {
+            return substr($data, 4);
+        }
+        return $data;
+    }
+}

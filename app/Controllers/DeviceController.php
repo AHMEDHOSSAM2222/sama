@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\App;
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\DevicePull;
 use App\Services\DeviceService;
 
 final class DeviceController
@@ -30,8 +31,13 @@ final class DeviceController
     public function store(): void
     {
         Auth::requirePermission('devices');
-        $sn = (string) input('serial_number', '');
-        $name = (string) input('name', '');
+        $pull = input('mode') === 'pull';
+        $sn = trim((string) input('serial_number', ''));
+        $name = trim((string) input('name', ''));
+        $conn = $pull ? $this->connectionInput('/devices') : [];
+        if ($pull && $sn === '') {
+            $sn = $this->ipSerial($conn['ip_address'], $conn['port']);
+        }
         if (!preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $sn) || $name === '') {
             flash('error', __('Enter the serial number (letters and numbers) and a name.'));
             redirect('/devices');
@@ -45,11 +51,16 @@ final class DeviceController
             'name' => mb_substr($name, 0, 120),
             'location' => mb_substr((string) input('location', ''), 0, 120) ?: null,
             'branch_id' => $this->branchInput(),
+            'mode' => $pull ? 'pull' : 'push',
             'approved' => 1,
-        ]);
-        DeviceService::syncAll($id);
-        flash('success', __('Terminal added. Employees will be sent to it when it connects.'));
-        redirect('/devices');
+        ] + $conn);
+        $n = DeviceService::syncAll($id);
+        if (!$pull) {
+            flash('success', __('Terminal added. Employees will be sent to it when it connects.'));
+            redirect('/devices');
+        }
+        $this->pullNow($this->find($id), null, __('Terminal added.') . ' ');
+        redirect('/devices/' . $id);
     }
 
     public function show(string $id): void
@@ -59,6 +70,7 @@ final class DeviceController
         view('devices/show', [
             'title' => $device['name'],
             'device' => $device,
+            'serverHost' => parse_url(App::origin(), PHP_URL_HOST),
             'branches' => branch_list(),
             'commands' => DB::all('SELECT * FROM device_commands WHERE device_id = ? ORDER BY id DESC LIMIT 200', [$device['id']]),
             'punches' => DB::all(
@@ -77,11 +89,13 @@ final class DeviceController
         if ($name === '') {
             flash('error', __('Name is required.'));
         } else {
+            $pull = input('mode', $device['mode']) === 'pull';
             DB::update('devices', [
                 'name' => mb_substr($name, 0, 120),
                 'location' => mb_substr((string) input('location', ''), 0, 120) ?: null,
                 'branch_id' => $this->branchInput(),
-            ], 'id = ?', [$device['id']]);
+                'mode' => $pull ? 'pull' : 'push',
+            ] + ($pull ? $this->connectionInput('/devices/' . $id) : []), 'id = ?', [$device['id']]);
             flash('success', __('Terminal updated.'));
         }
         redirect('/devices/' . $id);
@@ -110,6 +124,10 @@ final class DeviceController
         Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         $action = (string) input('action', '');
+        if ($device['mode'] === 'pull') {
+            $this->pullCommand($device, $action);
+            back('/devices/' . $id);
+        }
         switch ($action) {
             case 'sync':
                 $n = DeviceService::syncAll((int) $device['id']);
@@ -141,6 +159,96 @@ final class DeviceController
                 flash('error', __('Unknown command.'));
         }
         back('/devices/' . $id);
+    }
+
+    /** Actions on an IP terminal run right away (queued commands that fail to reach it are retried by the scheduled job). */
+    private function pullCommand(array $device, string $action): void
+    {
+        $id = (int) $device['id'];
+        $from = null;
+        switch ($action) {
+            case 'test':
+                set_time_limit(120);
+                try {
+                    $i = DevicePull::test($device);
+                    flash('success', __('Connected over :t. :model, serial :sn, :users users, :fp fingerprints, :logs punches stored. Terminal clock: :time.', [
+                        ':t' => strtoupper($i['transport']), ':model' => $i['name'] ?: $i['platform'] ?: __('Terminal'), ':sn' => $i['serial'] ?: '—',
+                        ':users' => $i['users'], ':fp' => $i['fingers'], ':logs' => $i['records'], ':time' => $i['time'] ?? '—',
+                    ]));
+                } catch (\Throwable $e) {
+                    flash('error', __('Cannot connect to the terminal: :e', [':e' => $e->getMessage()]));
+                }
+                return;
+            case 'download':
+                break;
+            case 'pull':
+                $from = valid_date(input('from')) ? (string) input('from') : add_days(today(), -30);
+                break;
+            case 'sync':
+                DeviceService::syncAll($id);
+                break;
+            case 'reboot':
+                DeviceService::queue($id, 'REBOOT');
+                break;
+            case 'clear_log':
+                DeviceService::queue($id, 'CLEAR LOG');
+                break;
+            case 'clear_pending':
+                DB::run("DELETE FROM device_commands WHERE device_id = ? AND status = 'pending'", [$id]);
+                flash('success', __('Pending commands cleared.'));
+                return;
+            default:
+                flash('error', __('Unknown command.'));
+                return;
+        }
+        $this->pullNow($device, $from);
+    }
+
+    private function pullNow(array $device, ?string $from, string $prefix = ''): void
+    {
+        set_time_limit(600);
+        try {
+            $r = DevicePull::run($device, $from);
+            $msg = __(':new new punches downloaded (:read stored on the terminal).', [':new' => $r['new'], ':read' => $r['read']]);
+            if ($r['done'] || $r['failed']) {
+                $msg .= ' ' . __(':n commands done.', [':n' => $r['done']]);
+            }
+            if ($r['failed']) {
+                $msg .= ' ' . __(':n failed.', [':n' => $r['failed']]);
+            }
+            if ($r['clock']) {
+                $msg .= ' ' . __('The terminal clock was :time and has been set to the server time.', [':time' => $r['clock']]);
+            }
+            flash($r['failed'] ? 'error' : 'success', $prefix . $msg);
+        } catch (\Throwable $e) {
+            flash('error', $prefix . __('Cannot connect to the terminal: :e', [':e' => $e->getMessage()]) . ' '
+                . __('Queued changes will be sent the next time it connects.'));
+        }
+    }
+
+    /** @return array{ip_address:string, port:int, comm_key:int, transport:string} */
+    private function connectionInput(string $back): array
+    {
+        $ip = trim((string) input('ip_address', ''));
+        $port = (int) input('port', 4370) ?: 4370;
+        $key = trim((string) input('comm_key', '')) === '' ? 0 : (int) input('comm_key');
+        if (!preg_match('/^[A-Za-z0-9.\-]{1,255}$/', $ip) || $port < 1 || $port > 65535 || $key < 0 || $key > 999999) {
+            flash('error', __('Enter the terminal\'s IP address (or host name), port (usually 4370) and Comm Key (0 if none).'));
+            redirect($back);
+        }
+        $transport = (string) input('transport', 'auto');
+        return ['ip_address' => $ip, 'port' => $port, 'comm_key' => $key, 'transport' => in_array($transport, ['tcp', 'udp'], true) ? $transport : 'auto'];
+    }
+
+    /** Temporary serial number for a terminal added by IP; replaced by the real one after the first connection. */
+    private function ipSerial(string $ip, int $port): string
+    {
+        $base = 'IP-' . substr(trim(preg_replace('/[^A-Za-z0-9]+/', '-', $ip), '-'), 0, 50) . ($port !== 4370 ? '-' . $port : '');
+        $sn = $base;
+        for ($i = 2; DB::val('SELECT id FROM devices WHERE serial_number = ?', [$sn]); $i++) {
+            $sn = $base . '-' . $i;
+        }
+        return $sn;
     }
 
     private function branchInput(): ?int

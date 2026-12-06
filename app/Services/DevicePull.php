@@ -1,0 +1,168 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\DB;
+use App\Core\Settings;
+
+/**
+ * "Pull" terminals: the server connects to the terminal's IP on port 4370, runs the queued commands
+ * (add / remove employees …) and downloads new punches. Run by scripts/pull-devices.php every few
+ * minutes, and by the "Download now" buttons.
+ */
+final class DevicePull
+{
+    public static function client(array $device, float $timeout = 5.0): ZkClient
+    {
+        return new ZkClient(
+            (string) $device['ip_address'],
+            (int) ($device['port'] ?: 4370),
+            (int) ($device['comm_key'] ?? 0),
+            (string) ($device['transport'] ?: 'auto'),
+            $timeout
+        );
+    }
+
+    /** Connects and reads the terminal's details (the "Test connection" button). */
+    public static function test(array $device): array
+    {
+        $zk = self::connect($device);
+        try {
+            $info = $zk->info() + ['transport' => $zk->transport()];
+        } finally {
+            $zk->disconnect();
+        }
+        self::saved($device, $info, null);
+        return $info;
+    }
+
+    /**
+     * Runs the queued commands and stores new punches.
+     * @param string|null $from re-read punches since this date (Y-m-d) instead of only the latest ones
+     * @return array{read:int, new:int, done:int, failed:int, clock:?string}
+     */
+    public static function run(array $device, ?string $from = null): array
+    {
+        $zk = self::connect($device);
+        $id = (int) $device['id'];
+        $result = ['read' => 0, 'new' => 0, 'done' => 0, 'failed' => 0, 'clock' => null];
+        try {
+            $info = $zk->info() + ['transport' => $zk->transport()];
+            if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
+                $result['clock'] = $info['time'];
+            }
+
+            $reboot = [];
+            foreach (DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
+                $command = (string) $c['command'];
+                if (str_starts_with($command, 'DATA QUERY ATTLOG')) {   // "Re-download punches since …"
+                    preg_match('/StartTime=(\d{4}-\d{2}-\d{2})/', $command, $m);
+                    $from = min($from ?? '9999', $m[1] ?? '2000-01-01');
+                    self::finish((int) $c['id'], 0);
+                    $result['done']++;
+                } elseif (trim($command) === 'REBOOT') {
+                    $reboot[] = (int) $c['id'];
+                } else {
+                    $code = self::exec($zk, $command);
+                    self::finish((int) $c['id'], $code);
+                    $result[$code >= 0 ? 'done' : 'failed']++;
+                }
+            }
+
+            $rows = $zk->attendance();
+            $result['read'] = count($rows);
+            $since = $from !== null ? $from . ' 00:00:00' : self::since($id);
+            $result['new'] = DeviceService::storePunches($id, (static function () use ($rows, $since) {
+                foreach ($rows as $r) {
+                    if ($r['time'] >= $since) {
+                        yield [$r['pin'], $r['time'], $r['state'], $r['verify']];
+                    }
+                }
+            })());
+
+            $sizes = $zk->sizes(true);
+            $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
+            foreach ($reboot as $cid) {
+                self::finish($cid, $zk->restart() ? 0 : -1);
+                $result['done']++;
+            }
+        } catch (\Throwable $e) {
+            self::saved($device, null, $e->getMessage());
+            throw $e;
+        } finally {
+            $zk->disconnect();
+        }
+        self::saved($device, $info, null);
+        return $result;
+    }
+
+    private static function connect(array $device): ZkClient
+    {
+        if (empty($device['ip_address'])) {
+            throw new \RuntimeException(__('This terminal has no IP address.'));
+        }
+        try {
+            return self::client($device)->connect();
+        } catch (\RuntimeException $e) {
+            self::saved($device, null, $e->getMessage());
+            throw $e;
+        }
+    }
+
+    private static function exec(ZkClient $zk, string $command): int
+    {
+        try {
+            return $zk->runAdmsCommand($command);
+        } catch (\RuntimeException $e) {
+            if ($e->getCode() === ZkClient::REFUSED) {
+                return -1;   // e.g. a PIN this terminal cannot store: mark the command failed, carry on
+            }
+            throw $e;        // connection problem: leave the rest queued for the next run
+        }
+    }
+
+    private static function finish(int $commandId, int $code): void
+    {
+        DB::update('device_commands', [
+            'status' => $code >= 0 ? 'done' : 'failed',
+            'return_code' => (string) $code,
+            'sent_at' => now(),
+            'completed_at' => now(),
+        ], 'id = ?', [$commandId]);
+    }
+
+    /** Only punches from shortly before the newest stored one are saved again (duplicates are ignored anyway). */
+    private static function since(int $deviceId): string
+    {
+        $last = DB::val('SELECT MAX(punch_time) FROM attendance_logs WHERE device_id = ?', [$deviceId]);
+        if (!$last) {
+            return '2000-01-01 00:00:00';
+        }
+        // A wrong terminal clock can leave punches "in the future": never skip today's punches because of them.
+        return date('Y-m-d H:i:s', min(strtotime((string) $last), time()) - 2 * 86400);
+    }
+
+    private static function saved(array $device, ?array $info, ?string $error): void
+    {
+        $set = ['last_pull_at' => now(), 'last_error' => $error === null ? null : mb_substr($error, 0, 250)];
+        if ($info !== null) {
+            $set += [
+                'last_seen_at' => now(),
+                'last_ip' => mb_substr((string) $device['ip_address'], 0, 45),
+                'firmware' => mb_substr((string) ($info['firmware'] ?? ''), 0, 80) ?: null,
+                'push_version' => isset($info['transport']) ? strtoupper((string) $info['transport']) . ' 4370' : null,
+                'user_count' => $info['users'] ?? null,
+                'fp_count' => $info['fingers'] ?? null,
+                'log_count' => $info['records'] ?? null,
+            ];
+            // Terminals added by IP get a temporary serial number until the real one is read.
+            $serial = (string) ($info['serial'] ?? '');
+            if (str_starts_with((string) $device['serial_number'], 'IP-') && preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $serial)
+                && !DB::val('SELECT id FROM devices WHERE serial_number = ?', [$serial])) {
+                $set['serial_number'] = $serial;
+            }
+        }
+        DB::update('devices', $set, 'id = ?', [$device['id']]);
+    }
+}

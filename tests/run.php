@@ -51,6 +51,9 @@ use App\Services\Mailer;
 use App\Services\Notifier;
 use App\Services\Team;
 use App\Services\SmtpClient;
+use App\Services\DevicePull;
+use App\Services\DeviceService;
+use App\Services\ZkClient;
 
 // ---------------------------------------------------------------- fresh database
 Installer::createSchema();
@@ -874,6 +877,205 @@ test('terminal: enrolled fingerprint is stored and copied to the other terminals
     assert_eq('QUJDREVGR0g=', DB::val('SELECT template FROM fingerprint_templates WHERE employee_id = ? AND finger_index = 6', [$emp]));
     assert_true(str_starts_with((string) DB::val('SELECT command FROM device_commands WHERE device_id = ? ORDER BY id DESC LIMIT 1', [$other]), "DATA UPDATE FINGERTMP PIN=1\tFID=6"));
 });
+
+// ================================================================= ZKTeco terminals by IP address (port 4370, "pull")
+test('ZK protocol: checksum, Comm Key scrambling and clock encoding match the reference implementation', function () {
+    $sum = ZkClient::checksum(pack('v4', ZkClient::CMD_CONNECT, 0, 0, 65534));
+    assert_eq('e80317fc00000000', bin2hex(pack('v4', ZkClient::CMD_CONNECT, $sum, 0, 0)));
+    assert_eq('297f3265', bin2hex(ZkClient::commKey(123456, 40000)));
+    assert_eq('617d327d', bin2hex(ZkClient::commKey(0, 1234)));
+    assert_eq(865155310, ZkClient::encodeTime('2026-12-01 08:55:10'));
+    assert_eq('2026-12-01 08:55:10', ZkClient::decodeTime(865155310));
+    assert_eq(null, ZkClient::decodeTime(ZkClient::encodeTime('2026-02-30 08:00:00')));
+});
+
+$zkDir = sys_get_temp_dir() . '/sama-zk-' . getmypid();
+@mkdir($zkDir);
+$zkTz = date_default_timezone_get();
+$fake = start_fake_zk("$zkDir/k14.json", ['serial' => 'K14ALEX01', 'name' => 'K14', 'timezone' => $zkTz,
+    'users' => [
+        ['uid' => 1, 'user_id' => '1', 'name' => 'T One', 'privilege' => 0, 'password' => '', 'card' => 0, 'group' => '1'],
+        ['uid' => 2, 'user_id' => '9001', 'name' => 'Boss', 'privilege' => 14, 'password' => '123', 'card' => 0, 'group' => '1'],
+    ],
+    'attendance' => [
+        ['pin' => '1', 'time' => '2025-04-01 08:57:00', 'state' => 0, 'verify' => 1],
+        ['pin' => '1', 'time' => '2025-04-01 17:05:00', 'state' => 1, 'verify' => 1],
+        ['pin' => '555', 'time' => '2025-04-01 09:10:00', 'state' => 0, 'verify' => 15],
+    ]]);
+
+test('ZK client: reads users and punches over TCP and UDP in every record format', function () use ($fake) {
+    $expected = [['1', '2025-04-01 08:57:00', 0, 1], ['1', '2025-04-01 17:05:00', 1, 1], ['555', '2025-04-01 09:10:00', 0, 15]];
+    foreach (['tcp', 'udp'] as $t) {
+        foreach ([40, 16, 8] as $size) {
+            fake_zk_state($fake, static fn ($s) => ['att_size' => $size] + $s);
+            $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 3))->connect();
+            assert_eq($t, $zk->transport());
+            assert_eq(['1', '9001'], array_column($zk->users(), 'user_id'));
+            $rows = array_map(static fn ($a) => [$a['pin'], $a['time'], $a['state'], $a['verify']], $zk->attendance());
+            assert_eq($expected, $rows, "$t, $size-byte records");
+            $zk->disconnect();
+        }
+    }
+    // A big table comes in several blocks (and many UDP packets).
+    $big = fake_zk_state($fake);
+    fake_zk_state($fake, static function ($s) {
+        for ($i = 0; $i < 700; $i++) {
+            $s['attendance'][] = ['pin' => (string) (2000 + $i), 'time' => '2025-03-01 08:00:00', 'state' => 0, 'verify' => 1];
+        }
+        return ['att_size' => 40] + $s;
+    });
+    foreach (['udp', 'tcp'] as $t) {
+        $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 3))->connect();
+        assert_eq(703, count($zk->attendance()), $t);
+        $zk->disconnect();
+    }
+    fake_zk_state($fake, static fn ($s) => ['attendance' => $big['attendance'], 'att_size' => 40] + $s);
+    assert_eq(0, fake_zk_state($fake)['bad_checksums']);
+});
+
+test('ZK client: Comm Key is checked; old UDP-only firmware without buffered reads still works', function () use ($zkDir) {
+    $old = start_fake_zk("$zkDir/tx628.json", ['serial' => 'TX628CAI1', 'comm_key' => 4321, 'tcp' => false, 'legacy' => true,
+        'att_size' => 8, 'user_size' => 28,
+        'users' => [['uid' => 5, 'user_id' => '1', 'name' => 'Test', 'privilege' => 0, 'password' => '', 'card' => 0, 'group' => 1]],
+        'attendance' => [['pin' => '1', 'time' => '2025-04-02 08:30:00', 'state' => 0, 'verify' => 1]]]);
+    try {
+        assert_throws(fn () => (new ZkClient('127.0.0.1', $old['port'], 1111, 'udp', 2))->connect(), RuntimeException::class, 'Comm Key');
+        $zk = (new ZkClient('127.0.0.1', $old['port'], 4321, 'auto', 2))->connect();
+        assert_eq('udp', $zk->transport());   // no TCP on this terminal → UDP
+        assert_eq([['1', '2025-04-02 08:30:00']], array_map(static fn ($a) => [$a['pin'], $a['time']], $zk->attendance()));
+        // 28-byte user records: 8-byte names, numeric PINs only
+        $zk->setUser('1', 'Test One Long', '777');
+        $zk->setUser('42', 'New Guy');
+        assert_throws(fn () => $zk->setUser('A7', 'Letters'), RuntimeException::class, 'numeric');
+        $zk->disconnect();
+        $users = array_map(static fn ($u) => [$u['uid'], (string) $u['user_id'], $u['name'], $u['card']], fake_zk_state($old)['users']);
+        assert_eq([[5, '1', 'Test One', 777], [6, '42', 'New Guy', 0]], $users);
+        assert_eq(0, fake_zk_state($old)['bad_checksums']);
+    } finally {
+        stop_server($old);
+    }
+});
+
+test('pull terminal: queued employees uploaded, punches downloaded once, clock fixed, real serial read', function () use ($fake, $emp) {
+    fake_zk_state($fake, static fn ($s) => ['clock_offset' => -3600] + $s);
+    DB::update('employees', ['card_number' => '12345'], 'id = ?', [$emp]);
+    $id = DB::insert('devices', ['serial_number' => 'IP-127-0-0-1', 'name' => 'Alexandria K14', 'mode' => 'pull',
+        'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => 0, 'approved' => 1]);
+    DB::insert('fingerprint_templates', ['employee_id' => $emp, 'finger_index' => 3, 'template' => 'QUJD', 'size' => 4, 'updated_at' => now()]);
+    $n = DeviceService::syncAll($id);
+    assert_true($n >= 2);
+    assert_eq($n, (int) DB::val('SELECT COUNT(*) FROM device_commands WHERE device_id = ?', [$id]));   // users only: templates are for push terminals
+    $r = DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id]));
+    assert_eq([3, 3, $n, 0], [$r['read'], $r['new'], $r['done'], $r['failed']]);
+    assert_true($r['clock'] !== null, 'clock should be fixed');
+    $s = fake_zk_state($fake);
+    assert_true(abs($s['clock_offset']) < 5, 'clock offset ' . $s['clock_offset']);
+    $users = array_column($s['users'], null, 'user_id');
+    assert_eq([full_name(DB::one('SELECT * FROM employees WHERE id = ?', [$emp])), 12345], [$users['1']['name'], $users['1']['card']]);
+    assert_eq([14, '123'], [$users['9001']['privilege'], $users['9001']['password']]);   // a terminal-only admin is left alone
+    $d = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+    assert_eq(['K14ALEX01', null, '3'], [$d['serial_number'], $d['last_error'], (string) $d['log_count']]);
+    assert_true(DeviceService::isOnline($d['last_seen_at'], 'pull'));
+    assert_eq(2, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ? AND employee_id = ?', [$id, $emp]));
+    assert_eq('face', DB::val("SELECT verify_mode FROM attendance_logs WHERE device_id = ? AND device_pin = '555' AND employee_id IS NULL", [$id]));
+    $again = DevicePull::run($d);
+    assert_eq([3, 0, 0], [$again['read'], $again['new'], $again['done']]);
+});
+
+test('pull terminal: an employee who leaves is removed at the next download; old punches only on re-download', function () use ($fake, $emp) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    $e = DB::one('SELECT * FROM employees WHERE id = ?', [$emp]);
+    DeviceService::syncEmployee(['status' => 'inactive'] + $e);
+    DeviceService::queue((int) $d['id'], "DATA UPDATE FINGERTMP PIN=1\tFID=6\tSize=4\tValid=1\tTMP=QUJD");
+    $r = DevicePull::run($d);
+    assert_eq([1, 1], [$r['done'], $r['failed']]);
+    assert_eq('-1002', DB::val("SELECT return_code FROM device_commands WHERE device_id = ? AND command LIKE 'DATA UPDATE FINGERTMP%'", [$d['id']]));
+    $pins = static fn () => array_map('strval', array_column(fake_zk_state($fake)['users'], 'user_id'));
+    assert_true(!in_array('1', $pins(), true) && in_array('9001', $pins(), true));
+    DeviceService::syncEmployee($e);
+    DevicePull::run($d);
+    assert_true(in_array('1', $pins(), true));
+
+    fake_zk_state($fake, static function ($s) {
+        $s['attendance'][] = ['pin' => '1', 'time' => '2025-03-20 08:00:00', 'state' => 0, 'verify' => 1];
+        return $s;
+    });
+    assert_eq(0, DevicePull::run($d)['new']);   // much older than the newest stored punch
+    DeviceService::queue((int) $d['id'], "DATA QUERY ATTLOG StartTime=2025-03-01 00:00:00\tEndTime=2025-04-30 23:59:59");
+    assert_eq(1, DevicePull::run($d)['new']);
+});
+
+test('pull terminal: an unreachable terminal records the error and keeps its commands queued', function () {
+    $id = DB::insert('devices', ['serial_number' => 'IP-DEAD', 'name' => 'Assiut', 'mode' => 'pull', 'ip_address' => '127.0.0.1',
+        'port' => free_port(), 'transport' => 'tcp', 'approved' => 1]);
+    DeviceService::queue($id, "DATA UPDATE USERINFO PIN=1\tName=X");
+    assert_throws(fn () => DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id])), RuntimeException::class);
+    $d = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+    assert_true($d['last_error'] !== null && $d['last_pull_at'] !== null && $d['last_seen_at'] === null);
+    assert_true(!DeviceService::isOnline($d['last_seen_at'], 'pull'));
+    assert_eq('pending', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$id]));
+    DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+});
+
+test('scripts/pull-devices.php downloads from every IP terminal', function () use ($fake) {
+    fake_zk_state($fake, static function ($s) {
+        $s['attendance'][] = ['pin' => '1', 'time' => '2025-04-02 08:45:00', 'state' => 0, 'verify' => 1];
+        return $s;
+    });
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/pull-devices.php') . ' 2>&1', $out, $rc);
+    $text = implode("\n", $out);
+    assert_eq(0, $rc, $text);
+    assert_true(str_contains($text, 'Alexandria K14 (127.0.0.1): 1 new punches'), $text);
+});
+
+test('web: add a terminal by IP address, test the connection and download from the page', function () use ($base, $fake) {
+    DB::insert('users', ['username' => 'zk.hr', 'password_hash' => password_hash('zkhr1234', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $hr = web_login($base, 'zk.hr', 'zkhr1234');
+    [, $page] = http('GET', "$base/devices", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'By IP address (pull)') && str_contains($page, 'IP 127.0.0.1:' . $fake['port']));
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    fake_zk_state($fake, static fn ($s) => ['serial' => 'TX628ASY1'] + $s);
+    $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => '0', 'transport' => 'udp'];
+    [$code] = http('POST', "$base/devices", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $d = DB::one("SELECT * FROM devices WHERE name = 'Assiut TX628'");
+    assert_eq(['pull', 'TX628ASY1', 'udp'], [$d['mode'], $d['serial_number'], $d['transport']]);
+    [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'Terminal added.') && str_contains($show, 'new punches downloaded'), 'flash after adding');
+    [$code] = http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'Connected over UDP') && str_contains($show, 'serial TX628ASY1'), 'test connection flash');
+    $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => 'bad ip!', 'port' => '4370'];
+    http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq('127.0.0.1', DB::val('SELECT ip_address FROM devices WHERE id = ?', [$d['id']]));
+});
+
+test('zk-bridge.php forwards a LAN terminal to an online server like a push terminal', function () use ($base, $zkDir, $nightEmp) {
+    $br = start_fake_zk("$zkDir/bridge.json", ['serial' => 'TX628CAI2', 'tcp' => false, 'users' => [],
+        'attendance' => [['pin' => '2', 'time' => '2025-04-03 07:58:00', 'state' => 0, 'verify' => 1]]]);
+    $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-bridge.php')
+        . " --server=$base --device=127.0.0.1 --port={$br['port']} --state=" . escapeshellarg("$zkDir/bridge-state.json") . ' 2>&1';
+    try {
+        exec($cmd, $out);
+        assert_true(str_contains(implode("\n", $out), 'TX628CAI2 is waiting for approval'), implode("\n", $out));
+        $dev = DB::one("SELECT * FROM devices WHERE serial_number = 'TX628CAI2'");
+        assert_eq(0, (int) $dev['approved']);
+        DB::update('devices', ['approved' => 1], 'id = ?', [$dev['id']]);
+        DeviceService::queue((int) $dev['id'], DeviceService::userCommand(DB::one('SELECT * FROM employees WHERE id = ?', [$nightEmp])));
+        $out = [];
+        exec($cmd, $out);
+        assert_true(str_contains(implode("\n", $out), 'TX628CAI2: 1 punches sent, 1 commands run'), implode("\n", $out));
+        assert_eq($nightEmp, (int) DB::val("SELECT employee_id FROM attendance_logs WHERE device_id = ? AND punch_time = '2025-04-03 07:58:00'", [$dev['id']]));
+        assert_eq(['2'], array_map('strval', array_column(fake_zk_state($br)['users'], 'user_id')));
+        assert_eq('done', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$dev['id']]));
+    } finally {
+        stop_server($br);
+    }
+});
+stop_server($fake);
+array_map('unlink', glob("$zkDir/*") ?: []);
+@rmdir($zkDir);
 
 test('web: pages require login and POST requires a CSRF token', function () use ($base) {
     [$code, , $headers] = http('GET', "$base/employees");

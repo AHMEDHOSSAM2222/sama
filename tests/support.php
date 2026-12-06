@@ -202,6 +202,35 @@ function start_fake_smtp(string $outFile, string $mechanisms): array
     return ['proc' => $proc, 'port' => $port];
 }
 
+/** Starts scripts/fake-zk-device.php (a ZKTeco terminal on port 4370 protocol) with the given memory. */
+function start_fake_zk(string $stateFile, array $state): array
+{
+    file_put_contents($stateFile, json_encode($state));
+    $port = free_port();
+    $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    $proc = proc_open([PHP_BINARY, dirname(__DIR__) . '/scripts/fake-zk-device.php', "--port=$port", "--state=$stateFile"], [1 => ['file', $null, 'w'], 2 => ['file', $null, 'w']], $pipes);
+    for ($i = 0; $i < 50; $i++) {
+        try {
+            (new App\Services\ZkClient('127.0.0.1', $port, (int) ($state['comm_key'] ?? 0), 'udp', 0.2))->connect()->disconnect();
+            break;
+        } catch (RuntimeException) {
+            usleep(100000);
+        }
+    }
+    return ['proc' => $proc, 'port' => $port, 'state' => $stateFile];
+}
+
+/** Reads / changes the fake terminal's memory (it re-reads the file before every command). */
+function fake_zk_state(array $fake, ?callable $change = null): array
+{
+    $s = json_decode((string) file_get_contents($fake['state']), true);
+    if ($change) {
+        $s = $change($s);
+        file_put_contents($fake['state'], json_encode($s));
+    }
+    return $s;
+}
+
 function stop_server(array $server): void
 {
     proc_terminate($server['proc']);

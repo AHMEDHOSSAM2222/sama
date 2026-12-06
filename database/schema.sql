@@ -139,13 +139,21 @@ CREATE TABLE IF NOT EXISTS webauthn_credentials (
   CONSTRAINT fk_cred_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Fingerprint terminals (ZKTeco and compatible devices using the ADMS / iclock push protocol)
+-- Fingerprint terminals (ZKTeco and compatible). mode 'push': the terminal sends punches over HTTP (ADMS / iclock);
+-- mode 'pull': the server connects to the terminal's IP (port 4370, standalone SDK protocol) and downloads them.
 CREATE TABLE IF NOT EXISTS devices (
   id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   serial_number VARCHAR(64)  NOT NULL UNIQUE,
   name          VARCHAR(120) NOT NULL,
   location      VARCHAR(120) NULL,
   branch_id     INT UNSIGNED NULL,
+  mode          ENUM('push','pull') NOT NULL DEFAULT 'push',
+  ip_address    VARCHAR(255) NULL,
+  port          INT UNSIGNED NULL,
+  comm_key      INT UNSIGNED NULL,
+  transport     ENUM('auto','tcp','udp') NOT NULL DEFAULT 'auto',
+  last_pull_at  DATETIME NULL,
+  last_error    VARCHAR(255) NULL,
   approved      TINYINT(1)   NOT NULL DEFAULT 0,
   last_seen_at  DATETIME NULL,
   last_ip       VARCHAR(45)  NULL,

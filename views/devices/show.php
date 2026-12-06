@@ -1,8 +1,9 @@
-<?php use App\Services\DeviceService; $online = DeviceService::isOnline($device['last_seen_at']); ?>
+<?php use App\Services\DeviceService; $pull = $device['mode'] === 'pull'; $online = DeviceService::isOnline($device['last_seen_at'], $device['mode']); ?>
 <div class="toolbar">
   <a class="btn btn-ghost" href="<?= e(url('/devices')) ?>">← <?= e(__('Fingerprint terminals')) ?></a>
   <?php if (!$device['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
   <?php else: ?><span class="badge <?= $online ? 'badge-online' : 'badge-offline' ?>"><span class="dot"></span> <?= e(__($online ? 'Online' : 'Offline')) ?></span><?php endif; ?>
+  <span class="badge"><?= e($pull ? __('By IP address (pull)') : __('Cloud server (push)')) ?></span>
   <span class="spacer"></span>
   <?php if (!$device['approved']): ?>
     <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-primary"><?= e(__('Approve')) ?></button></form>
@@ -13,7 +14,7 @@
 <div class="grid grid-sidebar">
   <div class="stack">
     <div class="card">
-      <div class="card-header"><h2><?= e(__('Command queue')) ?></h2>
+      <div class="card-header"><h2><?= e(__('Command queue')) ?></h2><?php if ($pull): ?><small class="muted"><?= e(__('sent at the next download')) ?></small><?php endif; ?>
         <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>"><?= csrf_field() ?><input type="hidden" name="action" value="clear_pending"><button class="btn btn-sm"><?= e(__('Clear pending')) ?></button></form></div>
       <div class="table-wrap"><table class="table-compact">
         <thead><tr><th>#</th><th><?= e(__('Command')) ?></th><th><?= e(__('Status')) ?></th><th><?= e(__('Created')) ?></th></tr></thead>
@@ -22,7 +23,7 @@
         <?php foreach ($commands as $c): ?>
           <tr><td class="num"><?= (int) $c['id'] ?></td>
             <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= e(mb_substr($c['command'], 0, 300)) ?>"><?= e(mb_substr(str_replace("\t", ' ', $c['command']), 0, 90)) ?></td>
-            <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e($c['return_code']) . ')</small>' : '' ?></td>
+            <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e($c['return_code'] === '-1002' ? __('not possible by IP') : $c['return_code']) . ')</small>' : '' ?></td>
             <td><small><?= e($c['created_at']) ?></small></td></tr>
         <?php endforeach; ?>
         </tbody>
@@ -51,12 +52,21 @@
         <div class="field"><label><?= e(__('Name')) ?></label><input type="text" name="name" value="<?= e($device['name']) ?>" required></div>
         <div class="field"><label><?= e(__('Location')) ?></label><input type="text" name="location" value="<?= e($device['location']) ?>"></div>
         <?php if ($branches): ?><div class="field"><label><?= e(__('Branch')) ?></label><select name="branch_id"><option value="">—</option><?= branch_options($branches, $device['branch_id'] ?? '') ?></select></div><?php endif; ?>
+        <div class="field"><label><?= e(__('How does it connect?')) ?></label>
+          <select name="mode" data-switch="mode">
+            <option value="push"<?= $pull ? '' : ' selected' ?>><?= e(__('Cloud server (push)')) ?></option>
+            <option value="pull"<?= $pull ? ' selected' : '' ?>><?= e(__('By IP address (pull)')) ?></option>
+          </select></div>
+        <?= render('devices/connection', ['device' => $device]) ?>
+        <?php if ($pull && $device['last_error']): ?>
+          <div class="alert alert-error" style="margin:0"><?= e(__('Last try :time failed: :e', [':time' => $device['last_pull_at'], ':e' => $device['last_error']])) ?></div>
+        <?php endif; ?>
         <dl class="dl">
           <dt><?= e(__('Serial number')) ?></dt><dd class="mono"><?= e($device['serial_number']) ?></dd>
           <dt><?= e(__('Firmware')) ?></dt><dd><?= e($device['firmware'] ?? '—') ?></dd>
-          <dt><?= e(__('Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
-          <dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd>
-          <dt><?= e(__('Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
+          <dt><?= e(__($pull ? 'Protocol' : 'Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
+          <?php if (!$pull): ?><dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd><?php endif; ?>
+          <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
           <dt><?= e(__('Users / fingerprints / logs')) ?></dt><dd><?= e($device['user_count'] ?? '—') ?> / <?= e($device['fp_count'] ?? '—') ?> / <?= e($device['log_count'] ?? '—') ?></dd>
         </dl>
         <button class="btn btn-primary"><?= e(__('Save')) ?></button>
@@ -67,10 +77,16 @@
       <div class="card-header"><h2><?= e(__('Actions')) ?></h2></div>
       <div class="card-body stack" style="gap:8px">
         <?php $cmd = static fn (string $action, string $label, string $confirm = '') => '<form method="post" action="' . e(url('/devices/' . $device['id'] . '/command')) . '"' . ($confirm ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="' . $action . '"><button class="btn" style="width:100%">' . e($label) . '</button></form>'; ?>
-        <?= $cmd('sync', __('Upload all employees & fingerprints')) ?>
+        <?php if ($pull): ?>
+          <?= $cmd('test', __('Test connection')) ?>
+          <?= $cmd('download', __('Download punches now')) ?>
+          <?= $cmd('sync', __('Upload all employees')) ?>
+        <?php else: ?>
+          <?= $cmd('sync', __('Upload all employees & fingerprints')) ?>
+        <?php endif; ?>
         <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>" class="row"><?= csrf_field() ?><input type="hidden" name="action" value="pull">
           <input type="date" name="from" value="<?= e(add_days(today(), -30)) ?>" style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
-        <?= $cmd('info', __('Refresh device info')) ?>
+        <?php if (!$pull): ?><?= $cmd('info', __('Refresh device info')) ?><?php endif; ?>
         <?= $cmd('reboot', __('Reboot terminal'), __('Reboot the terminal now?')) ?>
         <?= $cmd('clear_log', __('Clear punches stored on terminal'), __('Delete all punches stored in the terminal memory? Make sure they were uploaded first.')) ?>
       </div>
