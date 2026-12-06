@@ -629,6 +629,24 @@ test('companies: the import reads a "Company / bank" column and puts new branche
     assert_eq(DB::val("SELECT id FROM companies WHERE name = 'Import Services'"), DB::val("SELECT company_id FROM employees WHERE code = 'CO-5'"));
 });
 
+test('import: compound Arabic first names stay whole; a bank\'s name (CIB, QNB, "… Bank") makes a bank', function () {
+    assert_eq(['منة الله', 'خالد حسن'], Importer::splitName('منة الله خالد حسن'));
+    assert_eq(['عبد الله', 'مدحت راغب'], Importer::splitName('عبد الله  مدحت راغب'));
+    assert_eq(['أبو بكر', 'سامي'], Importer::splitName('أبو بكر سامي'));
+    assert_eq(['نور الدين', 'علي'], Importer::splitName('نور الدين علي'));
+    assert_eq(['محمد', 'عبد الرحمن سليم'], Importer::splitName('محمد عبد الرحمن سليم'));
+    assert_eq(['Ahmed', 'Samir Fouad'], Importer::splitName('Ahmed Samir Fouad'));
+    assert_eq(['عبد الله', ''], Importer::splitName('عبد الله'));
+    assert_eq(['Mona', ''], Importer::splitName('Mona'));
+    assert_true(Importer::looksLikeBank('CIB') && Importer::looksLikeBank('QNB Alahli') && Importer::looksLikeBank('بنك مصر') && !Importer::looksLikeBank('Vodafone'));
+
+    $r = Importer::employees([['كود الموظف', 'الاسم', 'البنك'], ['CN-1', 'عبد الله مدحت راغب', ''], ['CN-2', 'منة الله خالد', '']]);
+    assert_eq(2, $r['created']);
+    assert_eq(['عبد الله', 'مدحت راغب'], array_values(DB::one("SELECT first_name, last_name FROM employees WHERE code = 'CN-1'")));
+    Importer::employees([['Code', 'Name', 'Company'], ['CN-3', 'Kind Test', 'Kind Services'], ['CN-4', 'Kind Test', 'QNB Kind']]);
+    assert_eq(['company', 'bank'], [DB::val("SELECT kind FROM companies WHERE name = 'Kind Services'"), DB::val("SELECT kind FROM companies WHERE name = 'QNB Kind'")]);
+});
+
 test('migration is safe to run again', function () {
     Installer::migrate();
     Installer::migrate();

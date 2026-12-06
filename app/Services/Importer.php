@@ -58,6 +58,7 @@ final class Importer
         }
         // Names are matched loosely (norm(): case, spaces, Arabic letter forms), so "CIB" or "cib " in the sheet finds the
         // bank saved as "cib" instead of adding a second one.
+        // A new company is a bank when its name says so (CIB, QNB, "… Bank", "بنك …"); HR can change it on the Companies page.
         $departments = [];
         foreach (DB::all('SELECT id, name FROM departments') as $d) {
             $departments[self::norm($d['name'])] ??= (int) $d['id'];
@@ -109,9 +110,9 @@ final class Importer
                     $data['first_name'] = mb_substr($get('first_name'), 0, 80);
                     $data['last_name'] = mb_substr($get('last_name'), 0, 80);
                 } elseif ($get('name') !== '') {
-                    $parts = preg_split('/\s+/u', $get('name'), 2);
-                    $data['first_name'] = mb_substr($parts[0], 0, 80);
-                    $data['last_name'] = mb_substr($parts[1] ?? '', 0, 80);
+                    [$first, $last] = self::splitName($get('name'));
+                    $data['first_name'] = mb_substr($first, 0, 80);
+                    $data['last_name'] = mb_substr($last, 0, 80);
                 }
                 foreach (['email', 'phone', 'national_id', 'job_title', 'card_number'] as $f) {
                     if ($get($f) !== '') {
@@ -126,7 +127,7 @@ final class Importer
                 $companyId = null;
                 if ($get('company') !== '') { // a new company / bank name creates it, like departments
                     $company = mb_substr($get('company'), 0, 120);
-                    $companies[self::norm($company)] ??= self::findOrInsert('companies', ['name' => $company], ['kind' => preg_match('/bank|banque|بنك|مصرف/iu', $company) ? 'bank' : 'company']);
+                    $companies[self::norm($company)] ??= self::findOrInsert('companies', ['name' => $company], ['kind' => self::looksLikeBank($company) ? 'bank' : 'company']);
                     $companyId = (int) $companies[self::norm($company)];
                     $data['company_id'] = $companyId;
                 }
@@ -368,6 +369,29 @@ final class Importer
     }
 
     /** Lower-case, single spaces, Arabic letter variants and harakat unified, so "الاسم الاول" matches "الاسم الأوَّل". */
+    /**
+     * A full name as [first name, the rest], keeping compound Arabic first names whole:
+     * "منة الله خالد حسن" → ["منة الله", "خالد حسن"], "عبد الله مدحت" → ["عبد الله", "مدحت"], "أبو بكر سامي" → ["أبو بكر", "سامي"].
+     *
+     * @return array{0:string,1:string}
+     */
+    public static function splitName(string $name): array
+    {
+        $words = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [''];
+        $compound = count($words) > 1 && (
+            in_array(self::norm($words[0]), ['عبد', 'ابو'], true)
+            || in_array(self::norm($words[1]), ['الله', 'الدين', 'الرحمن', 'الاسلام'], true)
+        );
+        $take = $compound ? 2 : 1;
+        return [implode(' ', array_slice($words, 0, $take)), implode(' ', array_slice($words, $take))];
+    }
+
+    /** "CIB", "QNB", "Banque Misr", "Alex Bank", "بنك مصر", "مصرف أبوظبي الإسلامي" */
+    public static function looksLikeBank(string $name): bool
+    {
+        return (bool) preg_match('/bank|banque|بنك|مصرف|\b(cib|qnb|nbe|hsbc|aaib|adib|saib|nbk|fab|nbd|bdc|ebe)\b/iu', $name);
+    }
+
     public static function norm(string $s): string
     {
         $s = preg_replace('/[\x{064B}-\x{065F}\x{0670}]/u', '', self::clean($s)) ?? $s;
