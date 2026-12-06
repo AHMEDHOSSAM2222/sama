@@ -162,7 +162,7 @@ final class SetupController
         back('/branches');
     }
 
-    /** Teams inside a bank or company (e.g. CIB "Active"), each with its own team leader. */
+    /** Teams inside a bank or company (e.g. CIB "Active"), each with its own team leader and head of collection. */
     public function teams(): void
     {
         Auth::requirePermission('organization');
@@ -172,10 +172,12 @@ final class SetupController
             'teams' => DB::all( // each team, then the teams inside it; a team's count includes the teams inside it
                 "SELECT t.*, c.name AS company, c.kind, p.name AS parent, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
                         CONCAT(pl.first_name, ' ', pl.last_name) AS parent_leader_name,
+                        CONCAT(h.first_name, ' ', h.last_name) AS head_name, CONCAT(ph.first_name, ' ', ph.last_name) AS parent_head_name,
                         (SELECT COUNT(*) FROM teams s WHERE s.parent_id = t.id) AS inside,
                         (SELECT COUNT(*) FROM employees e WHERE (e.team_id = t.id OR e.team_id IN (SELECT id FROM teams s WHERE s.parent_id = t.id)) AND e.status = 'active') AS employees
                    FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN employees l ON l.id = t.team_leader_id
-                   LEFT JOIN teams p ON p.id = t.parent_id LEFT JOIN employees pl ON pl.id = p.team_leader_id"
+                   LEFT JOIN teams p ON p.id = t.parent_id LEFT JOIN employees pl ON pl.id = p.team_leader_id
+                   LEFT JOIN employees h ON h.id = t.head_id LEFT JOIN employees ph ON ph.id = p.head_id"
                 . match (true) { $company === 'none' => ' WHERE t.company_id IS NULL', (bool) $company => ' WHERE t.company_id = ' . (int) $company, default => '' }
                 . ' ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name'
             ),
@@ -218,12 +220,13 @@ final class SetupController
             flash('error', __('This company already has a team with this name.'));
             redirect($back);
         }
-        $leader = input_int('team_leader_id');
+        $employee = static fn (?int $id) => $id && DB::val('SELECT id FROM employees WHERE id = ?', [$id]) ? $id : null;
         $data = [
             'company_id' => $company,
             'parent_id' => $parent ? (int) $parent['id'] : null,
             'name' => $name,
-            'team_leader_id' => $leader && DB::val('SELECT id FROM employees WHERE id = ?', [$leader]) ? $leader : null,
+            'team_leader_id' => $employee(input_int('team_leader_id')),
+            'head_id' => $employee(input_int('head_id')),
         ];
         DB::tx(static function () use ($id, $data): void {
             if (!$id) {

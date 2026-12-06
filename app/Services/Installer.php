@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 10;
+    public const SCHEMA_VERSION = 11;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -169,6 +169,11 @@ final class Installer
             if (self::addColumn('payslips', 'daily_rate', 'DECIMAL(12,4) NOT NULL DEFAULT 0 AFTER base_salary')) {
                 DB::run('UPDATE payslips SET daily_rate = base_salary / ?', [max(1, Settings::float('day_divisor'))]);
             }
+        }
+        if ($version < 11) { // a head of collection on each team approves after the team leader, before HR
+            self::addColumn('teams', 'head_id', 'INT UNSIGNED NULL AFTER team_leader_id');
+            self::addForeignKey('teams', 'fk_team_head', 'head_id', 'employees(id) ON DELETE SET NULL');
+            DB::pdo()->exec("ALTER TABLE approval_steps MODIFY role ENUM('team_leader','head','manager','hr') NOT NULL");
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

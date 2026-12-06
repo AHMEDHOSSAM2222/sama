@@ -30,8 +30,9 @@ final class Settings
         'auto_sync_devices'      => '1',    // push employee changes to terminals automatically
         'sync_fingerprints'      => '1',    // copy fingerprints enrolled on one terminal to the others
         'device_use_punch_state' => '0',    // trust the in/out key pressed on the terminal
-        // Approval chain for leaves, permissions and missions: team leader → administrative manager → HR
+        // Approval chain for leaves, permissions and missions: team leader → head of collection (else administrative manager) → HR
         'approval_team_leader'   => '1',
+        'approval_head'          => '1',    // head of collection (set on each team)
         'approval_manager'       => '1',
         'approval_hr'            => '1',
         'admin_manager_id'       => '',     // company-wide administrative manager (employee id) when a department has none

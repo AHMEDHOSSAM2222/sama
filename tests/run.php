@@ -1470,6 +1470,83 @@ test('web: HR puts a team inside a team; it takes the outer team\'s bank and mov
     assert_true(str_contains($page, 'Active Web / PIL Web'), 'the employee page shows the outer team');
 });
 
+test('head of collection: team leader → head of collection → HR; inner teams use the outer head; the head sees the team', function () use ($annual, $userFor, $hrUser) {
+    $bank = DB::insert('companies', ['name' => 'Head Bank', 'kind' => 'bank']);
+    $d = DB::insert('departments', ['name' => 'Head Dept']);
+    $mk = static fn (string $code, array $more = []) => DB::insert('employees', ['code' => $code, 'first_name' => 'Head', 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $d] + $more);
+    $mgr = $mk('HD-MGR');
+    DB::update('departments', ['manager_id' => $mgr], 'id = ?', [$d]); // the administrative manager, replaced by the head for team members
+    $head = $mk('HD-HEAD');
+    $outerLead = $mk('HD-OL');
+    $innerLead = $mk('HD-IL');
+    $outer = DB::insert('teams', ['company_id' => $bank, 'name' => 'Active', 'team_leader_id' => $outerLead, 'head_id' => $head]);
+    $inner = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $outer, 'name' => 'PIL Active', 'team_leader_id' => $innerLead]);
+    $plain = DB::insert('teams', ['company_id' => $bank, 'name' => 'No Head', 'team_leader_id' => $outerLead]);
+    $same = DB::insert('teams', ['company_id' => $bank, 'name' => 'Leader Is Head', 'team_leader_id' => $head, 'head_id' => $head]);
+    foreach ([$outerLead => $outer, $head => $outer, $innerLead => $inner] as $who => $team) {
+        DB::update('employees', ['company_id' => $bank, 'team_id' => $team], 'id = ?', [$who]);
+    }
+    $a = $mk('HD-A', ['company_id' => $bank, 'team_id' => $inner]);
+    $c = $mk('HD-C', ['company_id' => $bank, 'team_id' => $outer]);
+    $z = $mk('HD-Z', ['company_id' => $bank, 'team_id' => $plain]);
+    $s = $mk('HD-S', ['company_id' => $bank, 'team_id' => $same]);
+    $day = 1;
+    $chain = static function (int $emp) use (&$day): array {
+        $id = RequestService::createPermission($emp, sprintf('2025-10-%02d', $day++), '09:00', '10:00', 'late_arrival', null);
+        return array_map(static fn ($st) => $st['role'] . ($st['approver_id'] ? ':' . $st['approver_id'] : ''), Workflow::steps('permission', [$id])[$id]);
+    };
+    assert_eq(["team_leader:$innerLead", "head:$head", 'hr'], $chain($a), 'inner team: its leader, then the outer team\'s head, then HR');
+    assert_eq(["team_leader:$outerLead", "head:$head", 'hr'], $chain($c));
+    assert_eq(["team_leader:$outerLead", "head:$head", 'hr'], $chain($innerLead), 'the inner leader goes up to the outer leader, then the head');
+    assert_eq(["team_leader:$outerLead", "manager:$mgr", 'hr'], $chain($head), 'the head\'s own request: their manager instead');
+    assert_eq(["team_leader:$outerLead", "manager:$mgr", 'hr'], $chain($z), 'a team without a head keeps the administrative manager');
+    assert_eq(["team_leader:$head", 'hr'], $chain($s), 'nobody approves twice');
+    $head2 = $mk('HD-HEAD2');
+    DB::update('teams', ['head_id' => $head2], 'id = ?', [$inner]);
+    assert_eq(["team_leader:$innerLead", "head:$head2", 'hr'], $chain($a), 'an inner team\'s own head wins');
+    DB::update('teams', ['head_id' => null], 'id = ?', [$inner]);
+    Settings::set('approval_head', '0');
+    assert_eq(["team_leader:$innerLead", "manager:$mgr", 'hr'], $chain($a), 'head step turned off: back to the administrative manager');
+    Settings::set('approval_head', '1');
+
+    // a leave goes to the team leader, then the head of collection, then HR, each in turn
+    $leadUser = $userFor($innerLead);
+    $headUser = $userFor($head);
+    $id = LeaveService::create($a, $annual, '2025-11-03', '2025-11-03', 'family');
+    assert_throws(fn () => Workflow::act('leave', $id, $headUser, true), DomainException::class, 'cannot approve'); // not the head's turn yet
+    $before = Workflow::inboxCount($headUser); // the head also leads "Leader Is Head", whose request waits for them
+    assert_eq('pending', Workflow::act('leave', $id, $leadUser, true));
+    assert_eq(['head', $before + 1], [Workflow::current('leave', $id)['role'], Workflow::inboxCount($headUser)]);
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.employee_id = ? AND n.kind = 'approval_needed' AND n.request_id = ?", [$head, $id]), 'the head is notified');
+    assert_eq('pending', Workflow::act('leave', $id, $headUser, true, 'ok'));
+    assert_eq('hr', Workflow::current('leave', $id)['role']);
+    assert_eq('approved', Workflow::act('leave', $id, $hrUser, true));
+    assert_true(str_contains(Workflow::stepLabel(Workflow::steps('leave', [$id])[$id][1]), 'Head of collection — Head HD-HEAD'));
+
+    // the head sees everyone in their teams (and the teams inside them) under My team
+    $set = static function (array $ids): array { sort($ids); return $ids; };
+    assert_eq($set([$a, $c, $outerLead, $innerLead, $s]), $set(Team::memberIds($head)));
+    assert_true(!in_array($z, Team::memberIds($head), true));
+});
+
+test('web: HR chooses a team\'s head of collection; the Teams page shows it, and the inner team shows the outer head', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [, $page] = http('GET', "$base/teams", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'name="head_id"'), 'the team form asks for the head of collection');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $post = static fn (string $path, array $data) => http('POST', $base . $path, http_build_query(['_csrf' => $m[1]] + $data), 'application/x-www-form-urlencoded', [$hr])[0];
+    $bank = DB::insert('companies', ['name' => 'Head Web Bank', 'kind' => 'bank']);
+    $head = DB::insert('employees', ['code' => 'HW-HEAD', 'first_name' => 'Hala', 'last_name' => 'Head', 'hire_date' => '2024-01-01']);
+    assert_eq(302, $post('/teams', ['company_id' => $bank, 'name' => 'Active Head', 'head_id' => $head]));
+    $outer = (int) DB::val("SELECT id FROM teams WHERE name = 'Active Head'");
+    assert_eq($head, (int) DB::val('SELECT head_id FROM teams WHERE id = ?', [$outer]));
+    $post('/teams', ['company_id' => $bank, 'parent_id' => $outer, 'name' => 'PIL Head', 'head_id' => 999999]);
+    assert_eq(null, DB::val("SELECT head_id FROM teams WHERE name = 'PIL Head'"), 'an unknown employee is not saved');
+    [, $page] = http('GET', "$base/teams?company_id=$bank", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '>Head of collection</th>') && str_contains($page, '>Hala Head</a>'), 'the head shows on the team');
+    assert_true(str_contains($page, 'None — Hala Head (head of collection of Active Head) approves'), 'the inner team says who approves');
+});
+
 test('lists in pages: the page number is clamped and the page links keep the filters', function () {
     $_GET = ['q' => 'ahmed', 'company_id' => '2', 'page' => '3'];
     [$rows, $p] = paginate(range(1, 250));

@@ -10,22 +10,24 @@ use App\Core\Settings;
 /**
  * Approval chain for leaves, permissions and missions:
  *   1. the employee's team leader
- *   2. the administrative manager (department manager, or the company-wide one from Settings)
+ *   2. the head of collection of the employee's team; for employees whose team has none (or who are that head),
+ *      the administrative manager (department manager, or the company-wide one from Settings)
  *   3. HR
- * Steps that don't apply (no team leader, approver is the requester, step disabled in Settings) are left out.
+ * Steps that don't apply (no team leader, approver is the requester, step disabled in Settings) are left out,
+ * and nobody approves the same request twice.
  * Each request keeps its own steps, so everyone can see exactly where it is waiting.
  */
 final class Workflow
 {
     public const TABLES = ['leave' => 'leave_requests', 'permission' => 'permission_requests', 'mission' => 'missions'];
-    public const ROLES = ['team_leader' => 'Team leader', 'manager' => 'Administrative manager', 'hr' => 'HR'];
+    public const ROLES = ['team_leader' => 'Team leader', 'head' => 'Head of collection', 'manager' => 'Administrative manager', 'hr' => 'HR'];
 
     /** Creates the approval steps for a new pending request. */
     public static function start(string $type, int $requestId, int $employeeId): void
     {
         self::table($type);
         $emp = DB::one(
-            'SELECT e.id, ' . Team::LEADER . ' AS team_leader_id, d.manager_id FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
+            'SELECT e.id, ' . Team::LEADER . ' AS team_leader_id, ' . Team::HEAD . ' AS head_id, d.manager_id FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
             [$employeeId]
         ); // the employee's own team leader, otherwise their team's (e.g. CIB "Active" or a team inside it), otherwise the department's
         $chain = [];
@@ -33,9 +35,16 @@ final class Workflow
         if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {
             $chain[] = ['team_leader', $teamLeader];
         }
-        $manager = (int) ($emp['manager_id'] ?: Settings::get('admin_manager_id'));
-        if (Settings::bool('approval_manager') && $manager && $manager !== $employeeId && $manager !== $teamLeader) {
-            $chain[] = ['manager', $manager];
+        $head = (int) ($emp['head_id'] ?? 0);
+        if (Settings::bool('approval_head') && $head && $head !== $employeeId) { // the team's head of collection takes the administrative manager's place
+            if ($head !== $teamLeader) {
+                $chain[] = ['head', $head];
+            }
+        } else {
+            $manager = (int) ($emp['manager_id'] ?: Settings::get('admin_manager_id'));
+            if (Settings::bool('approval_manager') && $manager && $manager !== $employeeId && $manager !== $teamLeader) {
+                $chain[] = ['manager', $manager];
+            }
         }
         if (Settings::bool('approval_hr') || !$chain) {
             $chain[] = ['hr', null];

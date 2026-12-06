@@ -5,13 +5,13 @@
     <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no company)')) ?></option>
   </select>
   <?php endif; ?>
-  <span class="hint"><?= e(__('Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first and sees the team under "My team"; the leader of the outer team also sees the teams inside it.')) ?></span>
+  <span class="hint"><?= e(__('Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first, then the head of collection, then HR. Both see the team under "My team"; the leader and head of the outer team also see the teams inside it.')) ?></span>
   <span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="team-dialog" data-action="<?= e(url('/teams')) ?>" data-title="<?= e(__('New team')) ?>" data-values="<?= e(json_encode(['company_id' => is_int($company) ? $company : ''])) ?>"><?= icon('plus') ?> <?= e(__('New team')) ?></button></form>
 <div class="card">
   <?php if (!$teams): ?><div class="empty-state"><?= e(__('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Company / bank')) ?></th><th><?= e(__('Team leader')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
+    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Company / bank')) ?></th><th><?= e(__('Team leader')) ?></th><th><?= e(__('Head of collection')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($teams as $t): $org = ['team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : ['company_id' => 'none']); ?>
       <tr<?= $t['parent_id'] ? ' class="subteam-row"' : '' ?>><td<?= $t['parent_id'] ? ' class="subteam"' : '' ?>>
@@ -22,10 +22,12 @@
         <td><?= $t['company'] ? e($t['company']) . ' <span class="badge ' . ($t['kind'] === 'bank' ? 'badge-info' : 'badge-neutral') . '">' . e(company_kind($t['kind'])) . '</span>' : '<span class="muted">' . e(__('Our own staff')) . '</span>' ?></td>
         <td><?= $t['leader_name'] ? '<a href="' . e(url('/employees/' . $t['team_leader_id'])) . '">' . e($t['leader_name']) . '</a>'
             : '<span class="muted">' . e($t['parent_id'] && $t['parent_leader_name'] ? __('None — :name (team leader of :team) approves', [':name' => $t['parent_leader_name'], ':team' => $t['parent']]) : __('None — the department\'s team leader approves')) . '</span>' ?></td>
+        <td><?= $t['head_name'] ? '<a href="' . e(url('/employees/' . $t['head_id'])) . '">' . e($t['head_name']) . '</a>'
+            : '<span class="muted">' . e($t['parent_id'] && $t['parent_head_name'] ? __('None — :name (head of collection of :team) approves', [':name' => $t['parent_head_name'], ':team' => $t['parent']]) : __('None — the administrative manager approves')) . '</span>' ?></td>
         <td class="right num"><a href="<?= e(url('/employees', $org)) ?>"><?= (int) $t['employees'] ?></a></td>
         <td class="actions">
           <a class="link-btn" href="<?= e(url('/attendance', $t['company_id'] ? ['company_id' => $t['company_id'], 'team_id' => $t['id']] : ['team_id' => $t['id']])) ?>"><?= e(__('Attendance')) ?></a>
-          &nbsp;<button type="button" class="link-btn" data-open="team-dialog" data-title="<?= e(__('Edit team')) ?>" data-action="<?= e(url('/teams/' . $t['id'])) ?>" data-values="<?= e(json_encode(['company_id' => $t['company_id'] ?? '', 'parent_id' => $t['parent_id'] ?? '', 'name' => $t['name'], 'team_leader_id' => $t['team_leader_id'] ?? ''])) ?>"><?= e(__('Edit')) ?></button>
+          &nbsp;<button type="button" class="link-btn" data-open="team-dialog" data-title="<?= e(__('Edit team')) ?>" data-action="<?= e(url('/teams/' . $t['id'])) ?>" data-values="<?= e(json_encode(['company_id' => $t['company_id'] ?? '', 'parent_id' => $t['parent_id'] ?? '', 'name' => $t['name'], 'team_leader_id' => $t['team_leader_id'] ?? '', 'head_id' => $t['head_id'] ?? ''])) ?>"><?= e(__('Edit')) ?></button>
           <?php if (!$t['parent_id']): ?>&nbsp;<button type="button" class="link-btn" data-open="team-dialog" data-title="<?= e(__('New team inside :team', [':team' => $t['name']])) ?>" data-action="<?= e(url('/teams')) ?>" data-values="<?= e(json_encode(['company_id' => $t['company_id'] ?? '', 'parent_id' => $t['id']])) ?>"><?= e(__('Add a team inside')) ?></button><?php endif; ?>
           &nbsp;<form method="post" action="<?= e(url('/teams/' . $t['id'] . '/delete')) ?>" data-confirm="<?= e($t['inside'] ? __('Delete this team? Its employees stay, without a team, and the teams inside it become teams of their own.') : __('Delete this team? Its employees stay, without a team.')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Delete')) ?></button></form>
         </td></tr>
@@ -48,6 +50,8 @@
       <div class="field"><label><?= e(__('Team name')) ?> <span class="hint"><?= e(__('e.g. Active')) ?></span></label><input type="text" name="name" required maxlength="120"></div>
       <div class="field"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('approves the team\'s leaves, permissions and missions first')) ?></span></label>
         <select name="team_leader_id"><option value="">—</option><?php foreach ($employees as $emp): ?><option value="<?= (int) $emp['id'] ?>"><?= e(full_name($emp)) ?> (<?= e($emp['code']) ?>)</option><?php endforeach; ?></select></div>
+      <div class="field"><label><?= e(__('Head of collection')) ?> <span class="hint"><?= e(__('approves after the team leader, before HR')) ?></span></label>
+        <select name="head_id"><option value="">—</option><?php foreach ($employees as $emp): ?><option value="<?= (int) $emp['id'] ?>"><?= e(full_name($emp)) ?> (<?= e($emp['code']) ?>)</option><?php endforeach; ?></select></div>
     </div>
     <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
   </form>

@@ -41,11 +41,13 @@ CREATE TABLE IF NOT EXISTS teams (
   parent_id      INT UNSIGNED NULL,                 -- a team inside another team of the same company (one level)
   name           VARCHAR(120) NOT NULL,
   team_leader_id INT UNSIGNED NULL,                 -- first approver of the team's requests; sees the team under My team
+  head_id        INT UNSIGNED NULL,                 -- head of collection: approves after the team leader, before HR; sees the team too
   created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_team_name (company_id, name),
   CONSTRAINT fk_team_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
   CONSTRAINT fk_team_parent FOREIGN KEY (parent_id) REFERENCES teams(id) ON DELETE SET NULL,
-  CONSTRAINT fk_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id) ON DELETE SET NULL
+  CONSTRAINT fk_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id) ON DELETE SET NULL,
+  CONSTRAINT fk_team_head FOREIGN KEY (head_id) REFERENCES employees(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS departments (
@@ -347,8 +349,8 @@ CREATE TABLE IF NOT EXISTS approval_steps (
   request_id   INT UNSIGNED NOT NULL,
   employee_id  INT UNSIGNED NOT NULL,               -- who made the request
   step_order   TINYINT UNSIGNED NOT NULL,
-  role         ENUM('team_leader','manager','hr') NOT NULL,
-  approver_id  INT UNSIGNED NULL,                   -- employee who must approve (team leader / manager)
+  role         ENUM('team_leader','head','manager','hr') NOT NULL,
+  approver_id  INT UNSIGNED NULL,                   -- employee who must approve (team leader / head of collection / manager)
   status       ENUM('waiting','pending','approved','rejected','skipped') NOT NULL DEFAULT 'waiting',
   acted_by     INT UNSIGNED NULL,
   acted_at     DATETIME NULL,

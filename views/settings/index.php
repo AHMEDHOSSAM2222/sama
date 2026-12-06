@@ -44,7 +44,8 @@
         <div class="card-body stack" style="gap:12px">
           <p class="hint" style="margin:0"><?= e(__('Leaves, permissions and missions are approved in this order. Steps without a person are skipped automatically.')) ?></p>
           <label class="check"><input type="checkbox" name="approval_team_leader" value="1"<?= $chk('approval_team_leader') ?>> <span>1. <?= e(__('Team leader (set on each employee)')) ?></span></label>
-          <label class="check"><input type="checkbox" name="approval_manager" value="1"<?= $chk('approval_manager') ?>> <span>2. <?= e(__('Administrative manager (set on each department)')) ?></span></label>
+          <label class="check"><input type="checkbox" name="approval_head" value="1"<?= $chk('approval_head') ?>> <span>2. <?= e(__('Head of collection (set on each team)')) ?></span></label>
+          <label class="check"><input type="checkbox" name="approval_manager" value="1"<?= $chk('approval_manager') ?>> <span>2. <?= e(__('Administrative manager (set on each department), for employees whose team has no head of collection')) ?></span></label>
           <div class="field"><label><?= e(__('Company-wide administrative manager')) ?> <span class="hint"><?= e(__('used for departments without a manager')) ?></span></label>
             <select name="admin_manager_id"><option value="">—</option><?php foreach ($employees as $emp): ?><option value="<?= (int) $emp['id'] ?>"<?= selected($s['admin_manager_id'], $emp['id']) ?>><?= e(full_name($emp)) ?> (<?= e($emp['code']) ?>)</option><?php endforeach; ?></select></div>
           <label class="check"><input type="checkbox" name="approval_hr" value="1"<?= $chk('approval_hr') ?>> <span>3. <?= e(__('HR (final approval)')) ?></span></label>

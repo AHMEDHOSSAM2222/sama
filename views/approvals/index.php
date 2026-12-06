@@ -17,4 +17,4 @@
   <?php endif; ?>
 </div>
 <?php endif; ?>
-<p class="hint" style="margin-top:14px"><?= e(__('Every request goes: team leader → administrative manager → HR. Steps without a person are skipped. Change this in Settings.')) ?></p>
+<p class="hint" style="margin-top:14px"><?= e(__('Every request goes: team leader → head of collection (or, for a team without one, the administrative manager) → HR. Steps without a person are skipped. Change this in Settings.')) ?></p>

@@ -613,7 +613,7 @@ return [
     'Nothing is waiting for you.' => 'لا يوجد شيء بانتظارك.',
     'Waiting at team leaders and managers' => 'واقفة عند التيم ليدر والمديرين',
     'No requests are waiting at other approvers.' => 'لا توجد طلبات واقفة عند آخرين.',
-    'Every request goes: team leader → administrative manager → HR. Steps without a person are skipped. Change this in Settings.' => 'كل طلب يمر على: التيم ليدر ← المدير الإداري ← الموارد البشرية. المراحل بدون شخص محدد تُتخطى. يمكن تغيير ذلك من الإعدادات.',
+    'Every request goes: team leader → head of collection (or, for a team without one, the administrative manager) → HR. Steps without a person are skipped. Change this in Settings.' => 'كل طلب يمر على: التيم ليدر ← رئيس التحصيل (أو المدير الإداري للتيم اللي ملوش رئيس تحصيل) ← الموارد البشرية. المراحل بدون شخص محدد تُتخطى. يمكن تغيير ذلك من الإعدادات.',
     'Requests waiting for HR' => 'طلبات بانتظار الموارد البشرية',
     ':n waiting in total' => ':n طلب معلّق إجمالاً',
     'Approve immediately (skip the approval chain)' => 'موافقة فورية (بدون دورة الموافقات)',
@@ -977,7 +977,7 @@ return [
     'Team saved.' => 'تم حفظ التيم.',
     'Team\'s or department\'s team leader' => 'التيم ليدر بتاع التيم أو القسم',
     'Teams' => 'التيمات',
-    'Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first and sees the team under "My team"; the leader of the outer team also sees the teams inside it.' => 'تيمات داخل بنك أو شركة، مثل CIB «Active»، وتيمات داخل تيم، مثل «PIL Active» داخل «Active». التيم ليدر يوافق على طلبات التيم أولاً ويرى التيم في «فريقي»، وليدر التيم الكبير يرى كذلك التيمات اللي جوّاه.',
+    'Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first, then the head of collection, then HR. Both see the team under "My team"; the leader and head of the outer team also see the teams inside it.' => 'تيمات داخل بنك أو شركة، مثل CIB «Active»، وتيمات داخل تيم، مثل «PIL Active» داخل «Active». التيم ليدر يوافق على طلبات التيم أولاً، ثم رئيس التحصيل، ثم HR. الاتنين يرون التيم في «فريقي»، وليدر ورئيس تحصيل التيم الكبير يرون كذلك التيمات اللي جوّاه.',
     'The admin chooses roles and pages on the Users page.' => 'مدير النظام هو اللي بيحدد الأدوار والصفحات من صفحة المستخدمين.',
     'The banks and companies you work for. Each one has its own teams (e.g. Active), each with a team leader, and its own employees. HR chooses every employee\'s company, team, branch and department on the employee page.' => 'البنوك والشركات اللي بتشتغلوا معاها. كل واحدة ليها تيماتها (زي Active) ولكل تيم تيم ليدر، وليها موظفينها. الـ HR بيحدد شركة وتيم وفرع وقسم كل موظف من صفحة الموظف.',
     'This company already has a team with this name.' => 'الشركة دي فيها تيم بنفس الاسم.',
@@ -1052,6 +1052,13 @@ return [
     // Light / dark look
     'Dark mode' => 'الوضع الغامق',
     'Light mode' => 'الوضع الفاتح',
+    // Head of collection: approves a team's requests after the team leader, before HR
+    'Head of collection' => 'رئيس التحصيل',
+    'Head of collection (set on each team)' => 'رئيس التحصيل (يُحدد لكل تيم)',
+    'Administrative manager (set on each department), for employees whose team has no head of collection' => 'المدير الإداري (يُحدد لكل قسم)، للموظفين اللي التيم بتاعهم ملوش رئيس تحصيل',
+    'None — :name (head of collection of :team) approves' => 'لا يوجد — يوافق :name (رئيس تحصيل :team)',
+    'None — the administrative manager approves' => 'لا يوجد — يوافق المدير الإداري',
+    'approves after the team leader, before HR' => 'بيوافق بعد التيم ليدر وقبل HR',
     // Payslip deductions in days of pay
     'Deductions (days)' => 'الخصومات (بالأيام)',
     'Absence (days)' => 'الغياب (أيام)',

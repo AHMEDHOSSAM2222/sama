@@ -8,8 +8,8 @@ use App\Core\DB;
 /**
  * Who belongs to someone's team: the employees they lead as team leader (set on the employee, else on the employee's
  * team inside a company or bank, else on the team that team sits in, else on their department), everyone in the teams
- * inside a team they lead, plus everyone in the departments they manage as administrative manager. Only active
- * employees, never the person themself.
+ * inside a team they lead, everyone in the teams they are head of collection for (and the teams inside those), plus
+ * everyone in the departments they manage as administrative manager. Only active employees, never the person themself.
  */
 final class Team
 {
@@ -22,6 +22,9 @@ final class Team
      */
     public const LEADER = 'COALESCE(e.team_leader_id, IF(t.team_leader_id = e.id AND pt.team_leader_id IS NOT NULL, pt.team_leader_id, t.team_leader_id), pt.team_leader_id, d.team_leader_id)';
 
+    /** An employee's head of collection (second approver): their team's, else the head of the team it sits in. */
+    public const HEAD = 'COALESCE(t.head_id, pt.head_id)';
+
     /** @return list<int> */
     public static function memberIds(int $employeeId): array
     {
@@ -33,9 +36,10 @@ final class Team
               WHERE e.status = 'active' AND e.id <> ?
                 AND (" . self::LEADER . ' = ?
                      OR pt.team_leader_id = ?
+                     OR ' . self::HEAD . ' = ?
                      OR d.manager_id = ?)
               ORDER BY e.first_name, e.last_name',
-            [$employeeId, $employeeId, $employeeId, $employeeId]
+            [$employeeId, $employeeId, $employeeId, $employeeId, $employeeId]
         );
         return array_map('intval', array_column($rows, 'id'));
     }

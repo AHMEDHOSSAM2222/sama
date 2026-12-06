@@ -9,7 +9,7 @@ declare(strict_types=1);
  *   php database/seed.php --force   (wipes employees / attendance / payroll first)
  *
  * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123,
- *              omar / omar1234 (Engineering team leader), laila / laila123 (Sales team leader),
+ *              omar / omar1234 (Engineering team leader, head of collection for CIB), laila / laila123 (Sales team leader),
  *              youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager)
  */
 
@@ -139,6 +139,7 @@ DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['F
 DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active" (and so "PIL Active" inside it, which has no leader of its own)
 DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB Inactive']]); // Youssef leads CIB "Inactive"
 // Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader
+DB::update('teams', ['head_id' => $emps[2]['id']], 'id IN (?, ?)', [$team['CIB Active'], $team['CIB Inactive']]); // Omar is head of collection for CIB: team leader → Omar → HR
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
 
 // Holidays (sample — adjust to the official calendar)
@@ -240,5 +241,5 @@ DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now, 'ap
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
 echo "Logins: hr / hr123456 (HR pages), nour / nour1234 (Finance), rana / rana1234 (only Employees and Attendance), ahmed / ahmed123 (employee),\n"
-    . "        omar / omar1234 (Engineering team leader), laila / laila123 (CIB Active team leader), youssef / youssef123 (CIB Inactive team leader),\n"
+    . "        omar / omar1234 (Engineering team leader, head of collection for CIB), laila / laila123 (CIB Active team leader), youssef / youssef123 (CIB Inactive team leader),\n"
     . "        mahmoud / mahmoud123 (administrative manager)\n";
