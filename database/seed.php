@@ -152,6 +152,7 @@ foreach ([
     $hid = DB::insert('holidays', ['holiday_date' => $date, 'name' => $name]);
     if (str_ends_with($date, '-10-06')) {
         DB::insert('holiday_departments', ['holiday_id' => $hid, 'department_id' => $dept['Operations']]); // operations works normally
+        DB::insert('holiday_teams', ['holiday_id' => $hid, 'team_id' => $team['CIB Active']]); // and so does CIB "Active" (with "PIL Active" inside it)
     }
 }
 

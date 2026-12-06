@@ -70,13 +70,22 @@ final class PayrollController
               WHERE r.id = ?",
             [$run['id']]
         );
+        // Who in Finance approves it (users given "Approve payroll"); with nobody there, the admins do
+        $finance = Auth::usersWith(self::APPROVE, false);
+        $approvers = array_column($finance ?: Auth::usersWith(self::APPROVE), 'id');
+        $approverNames = $approvers ? array_column(DB::all(
+            "SELECT COALESCE(TRIM(CONCAT(e.first_name, ' ', e.last_name)), u.username) AS name
+               FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id IN (" . DB::in($approvers) . ') ORDER BY name',
+            $approvers
+        ), 'name') : [];
         view('payroll/show', [
             'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals, 'pager' => $pager, 'count' => $count,
             'companies' => company_list(), 'branches' => branch_list(), 'filter' => $filter,
             'canPrepare' => Auth::can(self::PREPARE, $user),
             'canApprove' => Auth::can(self::APPROVE, $user),
             'financeApproval' => PayrollService::needsFinance(),
-            'financeUsers' => count(Auth::usersWith(self::APPROVE, false)),
+            'financeUsers' => count($finance),
+            'approverNames' => $approverNames,
         ]);
     }
 

@@ -38,8 +38,9 @@ $base = '/payroll/' . $run['id'];
 <?php if ($submitted): ?>
   <div class="card finance-card">
     <div class="card-body">
-      <p style="margin:0 0 10px"><?= icon('clock') ?> <b><?= e(__('Waiting for Finance approval')) ?></b>
-        <small class="muted"> · <?= e(__('Sent by :user on :date', [':user' => $run['submitted_by_name'] ?? '—', ':date' => fmt_date($run['submitted_at'])])) ?></small></p>
+      <p style="margin:0 0 10px"><?= icon('clock') ?> <b><?= e(__('Waiting for Finance approval')) ?><?= $approverNames ? ': ' . e(implode('، ', $approverNames)) : '' ?></b>
+        <?php if (!$financeUsers): ?><small class="muted">(<?= e(__('nobody has the page "Approve payroll", so an admin approves')) ?>)</small><?php endif; ?>
+        <br><small class="muted"><?= e(__('Sent by :user (HR) on :date', [':user' => $run['submitted_by_name'] ?? '—', ':date' => fmt_date($run['submitted_at'])])) ?></small></p>
       <?php if ($canApprove): ?>
       <form method="post" action="<?= e(url($base . '/approve')) ?>" class="stack" style="gap:10px">
         <?= csrf_field() ?>

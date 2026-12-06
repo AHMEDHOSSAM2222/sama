@@ -84,7 +84,7 @@ final class AttendanceEngine
             $where[] = "e.status = 'active'";
         }
         $rows = DB::all(
-            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.team_id, e.branch_id, e.base_salary,
+            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.team_id, t.parent_id AS team_parent_id, e.branch_id, e.base_salary,
                     e.allowances, e.status, d.name AS department, c.name AS company, t.name AS team, b.name AS branch,
                     s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days
                FROM employees e
@@ -214,7 +214,7 @@ final class AttendanceEngine
                 while ($ptr < $n && $list[$ptr] < $winEnd) {
                     $dayPunches[] = $list[$ptr++];
                 }
-                $holiday = isset($holidays[$date]) && self::holidayApplies($holidays[$date], $emp['department_id'])
+                $holiday = isset($holidays[$date]) && self::holidayApplies($holidays[$date], $emp)
                     ? $holidays[$date]['name'] : null;
                 $days[$date] = self::dayRecord(
                     $emp, $date, $dayTs, $winEnd, $dayPunches, $holiday, $leaves[$id][$date] ?? null,
@@ -387,32 +387,49 @@ final class AttendanceEngine
     }
 
     /**
-     * Public holidays in a range, with the departments that work normally on each one.
+     * Public holidays in a range, with the departments and teams that work normally on each one.
      *
-     * @return array<string,array{id:int,name:string,working:list<int>}> keyed by date
+     * @return array<string,array{id:int,name:string,working:list<int>,working_teams:list<int>}> keyed by date
      */
     public static function holidays(string $from, string $to): array
     {
         $out = [];
         $rows = DB::all(
-            'SELECT h.id, h.holiday_date, h.name, GROUP_CONCAT(hd.department_id) AS working
-               FROM holidays h LEFT JOIN holiday_departments hd ON hd.holiday_id = h.id
-              WHERE h.holiday_date BETWEEN ? AND ? GROUP BY h.id',
+            'SELECT h.id, h.holiday_date, h.name,
+                    (SELECT GROUP_CONCAT(hd.department_id) FROM holiday_departments hd WHERE hd.holiday_id = h.id) AS working,
+                    (SELECT GROUP_CONCAT(ht.team_id) FROM holiday_teams ht WHERE ht.holiday_id = h.id) AS working_teams
+               FROM holidays h WHERE h.holiday_date BETWEEN ? AND ?',
             [$from, $to]
         );
+        $ids = static fn (?string $list) => $list ? array_map('intval', explode(',', $list)) : [];
         foreach ($rows as $h) {
             $out[$h['holiday_date']] = [
                 'id' => (int) $h['id'],
                 'name' => $h['name'],
-                'working' => $h['working'] ? array_map('intval', explode(',', $h['working'])) : [],
+                'working' => $ids($h['working']),
+                'working_teams' => $ids($h['working_teams']),
             ];
         }
         return $out;
     }
 
-    public static function holidayApplies(array $holiday, mixed $departmentId): bool
+    /**
+     * Whether a holiday is a day off for this employee: not when their department works normally on it, nor when their
+     * team (or the team it sits in) does.
+     *
+     * @param array{department_id?:mixed,team_id?:mixed,team_parent_id?:mixed} $emp
+     */
+    public static function holidayApplies(array $holiday, array $emp): bool
     {
-        return !$departmentId || !in_array((int) $departmentId, $holiday['working'], true);
+        if (!empty($emp['department_id']) && in_array((int) $emp['department_id'], $holiday['working'], true)) {
+            return false;
+        }
+        foreach (['team_id', 'team_parent_id'] as $key) {
+            if (!empty($emp[$key]) && in_array((int) $emp[$key], $holiday['working_teams'] ?? [], true)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Seconds of [$from, $to] covered by approved permission / mission windows. */

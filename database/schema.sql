@@ -306,6 +306,15 @@ CREATE TABLE IF NOT EXISTS holiday_departments (
   CONSTRAINT fk_hd_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Teams that work normally on a public holiday (e.g. a bank team that comes in); a team covers the teams inside it.
+CREATE TABLE IF NOT EXISTS holiday_teams (
+  holiday_id INT UNSIGNED NOT NULL,
+  team_id    INT UNSIGNED NOT NULL,
+  PRIMARY KEY (holiday_id, team_id),
+  CONSTRAINT fk_ht_holiday FOREIGN KEY (holiday_id) REFERENCES holidays(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ht_team    FOREIGN KEY (team_id)    REFERENCES teams(id)    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Short permissions (إذن): leave early, come late or go out during the day, on a date between two times.
 CREATE TABLE IF NOT EXISTS permission_requests (
   id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

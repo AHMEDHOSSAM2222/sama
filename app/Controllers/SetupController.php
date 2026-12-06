@@ -305,14 +305,15 @@ final class SetupController
             'title' => __('Public holidays'),
             'year' => $year,
             'holidays' => DB::all(
-                "SELECT h.*, GROUP_CONCAT(hd.department_id) AS working_ids, GROUP_CONCAT(d.name ORDER BY d.name SEPARATOR ', ') AS working_names
-                   FROM holidays h
-                   LEFT JOIN holiday_departments hd ON hd.holiday_id = h.id
-                   LEFT JOIN departments d ON d.id = hd.department_id
-                  WHERE YEAR(h.holiday_date) = ? GROUP BY h.id ORDER BY h.holiday_date",
+                "SELECT h.*,
+                        (SELECT GROUP_CONCAT(hd.department_id) FROM holiday_departments hd WHERE hd.holiday_id = h.id) AS working_ids,
+                        (SELECT GROUP_CONCAT(d.name ORDER BY d.name SEPARATOR ', ') FROM holiday_departments hd JOIN departments d ON d.id = hd.department_id WHERE hd.holiday_id = h.id) AS working_names,
+                        (SELECT GROUP_CONCAT(ht.team_id) FROM holiday_teams ht WHERE ht.holiday_id = h.id) AS working_team_ids
+                   FROM holidays h WHERE YEAR(h.holiday_date) = ? ORDER BY h.holiday_date",
                 [$year]
             ),
             'departments' => DB::all('SELECT id, name FROM departments ORDER BY name'),
+            'teams' => team_list(),
         ]);
     }
 
@@ -327,17 +328,18 @@ final class SetupController
             back('/holidays');
         }
         $working = $this->workingDepartments();
-        DB::tx(function () use ($from, $to, $name, $working): void {
+        $teams = $this->workingTeams();
+        DB::tx(function () use ($from, $to, $name, $working, $teams): void {
             foreach (date_range($from, $to) as $d) {
                 DB::run('INSERT INTO holidays (holiday_date, name) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)', [$d, $name]);
-                $this->setWorking((int) DB::val('SELECT id FROM holidays WHERE holiday_date = ?', [$d]), $working);
+                $this->setWorking((int) DB::val('SELECT id FROM holidays WHERE holiday_date = ?', [$d]), $working, $teams);
             }
         });
         flash('success', __('Holiday saved.'));
         redirect('/holidays', ['year' => substr($from, 0, 4)]);
     }
 
-    /** Edit a holiday's name and the departments that work normally on it. */
+    /** Edit a holiday's name and the departments and teams that work normally on it. */
     public function updateHoliday(string $id): void
     {
         Auth::requirePermission('organization');
@@ -348,7 +350,7 @@ final class SetupController
             back('/holidays');
         }
         DB::update('holidays', ['name' => $name], 'id = ?', [$holiday['id']]);
-        $this->setWorking((int) $holiday['id'], $this->workingDepartments());
+        $this->setWorking((int) $holiday['id'], $this->workingDepartments(), $this->workingTeams());
         flash('success', __('Holiday saved.'));
         redirect('/holidays', ['year' => substr($holiday['holiday_date'], 0, 4)]);
     }
@@ -363,11 +365,25 @@ final class SetupController
         return array_map('intval', array_column(DB::all('SELECT id FROM departments WHERE id IN (' . DB::in($ids) . ')', $ids), 'id'));
     }
 
-    private function setWorking(int $holidayId, array $departmentIds): void
+    /** @return list<int> */
+    private function workingTeams(): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['working_teams'] ?? [])))));
+        if (!$ids) {
+            return [];
+        }
+        return array_map('intval', array_column(DB::all('SELECT id FROM teams WHERE id IN (' . DB::in($ids) . ')', $ids), 'id'));
+    }
+
+    private function setWorking(int $holidayId, array $departmentIds, array $teamIds): void
     {
         DB::run('DELETE FROM holiday_departments WHERE holiday_id = ?', [$holidayId]);
         foreach ($departmentIds as $dept) {
             DB::insert('holiday_departments', ['holiday_id' => $holidayId, 'department_id' => $dept]);
+        }
+        DB::run('DELETE FROM holiday_teams WHERE holiday_id = ?', [$holidayId]);
+        foreach ($teamIds as $team) {
+            DB::insert('holiday_teams', ['holiday_id' => $holidayId, 'team_id' => $team]);
         }
     }
 

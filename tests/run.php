@@ -361,6 +361,21 @@ test('a holiday can exclude departments that work normally', function () use ($d
     assert_eq('absent', $data[$guard]['days']['2025-03-13']['status']);  // Operations works normally
     assert_eq(1.0, (float) LeaveService::workingDays($guard, '2025-03-13', '2025-03-13'));
     assert_eq(0.0, (float) LeaveService::workingDays($emp, '2025-03-13', '2025-03-13'));
+
+    // a team can work normally too, whatever its department; the teams inside it come in with it
+    $bank = DB::insert('companies', ['name' => 'Holiday Bank', 'kind' => 'bank']);
+    $active = DB::insert('teams', ['company_id' => $bank, 'name' => 'Holiday Active']);
+    $pil = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $active, 'name' => 'Holiday PIL']);
+    $other = DB::insert('teams', ['company_id' => $bank, 'name' => 'Holiday Off']);
+    $mk = static fn (string $code, int $team) => DB::insert('employees', ['code' => $code, 'first_name' => 'Hol', 'last_name' => $code, 'hire_date' => '2025-01-01', 'department_id' => $deptId, 'company_id' => $bank, 'team_id' => $team]);
+    [$inActive, $inPil, $inOther] = [$mk('HOL-A', $active), $mk('HOL-P', $pil), $mk('HOL-O', $other)];
+    DB::insert('holiday_teams', ['holiday_id' => $hid, 'team_id' => $active]);
+    $data = AttendanceEngine::compute('2025-03-13', '2025-03-13');
+    $status = static fn (int $e) => $data[$e]['days']['2025-03-13']['status'];
+    assert_eq(['absent', 'absent', 'holiday', 'holiday'], [$status($inActive), $status($inPil), $status($inOther), $status($emp)], 'the team and the team inside it work; others are off');
+    assert_eq([1.0, 0.0], [(float) LeaveService::workingDays($inPil, '2025-03-13', '2025-03-13'), (float) LeaveService::workingDays($inOther, '2025-03-13', '2025-03-13')]);
+    DB::run('DELETE FROM teams WHERE id = ?', [$active]); // deleting the team drops it from the holiday
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM holiday_teams WHERE holiday_id = ?', [$hid]));
 });
 
 test('leave types with a waiting period open after N months of service', function () use ($deptId, $annual) {
@@ -1195,6 +1210,8 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(403, $post($hr, "/payroll/$run/finalize")); // HR cannot skip Finance
     assert_eq(302, $post($hr, "/payroll/$run/submit"));
     assert_eq('submitted', $status());
+    [, $page] = http('GET', "$base/payroll/$run", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Waiting for Finance approval: fin.web'), 'the banner names who in Finance approves');
     assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payroll_submitted'", [$finUser]));
     assert_eq(400, $post($hr, "/payslips/$slip", ['bonus' => '100'])); // locked while Finance reviews
     assert_eq(400, $post($hr, "/payroll/$run/recalculate"));
@@ -1563,6 +1580,24 @@ test('web: HR chooses a team\'s head of collection; the Teams page shows it, and
     [, $page] = http('GET', "$base/teams?company_id=$bank", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, '>Head of collection</th>') && str_contains($page, '>Hala Head</a>'), 'the head shows on the team');
     assert_true(str_contains($page, 'None — Hala Head (head of collection of Active Head) approves'), 'the inner team says who approves');
+});
+
+test('web: HR picks the teams that work normally on a holiday; the list says who is not off', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $bank = DB::insert('companies', ['name' => 'Web Holiday Bank', 'kind' => 'bank']);
+    $team = DB::insert('teams', ['company_id' => $bank, 'name' => 'Web Holiday Team']);
+    [, $page] = http('GET', "$base/holidays?year=2031", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'name="working_teams[]" value="' . $team . '"') && str_contains($page, 'Web Holiday Bank · Web Holiday Team'), 'the form lists the teams');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $body = http_build_query(['_csrf' => $m[1], 'name' => 'Web Feast', 'date' => '2031-04-01', 'to_date' => '2031-04-02', 'working_teams' => [$team, 999999]]);
+    assert_eq(302, http('POST', "$base/holidays", $body, 'application/x-www-form-urlencoded', [$hr])[0]);
+    assert_eq(2, (int) DB::val("SELECT COUNT(*) FROM holiday_teams ht JOIN holidays h ON h.id = ht.holiday_id WHERE h.name = 'Web Feast' AND ht.team_id = ?", [$team]), 'both days, unknown teams ignored');
+    [, $page] = http('GET', "$base/holidays?year=2031", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Everyone except: <b>Web Holiday Bank · Web Holiday Team</b>'), 'the list says the team works');
+    $id = (int) DB::val("SELECT id FROM holidays WHERE holiday_date = '2031-04-01'");
+    $body = http_build_query(['_csrf' => $m[1], 'name' => 'Web Feast']); // edited with nothing ticked: everyone is off
+    http('POST', "$base/holidays/$id", $body, 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM holiday_teams WHERE holiday_id = ?', [$id]));
 });
 
 test('lists in pages: the page number is clamped and the page links keep the filters', function () {

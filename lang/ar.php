@@ -660,7 +660,7 @@ return [
     'All departments except' => 'كل الأقسام ما عدا',
     'Departments that work normally on this day' => 'الأقسام التي تعمل عادي في هذا اليوم',
     'leave all unchecked if the holiday is for everyone' => 'اترك الكل بدون اختيار إذا كانت العطلة للجميع',
-    'Holidays are not counted as absence; working on a holiday counts as overtime. For departments that work normally, the day is a regular working day.' => 'العطلات لا تُحتسب غياباً، والعمل فيها يُحتسب إضافياً. وللأقسام التي تعمل عادي يكون اليوم يوم عمل عادي.',
+    'Holidays are not counted as absence; working on a holiday counts as overtime. For departments and teams that work normally, the day is a regular working day.' => 'العطلات لا تُحتسب غياباً، والعمل فيها يُحتسب إضافياً. وللأقسام والتيمات التي تعمل عادي يكون اليوم يوم عمل عادي.',
 
     // ---- Documents
     'Documents' => 'الأوراق',
@@ -1052,6 +1052,15 @@ return [
     // Light / dark look
     'Dark mode' => 'الوضع الغامق',
     'Light mode' => 'الوضع الفاتح',
+    // Who the payroll is waiting for
+    'Sent by :user (HR) on :date' => 'بعتها :user (HR) يوم :date',
+    'nobody has the page "Approve payroll", so an admin approves' => 'لا أحد عنده صفحة «اعتماد الرواتب»، لذلك يعتمدها الأدمن',
+    // Teams that work normally on a public holiday
+    'Teams that work normally on this day' => 'التيمات التي تعمل عادي في هذا اليوم',
+    'a team includes the teams inside it' => 'التيم يشمل التيمات اللي جوّاه',
+    'No teams yet.' => 'لا توجد تيمات بعد.',
+    'Everyone' => 'الكل',
+    'Everyone except' => 'الكل ما عدا',
     // Head of collection: approves a team's requests after the team leader, before HR
     'Head of collection' => 'رئيس التحصيل',
     'Head of collection (set on each team)' => 'رئيس التحصيل (يُحدد لكل تيم)',

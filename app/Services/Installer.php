@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 11;
+    public const SCHEMA_VERSION = 12;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -175,6 +175,7 @@ final class Installer
             self::addForeignKey('teams', 'fk_team_head', 'head_id', 'employees(id) ON DELETE SET NULL');
             DB::pdo()->exec("ALTER TABLE approval_steps MODIFY role ENUM('team_leader','head','manager','hr') NOT NULL");
         }
+        // Version 12 only adds a table (holiday_teams: teams that work on a holiday), which createSchema() above creates.
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

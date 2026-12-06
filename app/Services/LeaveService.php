@@ -8,7 +8,7 @@ use App\Core\DB;
 
 final class LeaveService
 {
-    /** Working days between two dates (inclusive), skipping the employee's weekend and the holidays of their department. */
+    /** Working days between two dates (inclusive), skipping the employee's weekend and the holidays they get off. */
     public static function workingDays(int $employeeId, string $start, string $end): float
     {
         $emp = AttendanceEngine::employees(['employee_id' => $employeeId])[$employeeId] ?? null;
@@ -19,7 +19,7 @@ final class LeaveService
         $days = 0;
         foreach (date_range($start, $end) as $d) {
             $dow = (int) gmdate('w', wall_ts($d . ' 00:00:00'));
-            $holiday = isset($holidays[$d]) && AttendanceEngine::holidayApplies($holidays[$d], $emp['department_id']);
+            $holiday = isset($holidays[$d]) && AttendanceEngine::holidayApplies($holidays[$d], $emp);
             if (!in_array($dow, $emp['shift']['weekend'], true) && !$holiday) {
                 $days++;
             }
