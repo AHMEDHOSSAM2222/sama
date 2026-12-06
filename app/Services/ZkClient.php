@@ -43,6 +43,7 @@ final class ZkClient
 
     public const FCT_USER = 5;
     public const REFUSED = 1;   // exception code: the terminal answered "no" (the connection itself is fine)
+    public const BUSY = 2;      // exception code: TCP connection accepted, then closed unanswered (another program is connected)
     public const USHRT_MAX = 65535;
 
     /** @var resource|null */
@@ -75,16 +76,23 @@ final class ZkClient
     {
         $errors = [];
         foreach ($this->mode === 'auto' ? ['tcp', 'udp'] : [$this->mode] as $t) {
-            try {
-                $this->open($t);
-                $this->handshake();
-                return $this;
-            } catch (\RuntimeException $e) {
-                $this->close();
-                if (str_contains($e->getMessage(), 'Comm Key')) {
-                    throw $e;  // the terminal answered: trying the other transport will not help
+            for ($try = 0; ; $try++) {
+                try {
+                    $this->open($t);
+                    $this->handshake();
+                    return $this;
+                } catch (\RuntimeException $e) {
+                    $this->close();
+                    if (str_contains($e->getMessage(), 'Comm Key')) {
+                        throw $e;  // the terminal answered: trying the other transport will not help
+                    }
+                    if ($e->getCode() === self::BUSY && $try === 0) {
+                        usleep(2_000_000);   // busy with another program: it may be done in a moment
+                        continue;
+                    }
+                    $errors[] = strtoupper($t) . ': ' . $e->getMessage();
+                    break;
                 }
-                $errors[] = strtoupper($t) . ': ' . $e->getMessage();
             }
         }
         throw new \RuntimeException(implode(' / ', $errors));
@@ -107,7 +115,9 @@ final class ZkClient
         $this->transport = $t;
         $sock = @stream_socket_client($t . '://' . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout);
         if (!$sock) {
-            throw new \RuntimeException($errstr ?: 'cannot connect');
+            throw new \RuntimeException(stripos((string) $errstr, 'refused') !== false
+                ? 'port closed (connection refused)'
+                : 'cannot reach the address (' . ($errstr ?: 'no connection') . ')');
         }
         $sec = (int) $this->timeout;
         stream_set_timeout($sock, $sec, (int) (($this->timeout - $sec) * 1e6));
@@ -127,11 +137,25 @@ final class ZkClient
     {
         $this->session = 0;
         $this->reply = self::USHRT_MAX - 1;
-        [$code, , $session] = $this->command(self::CMD_CONNECT);
+        try {
+            [$code, , $session] = $this->command(self::CMD_CONNECT);
+        } catch (\RuntimeException $e) {
+            if ($this->transport !== 'tcp') {
+                throw $e;
+            }
+            if (preg_match('/closed|lost/', $e->getMessage())) {
+                throw new \RuntimeException('the terminal accepted the connection but closed it without answering', self::BUSY);
+            }
+            throw new \RuntimeException('connected, but the terminal did not answer within ' . round($this->timeout, 1) . ' s');
+        }
         $this->session = $session;
         if ($code === self::ACK_UNAUTH) {
             [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
             if ($code === self::ACK_UNAUTH) {
+                try {
+                    $this->command(self::CMD_EXIT);   // end the session at once so the terminal is free again
+                } catch (\RuntimeException) {
+                }
                 // The terminal has a Comm Key and this one is not it (Menu → Comm. → PC Connection → Comm Key).
                 throw new \RuntimeException('wrong Comm Key: the terminal refused Comm Key ' . $this->commKey);
             }

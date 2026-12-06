@@ -103,11 +103,15 @@ final class DevicePull
         if (str_contains($error, 'Comm Key')) {
             return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
         }
-        if (str_contains($error, 'timeout') || str_contains($error, 'refused') || str_contains($error, 'no answer')
-            || str_contains($error, 'timed out') || str_contains($error, 'No route') || str_contains($error, 'unreachable')) {
-            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', [
-                ':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error,
-            ]);
+        $where = [':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error];
+        if (str_contains($error, 'closed it without answering') || str_contains($error, 'connected, but the terminal did not answer')) {
+            return __('The terminal at :ip accepted the connection but did not answer. That usually means another program is connected to it right now: ZKTeco software on a PC (ZKTime, ZKBio Time, Attendance Management…) or another attendance system. ZKTeco terminals talk to one program at a time, so close that program or turn off its automatic download / real-time monitoring, then try again. It also happens for a minute after the terminal restarts. Technical detail: :e', $where);
+        }
+        if (str_contains($error, 'port closed') && !str_contains($error, 'cannot reach')) {
+            return __('Something at :ip answered, but port :port is closed. Check the port on the terminal (Menu → Comm. → PC Connection, usually 4370) and that :ip is the terminal\'s address (Menu → Comm. → Ethernet). Technical detail: :e', $where);
+        }
+        if (preg_match('/cannot reach|no answer|timeout|timed out|port closed/', $error)) {
+            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where);
         }
         return __('Cannot connect to the terminal: :e', [':e' => $error]);
     }

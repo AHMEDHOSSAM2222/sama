@@ -956,6 +956,27 @@ test('ZK client: Comm Key is checked; old UDP-only firmware without buffered rea
     }
 });
 
+test('ZK client: a terminal busy with another program is retried once and explained', function () use ($fake) {
+    fake_zk_state($fake, static fn ($s) => ['busy' => true] + $s);
+    try {
+        $start = microtime(true);
+        assert_throws(fn () => (new ZkClient('127.0.0.1', $fake['port'], 0, 'tcp', 1))->connect(), RuntimeException::class, 'closed it without answering');
+        assert_true(microtime(true) - $start >= 1.9, 'retried after a pause');
+        $dev = ['ip_address' => '10.10.10.29', 'port' => 4370, 'comm_key' => 0];
+        $explain = static fn (string $e) => DevicePull::explain($e, $dev);
+        assert_true(str_contains($explain('TCP: the terminal accepted the connection but closed it without answering / UDP: no answer (timeout)'), 'another program is connected'));
+        assert_true(str_contains($explain('connected, but the terminal did not answer within 5 s'), 'another program is connected'));
+        assert_true(str_contains($explain('TCP: port closed (connection refused) / UDP: no answer (timeout)'), 'port 4370 is closed'));
+        assert_true(str_contains($explain('TCP: cannot reach the address (Connection timed out) / UDP: no answer (timeout)'), 'did not answer at 10.10.10.29'));
+        assert_true(str_contains($explain('wrong Comm Key: the terminal refused Comm Key 0'), 'has a Comm Key'));
+        assert_eq('Cannot connect to the terminal: cannot read data block 0:100', $explain('cannot read data block 0:100'));
+    } finally {
+        fake_zk_state($fake, static fn ($s) => ['busy' => false] + $s);
+    }
+    $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, 'tcp', 2))->connect();   // free again
+    $zk->disconnect();
+});
+
 test('pull terminal: queued employees uploaded, punches downloaded once, clock fixed, real serial read', function () use ($fake, $emp) {
     fake_zk_state($fake, static fn ($s) => ['clock_offset' => -3600] + $s);
     DB::update('employees', ['card_number' => '12345'], 'id = ?', [$emp]);

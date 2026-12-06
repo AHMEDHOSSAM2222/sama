@@ -12,7 +12,9 @@ declare(strict_types=1);
  * Add a punch:  php scripts/fake-zk-device.php --state=fake-zk.json --punch=1001[,1002] [--time="Y-m-d H:i:s"]
  *
  * State keys: serial, name, firmware, timezone, comm_key (0 = none), att_size (8, 16 or 40), user_size (28 or 72),
- * legacy (true = no buffered reads, like very old firmware), tcp (false = UDP only), users[], attendance[].
+ * legacy (true = no buffered reads, like very old firmware), tcp (false = UDP only),
+ * busy (true = behaves like a terminal another program is connected to: TCP accepted then closed, UDP ignored),
+ * users[], attendance[].
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -244,7 +246,7 @@ while (true) {
     foreach ($read as $sock) {
         if ($sock === $udp) {
             $packet = stream_socket_recvfrom($udp, 65535, 0, $peer);
-            if (strlen($packet) >= 8) {
+            if (strlen($packet) >= 8 && empty(load_state($stateFile)['busy'])) {
                 $conn = $udpConns[$peer] ??= new Conn($udp, $peer);
                 foreach (handle($conn, $packet, $stateFile) as $out) {
                     stream_socket_sendto($udp, $out, 0, $peer);
@@ -252,7 +254,9 @@ while (true) {
             }
         } elseif ($sock === $tcp) {
             $client = @stream_socket_accept($tcp, 5);
-            if ($client) {
+            if ($client && !empty(load_state($stateFile)['busy'])) {
+                fclose($client);
+            } elseif ($client) {
                 $tcpConns[(int) $client] = new Conn($client);
             }
         } else {
