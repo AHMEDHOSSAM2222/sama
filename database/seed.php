@@ -38,7 +38,7 @@ if ((int) DB::val('SELECT COUNT(*) FROM employees') > 0) {
         exit("Employees already exist. Use --force to wipe them and reseed.\n");
     }
     DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
-    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches', 'teams', 'companies'] as $t) {
+    foreach (['approval_steps', 'permission_requests', 'missions', 'employee_documents', 'holiday_departments', 'holiday_teams', 'payslips', 'payroll_runs', 'leave_requests', 'attendance_logs', 'fingerprint_templates', 'webauthn_credentials', 'device_commands', 'devices', 'holidays', 'employees', 'departments', 'branches', 'teams', 'companies'] as $t) {
         DB::pdo()->exec("TRUNCATE TABLE `$t`");
     }
     DB::run("DELETE FROM users WHERE role <> 'admin' OR employee_id IS NOT NULL");
