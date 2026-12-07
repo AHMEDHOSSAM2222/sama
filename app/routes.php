@@ -83,6 +83,14 @@ $r->post('/import/{kind}', [C\ImportController::class, 'run']);
 $r->get('/import/template/{kind}', [C\ImportController::class, 'template']);
 
 // Payroll
+// Messages from HR to employees
+$r->get('/messages', [C\MessageController::class, 'index']);
+$r->get('/messages/new', [C\MessageController::class, 'create']);
+$r->get('/messages/count', [C\MessageController::class, 'count']);
+$r->post('/messages', [C\MessageController::class, 'store']);
+$r->get('/messages/{id}', [C\MessageController::class, 'show']);
+$r->get('/messages/{id}/attachment', [C\MessageController::class, 'attachment']);
+
 $r->get('/payroll', [C\PayrollController::class, 'index']);
 $r->post('/payroll', [C\PayrollController::class, 'generate']);
 $r->get('/payroll/{id}', [C\PayrollController::class, 'show']);
@@ -136,12 +144,10 @@ $r->post('/holidays/{id}/delete', [C\SetupController::class, 'deleteHoliday']);
 $r->get('/settings', [C\SettingsController::class, 'index']);
 $r->post('/settings', [C\SettingsController::class, 'save']);
 $r->post('/settings/kiosk-key', [C\SettingsController::class, 'regenerateKioskKey']);
-if (App\Services\Mailer::available()) { // hidden unless 'email_notifications' => true in config
-    $r->get('/settings/email', [C\SettingsController::class, 'email']);
-    $r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);
-    $r->post('/settings/email/test', [C\SettingsController::class, 'testEmail']);
-    $r->post('/settings/email/send', [C\SettingsController::class, 'processEmails']);
-}
+$r->get('/settings/email', [C\SettingsController::class, 'email']);
+$r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);
+$r->post('/settings/email/test', [C\SettingsController::class, 'testEmail']);
+$r->post('/settings/email/send', [C\SettingsController::class, 'processEmails']);
 
 // Notifications (the bell)
 $r->get('/notifications', [C\NotificationController::class, 'index']);
@@ -165,6 +171,9 @@ $r->get('/me/leaves', [C\MeController::class, 'leaves']);
 $r->post('/me/leaves', [C\MeController::class, 'requestLeave']);
 $r->post('/me/leaves/{id}/cancel', [C\MeController::class, 'cancelLeave']);
 $r->get('/me/payslips', [C\MeController::class, 'payslips']);
+$r->get('/me/messages', [C\MeController::class, 'messages']);
+$r->get('/me/messages/{id}', [C\MeController::class, 'message']);
+$r->get('/me/messages/{id}/attachment', [C\MeController::class, 'messageAttachment']);
 $r->get('/me/permissions', [C\MeController::class, 'permissions']);
 $r->post('/me/permissions', [C\MeController::class, 'requestPermission']);
 $r->post('/me/permissions/{id}/cancel', [C\MeController::class, 'cancelPermission']);

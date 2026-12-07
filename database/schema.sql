@@ -300,6 +300,7 @@ CREATE TABLE IF NOT EXISTS payslips (
   total_deductions       DECIMAL(12,2) NOT NULL DEFAULT 0,
   net_pay                DECIMAL(12,2) NOT NULL DEFAULT 0,
   note                   VARCHAR(255) NULL,
+  emailed_at             DATETIME NULL,              -- the employee was told (bell / email) that it is ready
   UNIQUE KEY ux_payslip (run_id, employee_id),
   CONSTRAINT fk_slip_run      FOREIGN KEY (run_id)      REFERENCES payroll_runs(id) ON DELETE CASCADE,
   CONSTRAINT fk_slip_employee FOREIGN KEY (employee_id) REFERENCES employees(id)    ON DELETE RESTRICT
@@ -405,6 +406,7 @@ CREATE TABLE IF NOT EXISTS email_queue (
   subject         VARCHAR(255) NOT NULL,
   body_html       MEDIUMTEXT NOT NULL,
   body_text       MEDIUMTEXT NOT NULL,
+  attachments     TEXT NULL,                         -- JSON [{path (under storage), name, type}]
   status          ENUM('pending','sending','sent','failed') NOT NULL DEFAULT 'pending',
   attempts        TINYINT UNSIGNED NOT NULL DEFAULT 0,
   last_error      VARCHAR(500) NULL,
@@ -430,3 +432,31 @@ CREATE TABLE IF NOT EXISTS notifications (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;
+
+-- Messages HR writes to employees: shown under "My messages" and the bell, and emailed when email is on.
+CREATE TABLE IF NOT EXISTS hr_messages (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  subject         VARCHAR(200) NOT NULL,
+  body            TEXT NOT NULL,
+  audience        VARCHAR(255) NOT NULL,               -- who it went to, as shown in the list ("Department: Finance")
+  attachment_path VARCHAR(255) NULL,                   -- under storage/messages
+  attachment_name VARCHAR(190) NULL,
+  attachment_type VARCHAR(100) NULL,
+  recipients      INT UNSIGNED NOT NULL DEFAULT 0,
+  emailed         INT UNSIGNED NOT NULL DEFAULT 0,     -- recipients with an email address
+  created_by      INT UNSIGNED NULL,
+  created_at      DATETIME NOT NULL,
+  KEY ix_msg_created (created_at),
+  CONSTRAINT fk_msg_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS hr_message_recipients (
+  message_id  INT UNSIGNED NOT NULL,
+  employee_id INT UNSIGNED NOT NULL,
+  email       VARCHAR(190) NULL,                       -- the address it was emailed to (empty: shown in the system only)
+  read_at     DATETIME NULL,
+  PRIMARY KEY (message_id, employee_id),
+  KEY ix_recipient_employee (employee_id, message_id),
+  CONSTRAINT fk_mr_message  FOREIGN KEY (message_id)  REFERENCES hr_messages(id) ON DELETE CASCADE,
+  CONSTRAINT fk_mr_employee FOREIGN KEY (employee_id) REFERENCES employees(id)   ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

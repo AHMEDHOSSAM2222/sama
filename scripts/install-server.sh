@@ -251,6 +251,12 @@ cat > "/etc/cron.d/$NAME-terminals" <<CRON
 */5 * * * * www-data php $APP/scripts/pull-devices.php >> /tmp/$NAME-terminals.log 2>&1
 CRON
 chmod 644 "/etc/cron.d/$NAME-terminals"
+step "Emails: send waiting emails every 5 minutes (and the morning attendance emails)"
+cat > "/etc/cron.d/$NAME-emails" <<CRON
+# Sama HR in $APP: send queued emails, retry failures, attendance emails from 08:00 (written by scripts/install-server.sh)
+*/5 * * * * www-data php $APP/scripts/send-emails.php >> /tmp/$NAME-emails.log 2>&1
+CRON
+chmod 644 "/etc/cron.d/$NAME-emails"
 # Take the first backup now, which also proves the backup works
 (umask 077; mysqldump --defaults-extra-file="$DB_CNF" --single-transaction --no-tablespaces "$DB_NAME" | gzip > "$BACKUPS/db-$(date +%F).sql.gz")
 (umask 077; tar czf "$BACKUPS/files-$(date +%F).tar.gz" -C "$APP" storage)

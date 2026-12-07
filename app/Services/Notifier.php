@@ -13,8 +13,8 @@ use App\Core\Settings;
  * Notifications for leave / permission / mission requests:
  *   - the approver of the current step (team leader, administrative manager, or HR) when a request reaches them;
  *   - the employee when the request is approved or rejected.
- * They always appear inside the system (the bell). Emails are sent too only when email is
- * switched on in config ('email_notifications') and set up in Settings.
+ * They always appear inside the system (the bell). Emails are sent too when email is switched on and set up
+ * in Settings → Email notifications. Payslips, attendance and HR messages: see payslips(), AttendanceMail, HrMessage.
  */
 final class Notifier
 {
@@ -86,6 +86,62 @@ final class Notifier
         }
     }
 
+    /** Puts a notification in the bell of each of these employees' logins. */
+    public static function employees(array $employeeIds, string $kind, array $data, string $url): void
+    {
+        $employeeIds = array_values(array_unique(array_filter(array_map('intval', $employeeIds))));
+        foreach (array_chunk($employeeIds, 500) as $chunk) {
+            foreach (DB::all('SELECT id FROM users WHERE active = 1 AND employee_id IN (' . DB::in($chunk) . ')', $chunk) as $u) {
+                self::notify((int) $u['id'], $kind, null, null, $data, $url);
+            }
+        }
+    }
+
+    /**
+     * Finance approved (or HR finalized) a payroll: each employee is told once that their payslip is ready,
+     * in the bell and, when switched on, by email (days worked and days deducted, like the payslip they see; no amounts).
+     */
+    public static function payslips(int $runId): void
+    {
+        $slips = DB::all(
+            "SELECT p.*, r.period, e.first_name, e.last_name, e.code, e.email FROM payslips p
+               JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id
+              WHERE p.run_id = ? AND r.status = 'finalized' AND p.emailed_at IS NULL",
+            [$runId]
+        );
+        if (!$slips) {
+            return;
+        }
+        $period = (string) $slips[0]['period'];
+        self::employees(array_column($slips, 'employee_id'), 'payslip_ready', ['period' => $period], '/me/payslips');
+        $email = Mailer::enabled() && Settings::bool('email_payslips');
+        foreach ($slips as $s) {
+            if ($email && filter_var((string) $s['email'], FILTER_VALIDATE_EMAIL)) {
+                Lang::using(self::language(), static function () use ($s): void {
+                    $title = __('Your payslip for :p is ready', [':p' => $s['period']]);
+                    $rows = [
+                        __('Employee') => full_name($s) . ' (' . $s['code'] . ')',
+                        __('Working days') => (int) $s['working_days'],
+                        __('Present') => (int) $s['present_days'],
+                        __('Absent') => (int) $s['absent_days'],
+                        __('Leave') => __('Paid') . ' ' . (float) $s['paid_leave_days'] . ' · ' . __('Unpaid') . ' ' . (float) $s['unpaid_leave_days'],
+                        __('Late / early leave') => (fmt_minutes((int) $s['late_minutes']) ?: '0:00') . ' / ' . (fmt_minutes((int) $s['early_leave_minutes']) ?: '0:00'),
+                        __('Overtime') => fmt_minutes((int) $s['overtime_minutes']) ?: '0:00',
+                    ];
+                    foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
+                        $rows[__('Deductions (days)') . ': ' . __($label)] = fmt_days(deduction_days($s, $f));
+                    }
+                    if ($s['note']) {
+                        $rows[__('Note')] = $s['note'];
+                    }
+                    Mailer::queue((string) $s['email'], full_name($s), self::prefix() . $title,
+                        Mailer::page($title, Mailer::rows($rows), '/payslips/' . (int) $s['id'], __('View payslip')));
+                });
+            }
+        }
+        DB::run('UPDATE payslips SET emailed_at = ? WHERE run_id = ? AND emailed_at IS NULL', [now(), $runId]);
+    }
+
     // ------------------------------------------------------------------ in-app notifications
 
     private static function notify(int $userId, string $kind, ?string $type, ?int $requestId, array $data, string $url): void
@@ -148,6 +204,24 @@ final class Notifier
                     ':name' => $d['name'] ?? '', ':code' => $d['code'] ?? '', ':username' => $d['username'] ?? '',
                 ]),
             ];
+        }
+        $other = match ($n['kind']) {
+            'hr_message' => ['title' => __('Message from HR: :subject', [':subject' => $d['subject'] ?? '']),
+                'body' => __('From :name', [':name' => $d['by'] ?? 'HR']) . (!empty($d['attachment']) ? ' · ' . __('with an attachment') : '')],
+            'payslip_ready' => ['title' => __('Your payslip for :p is ready', [':p' => $d['period'] ?? '']),
+                'body' => __('Open My payslips to see it.')],
+            'attendance_late' => ['title' => __('You were late on :date', [':date' => fmt_date($d['date'] ?? '')]),
+                'body' => __(':m late; your shift starts at :t.', [':m' => fmt_minutes((int) ($d['late'] ?? 0)), ':t' => $d['start'] ?? ''])],
+            'attendance_absent' => ['title' => __('You were absent on :date', [':date' => fmt_date($d['date'] ?? '')]),
+                'body' => __('No punch was recorded and no leave or mission covers the day. If this is a mistake, tell HR.')],
+            'attendance_month' => ['title' => __('Your attendance in :month', [':month' => $d['month'] ?? '']),
+                'body' => __('Present :p of :s days · late :l days (:m) · absent :a', [
+                    ':p' => $d['present'] ?? 0, ':s' => $d['scheduled'] ?? 0, ':l' => $d['late_days'] ?? 0,
+                    ':m' => fmt_minutes((int) ($d['late'] ?? 0)) ?: '0:00', ':a' => $d['absent'] ?? 0])],
+            default => null,
+        };
+        if ($other !== null) {
+            return $other;
         }
         if (str_starts_with((string) $n['kind'], 'payroll_')) {
             $period = (string) ($d['period'] ?? '');
@@ -293,8 +367,6 @@ final class Notifier
 
     private static function layout(string $title, string $intro, array $info, string $type, int $requestId, string $link, string $button): string
     {
-        $rtl = Lang::current() === 'ar';
-        $align = $rtl ? 'right' : 'left';
         $emp = $info['employee'];
         $rows = [__('Employee') => full_name($emp) . ' (' . $emp['code'] . ')'];
         if ($emp['department']) {
@@ -302,25 +374,7 @@ final class Notifier
         }
         $rows += self::details($type, $info['request']);
         $rows[__('Status')] = self::chainText($type, $requestId, $info['request']['status']);
-
-        $table = '';
-        foreach ($rows as $label => $value) {
-            $table .= '<tr><td style="padding:8px 12px;color:#5f6b7a;white-space:nowrap;border-bottom:1px solid #eef1f4;vertical-align:top">' . e($label)
-                . '</td><td style="padding:8px 12px;color:#17212b;border-bottom:1px solid #eef1f4">' . e($value) . '</td></tr>';
-        }
-        $url = (str_starts_with($link, 'http') ? '' : App::origin()) . $link;
-        $company = e(Settings::get('company_name'));
-        return '<!doctype html><html lang="' . Lang::current() . '" dir="' . ($rtl ? 'rtl' : 'ltr') . '"><head><meta charset="utf-8"></head>'
-            . '<body style="margin:0;padding:24px;background:#f4f6f8;font-family:Tahoma,Segoe UI,Arial,sans-serif">'
-            . '<div dir="' . ($rtl ? 'rtl' : 'ltr') . '" style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e7ec;border-radius:10px;overflow:hidden;text-align:' . $align . '">'
-            . '<div style="background:#161512;color:#f0c010;padding:14px 20px;font-weight:bold;border-bottom:3px solid #d5c46c">' . $company . '</div>'
-            . '<div style="padding:20px">'
-            . '<h2 style="margin:0 0 10px;font-size:18px;color:#17212b">' . e($title) . '</h2>'
-            . ($intro !== '' ? '<p style="margin:0 0 16px;color:#334155;line-height:1.6">' . e($intro) . '</p>' : '')
-            . '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px">' . $table . '</table>'
-            . '<a href="' . e($url) . '" style="display:inline-block;background:#f0c010;color:#1a1400;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:bold">' . e($button) . '</a>'
-            . '</div><div style="padding:12px 20px;background:#f8fafb;color:#8a95a3;font-size:12px">'
-            . e(__('Automatic message from :company HR system.', [':company' => Settings::get('company_name')])) . '</div></div></body></html>';
+        return Mailer::page($title, ($intro !== '' ? Mailer::paragraph($intro) : '') . Mailer::rows($rows), $link, $button);
     }
 
     /** "✓ Team leader — Omar › ⏳ Administrative manager — Mahmoud › HR" */
@@ -340,12 +394,12 @@ final class Notifier
         return __(['leave' => 'leave', 'permission' => 'permission', 'mission' => 'mission'][$type]);
     }
 
-    private static function prefix(): string
+    public static function prefix(): string
     {
         return '[' . Settings::get('company_name') . '] ';
     }
 
-    private static function language(): string
+    public static function language(): string
     {
         return Settings::get('mail_language', 'ar') === 'en' ? 'en' : 'ar';
     }

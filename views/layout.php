@@ -48,6 +48,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($can('attendance')): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
       <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
       <?php if ($can('payroll', 'payroll_approve')): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
+      <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>
       <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
       <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>
       <?php if ($can('requests')): ?>
@@ -80,6 +81,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/me/permissions', 'My permissions', 'clock') ?>
         <?= $nav('/me/missions', 'My missions', 'globe') ?>
         <?= $nav('/me/payslips', 'My payslips', 'money') ?>
+        <?= $nav('/me/messages', 'My messages', 'mail', false, \App\Services\HrMessage::unread((int) $u['employee_id'])) ?>
         <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
       <?php endif; ?>
     </nav>

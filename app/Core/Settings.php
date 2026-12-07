@@ -53,6 +53,12 @@ final class Settings
         'mail_language'              => 'ar',
         'hr_notify_emails'           => '',     // comma separated; empty = emails of HR users' employee records
         'notify_employee_decisions'  => '1',
+        'email_payslips'             => '1',    // email each employee when their payslip is ready
+        'email_late'                 => '1',    // email yesterday's lateness every morning
+        'email_absent'               => '1',    // email yesterday's absence every morning
+        'email_monthly'              => '1',    // email last month's attendance summary on the 1st
+        'attendance_mail_day'        => '',     // last day whose lateness / absence emails went out
+        'attendance_mail_month'      => '',     // last month whose summary went out
     ];
 
     /** @var array<string,string>|null */

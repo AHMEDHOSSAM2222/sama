@@ -18,6 +18,7 @@ final class Auth
         'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
         'payroll'         => ['Payroll', 'prepare the monthly payroll and send it to Finance'],
         'payroll_approve' => ['Approve payroll', 'Finance: approve the payroll or return it to HR'],
+        'messages'        => ['Messages to employees', 'write messages and emails to employees, a team, a department or everyone'],
         'devices'         => ['Fingerprint terminals', 'add terminals and send them commands'],
         'import'          => ['Import from Excel', 'import employees and attendance'],
         'organization'    => ['Organization', 'companies and banks, teams, branches, departments, shifts, holidays, leave types'],
@@ -26,7 +27,7 @@ final class Auth
 
     /** What each role gets until the admin chooses this user's pages. */
     public const ROLE_DEFAULTS = [
-        'hr'       => ['employees', 'attendance', 'requests', 'payroll', 'devices', 'import', 'organization', 'settings'],
+        'hr'       => ['employees', 'attendance', 'requests', 'payroll', 'messages', 'devices', 'import', 'organization', 'settings'],
         'finance'  => ['payroll_approve'],
         'employee' => [],
     ];

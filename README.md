@@ -21,12 +21,13 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Permissions (إذن) and missions (مأمورية)** | A permission is a date plus a from/to time (late arrival, early leave, out during the day). An approved one excuses the lateness or early leave inside its window. Missions are whole days, or a single day between two times, and don't count as absence. Optional monthly limits on permissions |
 | **Approval chain** | Every leave, permission and mission goes **team leader → head of collection → HR** for a team that has a head of collection, otherwise **team leader → administrative manager → HR**. The team leader is the one set on the employee, else their bank team's, else their department's. Everyone sees where a request is waiting ("Waiting for: Team leader — Omar Khaled"). Approvers get an inbox with a badge, and HR can decide on behalf of a step that is stuck A team leader goes straight to their team's head of collection (also when they were not added to the team they lead), and a head of collection's own requests go straight to HR (never through another head). Settings → **Company-wide administrative manager** can be set to **Heads of collection (any of them approves)**: requests of people with no head of collection (Finance, HR, a team without a head) then wait at every head, and whoever acts first decides. On **My day** every employee sees their company, team, team leader and head of collection, the teams they lead or head, and exactly who their requests go to (also shown on the leave, permission and mission forms). |
 | **My team** | Team leaders see their team's attendance (today or any day, monthly summary and grid, Excel), each member's calendar, leave balance and open requests, plus a "My team today" card on My day. Administrative managers see the employees of the departments they manage. Nobody can open employees outside their team |
-| **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, head of collection, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Email notifications also exist but are hidden (see below) |
+| **Notifications** | Messages inside the system (the bell 🔔 with an unread count). Whoever a request is waiting for (team leader, head of collection, administrative manager, HR) gets a message, and so does the employee when it is approved or rejected. Open pages pick up new messages within 30 seconds and show a pop-up. Employees are also told when their payslip is ready, when they were late or absent the day before, and get a monthly attendance summary. Each of these can go by email too (see below) |
+| **Messages and emails to employees (رسائل للموظفين)** | HR writes a message to **one employee, chosen employees, a team, a department, a branch, a company or bank, or everyone**, with an optional attached file (PDF, picture, Word, Excel, PowerPoint). `{name}` is replaced with each employee's name. Employees read it under **My messages** (and the bell), and it is emailed to everyone with an email address. HR sees how many employees it went to, how many by email, and who read it |
 | **Employee documents** | HR uploads PDF, JPG or PNG papers per employee (ID copy, contract, certificates…) with an optional expiry date. Only HR and admin can see or add them; employees don't have a documents page. Files are stored outside the web root and their content type is checked |
 | **Excel** | Import employees and attendance from Excel (.xlsx) or CSV, with English or Arabic column titles. Every report exports to Excel, and each employee has a one-click **full record** workbook (profile, attendance, leaves, permissions, missions, salaries, documents) |
 | **Payroll** | Monthly payroll from attendance: absence and lateness deductions, overtime pay, unpaid leave, pro-rating for new hires, manual bonus and deductions, Excel export, printable payslips. **Finance approves it**: HR prepares the month and sends it to Finance, Finance approves it or returns it to HR with a note, and employees see their payslips only after approval (can be turned off in Settings). While it waits, the payroll page names who in Finance has to approve it. Employees see their deductions in days of pay (e.g. lateness −0.5), not their pay; HR and Finance see days and amounts |
 | **Self-service** | Employees see their day, attendance, leave balance and payslips, and request leave (with the medical report photo for sick leave), permissions and missions |
-| **Users and permissions (المستخدمين والصلاحيات)** | The **admin** chooses which pages every user can open: Employees, Attendance, Leaves/permissions/missions, Payroll, Approve payroll, Fingerprint terminals, Import, Organization, Settings. Picking a role fills in its usual pages (**HR**: everything except approving payroll; **Finance**: approve payroll; **employee**: self-service only), then the admin can tick or untick any page. Only the admin opens Users and permissions, and only the admin can change a login that opens office pages. Each user sees only their pages in the menu; any other page answers 403 |
+| **Users and permissions (المستخدمين والصلاحيات)** | The **admin** chooses which pages every user can open: Employees, Attendance, Leaves/permissions/missions, Payroll, Approve payroll, Fingerprint terminals, Import, Organization, Messages to employees, Settings. Picking a role fills in its usual pages (**HR**: everything except approving payroll; **Finance**: approve payroll; **employee**: self-service only), then the admin can tick or untick any page. Only the admin opens Users and permissions, and only the admin can change a login that opens office pages. Each user sees only their pages in the menu; any other page answers 403 |
 | **Roles** | **Admin** (everything, gives permissions), **HR**, **Finance** and **employee** as above, **team leader** (per bank team, per department, or set per employee: approves first and sees their team), **head of collection** (per bank team: approves second, instead of the administrative manager), **administrative manager** (per department or one for the company: approves second). Team leaders, heads and managers are normal employee logins; their role comes from where they are assigned |
 
 ## Requirements
@@ -280,16 +281,30 @@ Every user has a bell 🔔 in the top bar:
 
 Messages are shown in the reader's language. Approvers need a **login** linked to their employee record (Employee page → Fingerprint & login).
 
-### Email (hidden)
+### Email
 
-Sending the same notifications by email is built in but switched off and hidden. To bring it back, add this to `config/config.php`:
+**Settings → Email notifications**: fill in the SMTP server and click **Send test**, then turn on **Send emails**.
 
-```php
-'email_notifications' => true,
-```
+* Gmail: `smtp.gmail.com`, port 587, STARTTLS, the Gmail address as user name and an **App Password** (Google account → Security → 2-Step Verification → App passwords), not the normal password. A normal Gmail account sends about 500 emails a day; Google Workspace about 2,000.
+* Microsoft 365: `smtp.office365.com`, port 587, STARTTLS.
 
-Then **Settings → Email notifications** appears. Fill in the SMTP server (Gmail: `smtp.gmail.com`, port 587, STARTTLS, with an App Password; Microsoft 365: `smtp.office365.com`, port 587) and click **Send test**.
-`php scripts/send-emails.php` retries emails that failed; schedule it every few minutes.
+With **Send emails** on, approvers get an email when a request reaches them. Under **Emails to employees** HR chooses what employees get by email (each one can be turned off):
+
+| Email | When |
+|---|---|
+| Request approved or rejected | when their leave, permission or mission is decided |
+| Payslip ready | when the month's payroll is final (after Finance approves). Days worked and days deducted, like the payslip they see in the system; no amounts |
+| Late | every morning from 08:00, about the day before (late minutes and shift start) |
+| Absent | every morning from 08:00, about the day before (no punch and no leave or mission) |
+| Monthly attendance | on the 1st (until the 3rd if nobody opened the system): present, late, absent, leave, missions and worked hours for last month |
+| Messages to employees | always, when HR writes one (see Features) |
+
+Employees see every one of these in the system too (the bell, My messages), so employees without an email address miss nothing. The settings page lists them so HR can add their emails.
+
+Emails are queued and sent right after the page that created them finishes loading (messages to many employees: for up to a minute), so it works on XAMPP with nothing else to set up. To send the rest, retry failures and send the morning attendance emails on time even when nobody opens the system, run `php scripts/send-emails.php` every 5 minutes:
+
+* Linux: the one-command installer adds the cron job. By hand: `*/5 * * * * www-data php /var/www/sama/scripts/send-emails.php`
+* Windows (XAMPP): Task Scheduler → Create Basic Task → Daily → Start a program: `C:\xampp\php\php.exe`, arguments `C:\xampp\htdocs\sama\scripts\send-emails.php`; then in the task's Triggers tab, repeat every 5 minutes for 1 day.
 
 ## Excel import
 

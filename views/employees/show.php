@@ -23,6 +23,7 @@ if ($tab === 'access') {
     <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['team'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'], $emp['team'])) : '' ?></small></div>
   </div>
   <span class="spacer"></span>
+  <?php if (App\Core\Auth::can('messages') && $emp['status'] === 'active'): ?><a class="btn" href="<?= e(url('/messages/new?employee=' . $eid)) ?>"><?= icon('mail') ?> <?= e(__('Send a message')) ?></a><?php endif; ?>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/edit')) ?>"><?= e(__('Edit')) ?></a>
   <form method="post" action="<?= e(url('/employees/' . $eid . '/delete')) ?>" data-confirm="<?= e(__('Delete this employee and all their attendance? This cannot be undone.')) ?>">

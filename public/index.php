@@ -47,6 +47,9 @@ try {
         if ($method === 'POST') {
             verify_csrf();
         }
+        if (\App\Services\AttendanceMail::isDue()) { // yesterday's lateness / absence emails, after this page is sent
+            \App\Services\Mailer::afterResponse(static fn () => \App\Services\AttendanceMail::runDue());
+        }
     }
 
     $router = require BASE_PATH . '/app/routes.php';

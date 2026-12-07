@@ -51,7 +51,9 @@ use App\Services\Mailer;
 use App\Services\Notifier;
 use App\Services\Team;
 use App\Services\SmtpClient;
+use App\Services\AttendanceMail;
 use App\Services\DevicePull;
+use App\Services\HrMessage;
 use App\Services\DeviceService;
 use App\Services\ZkClient;
 
@@ -727,7 +729,6 @@ test('in-app notifications are not sent to the requester themselves', function (
 });
 
 // ================================================================= email notifications
-App\Core\App::$config['email_notifications'] = true; // email is hidden by default; switch it on for these tests
 $smtpOut = tempnam(sys_get_temp_dir(), 'smtp');
 $smtp = start_fake_smtp($smtpOut, 'PLAIN LOGIN');
 foreach ([
@@ -825,9 +826,148 @@ test('an unreachable mail server marks emails failed for a later retry', functio
     assert_true(str_contains((string) DB::val('SELECT last_error FROM email_queue'), 'Cannot connect'));
     Settings::set('mail_enabled', '0');
 });
+test('messages from HR: a department gets the message in the system and by email, personalised, with the attachment', function () use ($smtp, $smtpOut, $hrUser, $userFor) {
+    Settings::set('smtp_port', (string) $smtp['port']);
+    Settings::set('mail_enabled', '1');
+    DB::run('DELETE FROM email_queue');
+    $d = DB::insert('departments', ['name' => 'Msg Dept']);
+    $mk = static fn (string $code, ?string $email, string $status = 'active') => DB::insert('employees', ['code' => $code, 'first_name' => 'Msg', 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $d, 'email' => $email, 'status' => $status]);
+    $a = $mk('MSG-A', 'msg.a@test.co');
+    $b = $mk('MSG-B', 'msg.b@test.co');
+    $c = $mk('MSG-C', null);                        // no email: in the system only
+    $mk('MSG-OLD', 'old@test.co', 'inactive');      // left the company: not sent
+    $aUser = $userFor($a);
+    $pdf = tempnam(sys_get_temp_dir(), 'pdf');
+    file_put_contents($pdf, "%PDF-1.4\n% circular\n");
+    $upload = ['name' => 'circular.pdf', 'tmp_name' => $pdf, 'size' => filesize($pdf), 'error' => UPLOAD_ERR_OK];
+    $r = HrMessage::send($hrUser['id'], 'Ramadan hours', "Dear {name},\nWork ends at 15:00.", 'department', [$d], $upload);
+    assert_eq([3, 2], [$r['recipients'], $r['emailed']]);
+    $m = DB::one('SELECT * FROM hr_messages WHERE id = ?', [$r['id']]);
+    assert_true(str_contains($m['audience'], 'Msg Dept') && $m['attachment_name'] === 'circular.pdf' && is_file(Mailer::storagePath($m['attachment_path'])));
+    $mails = DB::all('SELECT * FROM email_queue ORDER BY id');
+    assert_eq(['msg.a@test.co', 'msg.b@test.co'], array_column($mails, 'to_email'));
+    assert_true(str_contains($mails[0]['body_html'], 'Dear Msg MSG-A,') && str_contains($mails[1]['body_html'], 'Dear Msg MSG-B,'), 'each email has the employee\'s name');
+    assert_true(str_contains($mails[0]['subject'], 'Ramadan hours') && str_contains((string) $mails[0]['attachments'], 'circular.pdf'));
+    assert_eq(['sent' => 2, 'failed' => 0], Mailer::processQueue());
+    $log = (string) file_get_contents($smtpOut);
+    assert_true(str_contains($log, 'Content-Type: multipart/mixed') && str_contains($log, 'filename="circular.pdf"'), 'sent as an attachment');
+    assert_true(str_contains($log, rtrim(chunk_split(base64_encode("%PDF-1.4\n% circular\n"), 76, "\r\n"))));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'hr_message' AND url = ?", [$aUser['id'], '/me/messages/' . $r['id']]));
+    assert_eq(1, HrMessage::unread($a));
+    assert_eq(['Ramadan hours'], array_column(HrMessage::forEmployee($c), 'subject'), 'without an email: still in My messages');
+
+    // a team includes the teams inside it; chosen employees; mistakes are explained
+    $outer = DB::insert('teams', ['name' => 'Msg Outer']);
+    $inner = DB::insert('teams', ['name' => 'Msg Inner', 'parent_id' => $outer]);
+    DB::update('employees', ['team_id' => $inner], 'id = ?', [$b]);
+    assert_eq([$b], array_map('intval', array_column(HrMessage::recipients('team', [$outer])[0], 'id')));
+    assert_eq([$a, $c], array_map('intval', array_column(HrMessage::recipients('employees', [$a, $c])[0], 'id')));
+    assert_throws(fn () => HrMessage::send($hrUser['id'], '', 'x', 'all', [], null), DomainException::class, 'subject');
+    assert_throws(fn () => HrMessage::send($hrUser['id'], 'x', 'x', 'team', [], null), DomainException::class, 'Choose who');
+    $exe = tempnam(sys_get_temp_dir(), 'exe');
+    file_put_contents($exe, "MZ\x90\x00binary");
+    assert_throws(fn () => HrMessage::send($hrUser['id'], 'x', 'x', 'employees', [$a], ['name' => 'tool.exe', 'tmp_name' => $exe, 'size' => 8, 'error' => 0]), DomainException::class, 'Attach a PDF');
+    file_put_contents($exe, "PK\x03\x04word");
+    $docx = HrMessage::send($hrUser['id'], 'Form', 'Fill it in.', 'employees', [$a], ['name' => 'form.docx', 'tmp_name' => $exe, 'size' => 8, 'error' => 0]);
+    assert_eq('form.docx', DB::val('SELECT attachment_name FROM hr_messages WHERE id = ?', [$docx['id']]));
+
+    // email off: the message is still delivered in the system
+    Settings::set('mail_enabled', '0');
+    DB::run('DELETE FROM email_queue');
+    $off = HrMessage::send($hrUser['id'], 'No email', 'x', 'employees', [$a, $b], null);
+    assert_eq([2, 0, 0], [$off['recipients'], $off['emailed'], (int) DB::val('SELECT COUNT(*) FROM email_queue')]);
+    @unlink($pdf);
+    @unlink($exe);
+});
+
+test('payslips: once payroll is final each employee is told once, by email with days (no amounts) and in the bell', function () use ($userFor) {
+    Settings::set('mail_enabled', '1');
+    DB::run('DELETE FROM email_queue');
+    $e = DB::insert('employees', ['code' => 'SLIP-1', 'first_name' => 'Slip', 'last_name' => 'Mail', 'hire_date' => '2024-01-01', 'email' => 'slip@test.co', 'base_salary' => 12345]);
+    $u = $userFor($e);
+    $run = DB::insert('payroll_runs', ['period' => '2031-01', 'status' => 'draft', 'created_at' => now()]);
+    $slip = DB::insert('payslips', ['run_id' => $run, 'employee_id' => $e, 'base_salary' => 12345, 'daily_rate' => 411.5, 'working_days' => 22, 'present_days' => 20, 'absent_days' => 2,
+        'absence_deduction' => 823, 'total_deductions' => 823, 'net_pay' => 11522, 'gross_pay' => 12345]);
+    Notifier::payslips($run);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM email_queue'), 'not before it is final');
+    DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now()], 'id = ?', [$run]);
+    Notifier::payslips($run);
+    $m = DB::one('SELECT * FROM email_queue');
+    assert_eq('slip@test.co', $m['to_email']);
+    assert_true(str_contains($m['subject'], 'Your payslip for 2031-01 is ready') && str_contains($m['body_html'], '/payslips/' . $slip));
+    assert_true(str_contains($m['body_text'], 'Absent') && str_contains($m['body_text'], '−2'), 'deductions in days');
+    assert_true(!str_contains($m['body_text'], '12,345') && !str_contains($m['body_text'], '11,522') && !str_contains($m['body_text'], '823'), 'no amounts');
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payslip_ready'", [$u['id']]));
+    Notifier::payslips($run);
+    assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM email_queue'), 'only once');
+    Settings::set('email_payslips', '0');
+    DB::update('payslips', ['emailed_at' => null], 'id = ?', [$slip]);
+    Notifier::payslips($run);
+    assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM email_queue'), 'switched off: the bell only');
+    assert_eq(2, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payslip_ready'", [$u['id']]));
+    Settings::set('email_payslips', '1');
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    Settings::set('mail_enabled', '0');
+});
+
+test('attendance emails: yesterday\'s lateness and absence every morning from 08:00, last month\'s summary on the 1st, each once', function () use ($userFor) {
+    Settings::set('mail_enabled', '1');
+    foreach (['attendance_mail_day' => '', 'attendance_mail_month' => '', 'email_late' => '1', 'email_absent' => '1', 'email_monthly' => '1'] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    DB::run('DELETE FROM email_queue');
+    $shiftId = DB::insert('shifts', ['name' => 'Att Shift', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
+    $mk = static fn (string $code, string $email) => DB::insert('employees', ['code' => $code, 'first_name' => 'Att', 'last_name' => $code, 'hire_date' => '2026-01-01', 'email' => $email, 'shift_id' => $shiftId]);
+    $late = $mk('ATT-L', 'att.late@test.co');
+    $absent = $mk('ATT-A', 'att.absent@test.co');
+    $ok = $mk('ATT-OK', 'att.ok@test.co');
+    $u = $userFor($late);
+    $day = '2026-02-10'; // a Tuesday in the past (attendance is computed up to today)
+    foreach ([[$late, "$day 09:40:00"], [$late, "$day 17:05:00"], [$ok, "$day 08:50:00"], [$ok, "$day 17:05:00"]] as [$who, $time]) {
+        DB::insert('attendance_logs', ['employee_id' => $who, 'punch_time' => $time, 'source' => 'manual']);
+    }
+    $mine = static fn () => array_column(DB::all("SELECT to_email, subject FROM email_queue WHERE to_email LIKE 'att.%' ORDER BY to_email"), 'subject', 'to_email');
+
+    assert_eq(null, AttendanceMail::runDue(strtotime('2026-02-11 07:30'))['day'], 'not before 08:00');
+    assert_eq([], $mine());
+    $r = AttendanceMail::runDue(strtotime('2026-02-11 09:15'));
+    assert_eq($day, $r['day']);
+    $sent = $mine();
+    assert_true(str_contains($sent['att.late@test.co'] ?? '', 'You were late on'), 'late');
+    assert_true(str_contains($sent['att.absent@test.co'] ?? '', 'You were absent on'), 'absent');
+    assert_true(!isset($sent['att.ok@test.co']), 'on time: nothing');
+    assert_true(str_contains((string) DB::val("SELECT body_text FROM email_queue WHERE to_email = 'att.late@test.co'"), '0:40'));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'attendance_late'", [$u['id']]));
+    assert_eq(null, AttendanceMail::runDue(strtotime('2026-02-11 15:00'))['day'], 'once a day');
+    assert_eq(2, count($mine()));
+
+    // absence emails switched off: the next day only lateness
+    Settings::set('email_absent', '0');
+    DB::run('DELETE FROM email_queue');
+    AttendanceMail::runDue(strtotime('2026-02-12 08:05'));
+    assert_true(!isset($mine()['att.absent@test.co']));
+    Settings::set('email_absent', '1');
+
+    // the month's summary on the 1st (with the last day's daily emails), not later in the month
+    DB::run('DELETE FROM email_queue');
+    $r = AttendanceMail::runDue(strtotime('2026-03-01 10:00'));
+    assert_eq(['2026-02-28', '2026-02'], [$r['day'], $r['month']]);
+    $summary = DB::one("SELECT * FROM email_queue WHERE to_email = 'att.late@test.co' AND subject LIKE '%attendance in 2026-02%'");
+    assert_true($summary !== null && str_contains($summary['body_text'], 'Late days'), 'monthly summary');
+    assert_eq(null, AttendanceMail::runDue(strtotime('2026-03-02 10:00'))['month'], 'once a month');
+    Settings::set('attendance_mail_month', '');
+    assert_eq(null, AttendanceMail::runDue(strtotime('2026-04-10 10:00'))['month'], 'an old month is not sent mid-month');
+
+    Settings::set('mail_enabled', '0');
+    assert_eq(false, AttendanceMail::isDue(strtotime('2031-06-10 10:00')), 'email off: nothing is due');
+    DB::run("DELETE FROM attendance_logs WHERE employee_id IN (?, ?, ?)", [$late, $absent, $ok]);
+    DB::run("UPDATE employees SET status = 'inactive' WHERE id IN (?, ?, ?)", [$late, $absent, $ok]);
+    Settings::set('attendance_mail_day', '2099-01-01'); // web pages in the next tests must not send attendance emails
+    Settings::set('attendance_mail_month', '2099-01');
+});
+
 stop_server($smtp);
 @unlink($smtpOut);
-App\Core\App::$config['email_notifications'] = false;
 
 // ================================================================= ZKTeco push protocol (HTTP)
 $server = start_server();
@@ -1272,6 +1412,57 @@ test('collection setup: collector → team leader → that team\'s head of colle
 });
 
 
+test('web: HR writes a message with a file to chosen employees; they read it under My messages; others cannot open it', function () use ($base) {
+    $mk = static fn (string $code) => DB::insert('employees', ['code' => $code, 'first_name' => 'Web', 'last_name' => $code, 'hire_date' => '2024-01-01', 'email' => strtolower($code) . '@test.co']);
+    [$a, $b, $other] = [$mk('WM-A'), $mk('WM-B'), $mk('WM-X')];
+    foreach ([$a => 'wm.a', $other => 'wm.x'] as $id => $name) {
+        DB::insert('users', ['username' => $name, 'password_hash' => password_hash('wmpass123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $id]);
+    }
+    DB::insert('users', ['username' => 'wm.hr', 'password_hash' => password_hash('wmpass123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $hr = web_login($base, 'wm.hr', 'wmpass123');
+    [$code, $form] = http('GET', "$base/messages/new?employee=$a", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true(str_contains($form, 'name="employees_ids[]"') && str_contains($form, 'value="' . $a . '" selected'), 'the employee is chosen already');
+    [, $json] = http('GET', "$base/messages/count?target=employees&ids[]=$a&ids[]=$b", '', 'text/plain', [$hr, 'Accept: application/json']);
+    assert_eq(['count' => 2, 'email' => 2], json_decode($json, true));
+
+    preg_match('/name="_csrf" value="([^"]+)"/', $form, $m);
+    $boundary = 'XyZ' . bin2hex(random_bytes(6));
+    $fields = ['_csrf' => $m[1], 'target' => 'employees', 'employees_ids[]' => [$a, $b], 'subject' => 'Insurance forms', 'body' => "Hello {name},\nPlease sign the attached form."];
+    $body = '';
+    foreach ($fields as $k => $v) {
+        foreach ((array) $v as $one) {
+            $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$one\r\n";
+        }
+    }
+    $body .= "--$boundary\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"form.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 web\r\n--$boundary--\r\n";
+    [$code, , $headers] = http('POST', "$base/messages", $body, "multipart/form-data; boundary=$boundary", [$hr]);
+    assert_eq(302, $code);
+    $id = (int) DB::val("SELECT id FROM hr_messages WHERE subject = 'Insurance forms'");
+    assert_true(str_contains(implode("\n", $headers), "Location: /messages/$id"), 'goes to the sent message');
+    assert_eq(2, (int) DB::val('SELECT recipients FROM hr_messages WHERE id = ?', [$id]));
+    [, $page] = http('GET', "$base/messages", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Insurance forms'), 'listed for HR');
+
+    $emp = web_login($base, 'wm.a', 'wmpass123');
+    [, $page] = http('GET', "$base/me/messages", '', 'text/plain', [$emp]);
+    assert_true(str_contains($page, 'Insurance forms') && str_contains($page, 'list-item unread'), 'unread in My messages');
+    [$code, $page] = http('GET', "$base/me/messages/$id", '', 'text/plain', [$emp]);
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'Hello Web WM-A,'), 'personalised');
+    assert_true(DB::val('SELECT read_at FROM hr_message_recipients WHERE message_id = ? AND employee_id = ?', [$id, $a]) !== null, 'marked read');
+    [$code, $file] = http('GET', "$base/me/messages/$id/attachment", '', 'text/plain', [$emp]);
+    assert_eq([200, '%PDF-1.4 web'], [$code, $file]);
+    [, $page] = http('GET', "$base/messages/$id", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Read: 1 / 2'), 'HR sees who read it');
+
+    $outsider = web_login($base, 'wm.x', 'wmpass123');
+    assert_eq(404, http('GET', "$base/me/messages/$id", '', 'text/plain', [$outsider])[0]);
+    assert_eq(404, http('GET', "$base/me/messages/$id/attachment", '', 'text/plain', [$outsider])[0]);
+    assert_eq(403, http('GET', "$base/messages", '', 'text/plain', [$outsider])[0], 'employees cannot write messages');
+});
+
+
 test('team leader set on the department: first approver and team for everyone without their own', function () use ($deptId, $hrUser) {
     $d = DB::insert('departments', ['name' => 'Dept with leader']);
     $leader = DB::insert('employees', ['code' => 'DTL', 'first_name' => 'Dept', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d]);
@@ -1602,6 +1793,7 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     assert_eq(302, $post($fin, "/payroll/$run/approve", ['note' => 'OK']));
     assert_eq(['finalized', $finUser], [$status(), (int) DB::val('SELECT approved_by FROM payroll_runs WHERE id = ?', [$run])]);
     assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payroll_approved'", [$hrUser]));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id JOIN payslips p ON p.employee_id = u.employee_id WHERE p.id = ? AND n.kind = 'payslip_ready'", [$slip]), 'the employee is told the payslip is ready');
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$emp])[0]);
     assert_eq(200, http('GET', "$base/payslips/$slip", '', 'text/plain', [$fin])[0]);
 

@@ -83,6 +83,8 @@ final class SettingsController
                   ORDER BY e.first_name",
                 [(int) Settings::get('admin_manager_id')]
             ),
+            'noEmailCount' => (int) DB::val("SELECT COUNT(*) FROM employees WHERE status = 'active' AND (email IS NULL OR email = '')"),
+            'noEmail' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' AND (email IS NULL OR email = '') ORDER BY first_name, last_name LIMIT 40"),
         ]);
     }
 
@@ -90,7 +92,9 @@ final class SettingsController
     {
         Auth::requirePermission('settings');
         Settings::set('mail_enabled', input('mail_enabled') ? '1' : '0');
-        Settings::set('notify_employee_decisions', input('notify_employee_decisions') ? '1' : '0');
+        foreach (['notify_employee_decisions', 'email_payslips', 'email_late', 'email_absent', 'email_monthly'] as $key) {
+            Settings::set($key, input($key) ? '1' : '0');
+        }
         Settings::set('mail_driver', in_array(input('mail_driver'), ['smtp', 'mail', 'log'], true) ? (string) input('mail_driver') : 'smtp');
         Settings::set('smtp_encryption', in_array(input('smtp_encryption'), ['tls', 'ssl', 'none'], true) ? (string) input('smtp_encryption') : 'tls');
         Settings::set('mail_language', input('mail_language') === 'en' ? 'en' : 'ar');

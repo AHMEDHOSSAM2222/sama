@@ -504,3 +504,17 @@ dialog.dialog-wide { width: min(760px, calc(100vw - 32px)); }
 .route span { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-weight: 500; }
 .route li + li::before { content: "→"; color: var(--muted); }
 [dir="rtl"] .route li + li::before { content: "←"; }
+
+/* ---------- Messages from HR ---------- */
+.list { display: flex; flex-direction: column; }
+.list-item { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); color: var(--text); }
+.list-item:last-child { border-bottom: 0; }
+.list-item:hover { background: var(--surface-2); text-decoration: none; }
+.list-item.unread { background: var(--primary-soft); box-shadow: inset 3px 0 0 var(--primary); }
+[dir="rtl"] .list-item.unread { box-shadow: inset -3px 0 0 var(--primary); }
+.list-icon { color: var(--muted); display: inline-flex; }
+.list-main { flex: 1; min-width: 0; }
+.message-body { line-height: 1.8; white-space: normal; overflow-wrap: anywhere; margin-bottom: 14px; }
+.recipient-count { font-size: 13px; color: var(--muted); }
+.recipient-count b { color: var(--text); }
+select[multiple] { min-height: 180px; }

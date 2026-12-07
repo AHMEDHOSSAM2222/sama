@@ -106,6 +106,7 @@ final class PayrollController
             abort(403, __('Finance approves the payroll. Send it to Finance instead.'));
         }
         DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id']], "id = ? AND status IN ('draft','submitted')", [(int) $id]);
+        Notifier::payslips((int) $id);
         flash('success', __('Payroll finalized. Employees can now see their payslips.'));
         redirect('/payroll/' . $id);
     }
@@ -141,6 +142,7 @@ final class PayrollController
             redirect('/payroll/' . $id);
         }
         Notifier::payroll('approved', $run, $user, $note);
+        Notifier::payslips((int) $run['id']);
         flash('success', __('Payroll approved. Employees can now see their payslips.'));
         redirect('/payroll/' . $id);
     }

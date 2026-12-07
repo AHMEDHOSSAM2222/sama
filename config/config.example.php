@@ -22,7 +22,5 @@ return [
     // It must not be inside "public".
     'storage_path' => getenv('STORAGE_PATH') ?: '',
 
-    // Email notifications are hidden: requests notify people inside the system (the bell).
-    // Set to true to show Settings → Email notifications and also send emails.
-    'email_notifications' => filter_var(getenv('EMAIL_NOTIFICATIONS') ?: false, FILTER_VALIDATE_BOOL),
+    // Email is switched on and set up in Settings → Email notifications (no setting here).
 ];

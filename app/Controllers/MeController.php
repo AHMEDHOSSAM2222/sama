@@ -241,6 +241,44 @@ final class MeController
         ]);
     }
 
+    public function messages(): void
+    {
+        $user = Auth::requireEmployee();
+        view('me/messages', ['title' => __('My messages'), 'rows' => \App\Services\HrMessage::forEmployee((int) $user['employee_id'])]);
+    }
+
+    public function message(string $id): void
+    {
+        $user = Auth::requireEmployee();
+        $message = $this->myMessage((int) $user['employee_id'], (int) $id);
+        if ($message['read_at'] === null) {
+            DB::run('UPDATE hr_message_recipients SET read_at = ? WHERE message_id = ? AND employee_id = ?', [now(), $message['id'], $user['employee_id']]);
+        }
+        DB::run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND url = ? AND read_at IS NULL', [now(), $user['id'], '/me/messages/' . (int) $message['id']]);
+        $emp = DB::one('SELECT first_name, last_name FROM employees WHERE id = ?', [$user['employee_id']]);
+        view('me/message', ['title' => $message['subject'], 'message' => $message, 'body' => \App\Services\HrMessage::personal($message['body'], $emp ?? [])]);
+    }
+
+    public function messageAttachment(string $id): void
+    {
+        $user = Auth::requireEmployee();
+        MessageController::sendAttachment($this->myMessage((int) $user['employee_id'], (int) $id));
+    }
+
+    private function myMessage(int $employeeId, int $id): array
+    {
+        $m = DB::one(
+            'SELECT m.*, r.read_at, CONCAT(e.first_name, " ", e.last_name) AS sender, u.username FROM hr_message_recipients r
+               JOIN hr_messages m ON m.id = r.message_id LEFT JOIN users u ON u.id = m.created_by LEFT JOIN employees e ON e.id = u.employee_id
+              WHERE r.employee_id = ? AND r.message_id = ?',
+            [$employeeId, $id]
+        );
+        if (!$m) {
+            abort(404, __('Message not found.'));
+        }
+        return $m;
+    }
+
     public function fingerprint(): void
     {
         $user = Auth::requireEmployee();

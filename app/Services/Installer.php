@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 13;
+    public const SCHEMA_VERSION = 14;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -184,6 +184,12 @@ final class Installer
             self::addColumn('devices', 'transport', "ENUM('auto','tcp','udp') NOT NULL DEFAULT 'auto' AFTER comm_key");
             self::addColumn('devices', 'last_pull_at', 'DATETIME NULL AFTER transport');
             self::addColumn('devices', 'last_error', 'VARCHAR(255) NULL AFTER last_pull_at');
+        }
+        if ($version < 14) { // emails with attachments (messages from HR) and payslip emails; the message tables come from createSchema()
+            self::addColumn('email_queue', 'attachments', 'TEXT NULL AFTER body_text');
+            if (self::addColumn('payslips', 'emailed_at', 'DATETIME NULL AFTER note')) {
+                DB::run("UPDATE payslips p JOIN payroll_runs r ON r.id = p.run_id SET p.emailed_at = r.finalized_at WHERE r.status = 'finalized'"); // don't announce old payslips
+            }
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

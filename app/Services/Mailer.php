@@ -18,15 +18,10 @@ final class Mailer
 
     private static bool $flushScheduled = false;
 
-    /** Email can be hidden completely with 'email_notifications' => false in config. */
-    public static function available(): bool
-    {
-        return (bool) \App\Core\App::config('email_notifications', false);
-    }
-
+    /** Email is on (Settings → Email) and has a mail server and sender address. */
     public static function enabled(): bool
     {
-        if (!self::available() || !Settings::bool('mail_enabled')) {
+        if (!Settings::bool('mail_enabled')) {
             return false;
         }
         return match (Settings::get('mail_driver', 'smtp')) {
@@ -40,8 +35,11 @@ final class Mailer
         return (string) (Settings::get('mail_from_address') ?: Settings::get('smtp_username'));
     }
 
-    /** Adds a message to the queue (does nothing when email is not set up). */
-    public static function queue(string $toEmail, ?string $toName, string $subject, string $html, ?string $text = null, bool $force = false): bool
+    /**
+     * Adds a message to the queue (does nothing when email is not set up).
+     * @param list<array{path:string,name:string,type:string}> $attachments files to attach (path relative to the storage folder)
+     */
+    public static function queue(string $toEmail, ?string $toName, string $subject, string $html, ?string $text = null, bool $force = false, array $attachments = []): bool
     {
         $toEmail = trim($toEmail);
         if ((!$force && !self::enabled()) || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
@@ -53,6 +51,7 @@ final class Mailer
             'subject' => mb_substr($subject, 0, 255),
             'body_html' => $html,
             'body_text' => $text ?? self::htmlToText($html),
+            'attachments' => $attachments ? json_encode(array_values($attachments), JSON_UNESCAPED_UNICODE) : null,
             'created_at' => now(),
         ]);
         self::scheduleFlush();
@@ -168,10 +167,11 @@ final class Mailer
         }
     }
 
-    /** Builds a MIME message (multipart/alternative, UTF-8, base64 bodies). */
+    /** Builds a MIME message (multipart/alternative, UTF-8, base64 bodies; multipart/mixed around it when files are attached). */
     public static function message(array $row, string $from, string $fromName, bool $withToAndSubject): string
     {
         $boundary = 'b' . bin2hex(random_bytes(12));
+        $files = json_decode((string) ($row['attachments'] ?? ''), true) ?: [];
         $domain = substr((string) strrchr($from, '@'), 1) ?: 'localhost';
         $headers = [
             'Date: ' . date(DATE_RFC2822),
@@ -185,15 +185,76 @@ final class Mailer
             $headers,
             'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $domain . '>',
             'MIME-Version: 1.0',
-            'Content-Type: multipart/alternative; boundary="' . $boundary . '"',
+            'Content-Type: multipart/' . ($files ? 'mixed' : 'alternative') . '; boundary="' . $boundary . '"',
             'Auto-Submitted: auto-generated'
         );
-        $part = static fn (string $type, string $content) => "--$boundary\r\nContent-Type: $type; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-            . rtrim(chunk_split(base64_encode($content), 76, "\r\n")) . "\r\n";
-        return implode("\r\n", $headers) . "\r\n\r\n"
-            . $part('text/plain', $row['body_text'])
-            . $part('text/html', $row['body_html'])
-            . "--$boundary--\r\n";
+        $b64 = static fn (string $content) => rtrim(chunk_split(base64_encode($content), 76, "\r\n")) . "\r\n";
+        $alt = $files ? 'a' . bin2hex(random_bytes(12)) : $boundary;
+        $body = "--$alt\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . $b64($row['body_text'])
+            . "--$alt\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . $b64($row['body_html'])
+            . "--$alt--\r\n";
+        if (!$files) {
+            return implode("\r\n", $headers) . "\r\n\r\n" . $body;
+        }
+        $out = implode("\r\n", $headers) . "\r\n\r\n--$boundary\r\nContent-Type: multipart/alternative; boundary=\"$alt\"\r\n\r\n" . $body;
+        foreach ($files as $f) {
+            $path = self::storagePath((string) $f['path']);
+            $content = is_file($path) ? file_get_contents($path) : false;
+            if ($content === false) {
+                throw new \RuntimeException('Attachment not found: ' . $f['name']);
+            }
+            $name = self::encodeHeader((string) $f['name']);
+            $type = preg_match('#^[a-z]+/[a-z0-9.+\-]+$#i', (string) $f['type']) ? $f['type'] : 'application/octet-stream';
+            $out .= "--$boundary\r\nContent-Type: $type; name=\"$name\"\r\nContent-Disposition: attachment; filename=\"$name\"\r\n"
+                . "Content-Transfer-Encoding: base64\r\n\r\n" . $b64($content);
+        }
+        return $out . "--$boundary--\r\n";
+    }
+
+    /** Files kept outside the web root (storage/…). */
+    public static function storagePath(string $relative): string
+    {
+        $root = rtrim((string) (\App\Core\App::config('storage_path') ?: BASE_PATH . '/storage'), '/\\');
+        return $root . '/' . ltrim(str_replace('..', '', $relative), '/');
+    }
+
+    /**
+     * The look of every email: company bar, title, content, optional button and footer, right-to-left in Arabic.
+     * $content is HTML (escape it before); rows() builds a label → value table.
+     */
+    public static function page(string $title, string $content, ?string $link = null, ?string $button = null): string
+    {
+        $rtl = \App\Core\Lang::current() === 'ar';
+        $dir = $rtl ? 'rtl' : 'ltr';
+        $url = $link === null ? null : (str_starts_with($link, 'http') ? '' : \App\Core\App::origin()) . $link;
+        $company = Settings::get('company_name');
+        return '<!doctype html><html lang="' . \App\Core\Lang::current() . '" dir="' . $dir . '"><head><meta charset="utf-8"></head>'
+            . '<body style="margin:0;padding:24px;background:#f4f6f8;font-family:Tahoma,Segoe UI,Arial,sans-serif">'
+            . '<div dir="' . $dir . '" style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e7ec;border-radius:10px;overflow:hidden;text-align:' . ($rtl ? 'right' : 'left') . '">'
+            . '<div style="background:#161512;color:#f0c010;padding:14px 20px;font-weight:bold;border-bottom:3px solid #d5c46c">' . e($company) . '</div>'
+            . '<div style="padding:20px">'
+            . '<h2 style="margin:0 0 10px;font-size:18px;color:#17212b">' . e($title) . '</h2>'
+            . $content
+            . ($url !== null ? '<a href="' . e($url) . '" style="display:inline-block;background:#f0c010;color:#1a1400;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:bold">' . e((string) $button) . '</a>' : '')
+            . '</div><div style="padding:12px 20px;background:#f8fafb;color:#8a95a3;font-size:12px">'
+            . e(__('Automatic message from :company HR system.', [':company' => $company])) . '</div></div></body></html>';
+    }
+
+    /** A paragraph for page(). */
+    public static function paragraph(string $text): string
+    {
+        return '<p style="margin:0 0 16px;color:#334155;line-height:1.7">' . nl2br(e($text)) . '</p>';
+    }
+
+    /** A label → value table for page(). */
+    public static function rows(array $rows): string
+    {
+        $html = '';
+        foreach ($rows as $label => $value) {
+            $html .= '<tr><td style="padding:8px 12px;color:#5f6b7a;white-space:nowrap;border-bottom:1px solid #eef1f4;vertical-align:top">' . e((string) $label)
+                . '</td><td style="padding:8px 12px;color:#17212b;border-bottom:1px solid #eef1f4">' . e((string) $value) . '</td></tr>';
+        }
+        return '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px">' . $html . '</table>';
     }
 
     public static function encodeHeader(string $value): string
@@ -223,8 +284,37 @@ final class Mailer
         if (self::$flushScheduled || PHP_SAPI === 'cli') {
             return;
         }
+        self::afterResponse(null);
+    }
+
+    /**
+     * After the page has reached the browser: runs $work (e.g. the attendance emails that are due), then sends
+     * queued mail for up to a minute (a message to many employees queues many emails; the rest go with
+     * scripts/send-emails.php or "Send waiting emails now").
+     */
+    public static function afterResponse(?\Closure $work): void
+    {
+        if (PHP_SAPI === 'cli') {
+            if ($work !== null) {
+                $work();
+            }
+            return;
+        }
+        if (self::$flushScheduled) { // the response is already being finished by an earlier call: just add the work
+            if ($work !== null) {
+                register_shutdown_function(static function () use ($work): void {
+                    try {
+                        $work();
+                        self::processQueue(50);
+                    } catch (\Throwable $e) {
+                        error_log('Email queue: ' . $e->getMessage());
+                    }
+                });
+            }
+            return;
+        }
         self::$flushScheduled = true;
-        register_shutdown_function(static function (): void {
+        register_shutdown_function(static function () use ($work): void {
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close(); // don't block the next page while we talk to the mail server
             }
@@ -239,9 +329,15 @@ final class Mailer
                 flush();
             }
             ignore_user_abort(true);
-            set_time_limit(60);
+            set_time_limit(120);
             try {
-                self::processQueue(10);
+                if ($work !== null) {
+                    $work();
+                }
+                $until = microtime(true) + 60;
+                do {
+                    $r = self::processQueue(20);
+                } while ($r['sent'] + $r['failed'] > 0 && microtime(true) < $until);
             } catch (\Throwable $e) {
                 error_log('Email queue: ' . $e->getMessage());
             }

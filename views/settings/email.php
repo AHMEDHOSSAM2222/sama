@@ -11,10 +11,24 @@
     <div class="card-header"><h2><?= e(__('Email notifications')) ?></h2><?= $enabled ? status_badge('active') : '<span class="badge">' . e(__('Off')) . '</span>' ?></div>
     <div class="card-body stack" style="gap:12px">
       <label class="check"><input type="checkbox" name="mail_enabled" value="1"<?= $chk('mail_enabled') ?>>
-        <span><?= e(__('Send an email when a request is waiting for someone\'s approval')) ?><br>
-        <small class="muted"><?= e(__('Team leader, then administrative manager, then HR — each gets an email when the request reaches them.')) ?></small></span></label>
-      <label class="check"><input type="checkbox" name="notify_employee_decisions" value="1"<?= $chk('notify_employee_decisions') ?>>
-        <span><?= e(__('Also email the employee when their request is approved or rejected')) ?></span></label>
+        <span><b><?= e(__('Send emails')) ?></b><br>
+        <small class="muted"><?= e(__('Approvers get an email when a request reaches them (team leader, head of collection, HR). Everything below needs this switch.')) ?></small></span></label>
+      <fieldset style="margin:0">
+        <legend><?= e(__('Emails to employees')) ?></legend>
+        <div class="stack" style="gap:8px">
+          <label class="check"><input type="checkbox" name="notify_employee_decisions" value="1"<?= $chk('notify_employee_decisions') ?>>
+            <span><?= e(__('When their leave, permission or mission is approved or rejected')) ?></span></label>
+          <label class="check"><input type="checkbox" name="email_payslips" value="1"<?= $chk('email_payslips') ?>>
+            <span><?= e(__('When their payslip is ready')) ?><br><small class="muted"><?= e(__('Days worked and days deducted, like the payslip they see in the system (no amounts).')) ?></small></span></label>
+          <label class="check"><input type="checkbox" name="email_late" value="1"<?= $chk('email_late') ?>>
+            <span><?= e(__('When they were late: every morning, about the day before')) ?></span></label>
+          <label class="check"><input type="checkbox" name="email_absent" value="1"<?= $chk('email_absent') ?>>
+            <span><?= e(__('When they were absent: every morning, about the day before')) ?></span></label>
+          <label class="check"><input type="checkbox" name="email_monthly" value="1"<?= $chk('email_monthly') ?>>
+            <span><?= e(__('Their attendance summary for last month, on the 1st')) ?></span></label>
+          <p class="hint" style="margin:0"><?= e(__('Messages that HR writes (Messages to employees) are always emailed too. Employees also see all of these in the system (the bell).')) ?></p>
+        </div>
+      </fieldset>
       <div class="field"><label><?= e(__('HR notification emails')) ?> <span class="hint"><?= e(__('comma separated — empty = the emails of HR users\' employee records')) ?></span></label>
         <input type="text" name="hr_notify_emails" value="<?= e($s['hr_notify_emails']) ?>" placeholder="hr@company.com, manager@company.com"></div>
       <div class="field"><label><?= e(__('Email language')) ?></label>
@@ -61,6 +75,17 @@
       <div class="card-footer hint"><?= e(__('Save the settings first. The test is sent immediately, so you see any error right away.')) ?></div>
     </form>
 
+    <?php if ($noEmailCount): ?>
+    <div class="card">
+      <div class="card-header"><h2><?= e(__('Employees without an email')) ?></h2><span class="badge badge-late"><?= $noEmailCount ?></span></div>
+      <div class="card-body">
+        <p style="margin-top:0" class="muted"><?= e(__('They get everything in the system only. Add an email on their employee page (Edit → Email).')) ?></p>
+        <?php foreach ($noEmail as $m): ?><a class="chip" href="<?= e(url('/employees/' . $m['id'] . '/edit')) ?>"><?= e(full_name($m)) ?></a> <?php endforeach; ?>
+        <?php if ($noEmailCount > count($noEmail)): ?><span class="muted">+<?= $noEmailCount - count($noEmail) ?></span><?php endif; ?>
+      </div>
+    </div>
+    <?php endif; ?>
+
     <?php if ($missing): ?>
     <div class="card">
       <div class="card-header"><h2><?= e(__('Approvers without an email')) ?></h2><span class="badge badge-late"><?= count($missing) ?></span></div>
@@ -88,7 +113,7 @@
         </tbody>
       </table></div>
       <?php endif; ?>
-      <div class="card-footer hint"><?= e(__('Emails are sent right after each request is saved. For automatic retries, schedule "php scripts/send-emails.php" every few minutes (cron or Windows Task Scheduler).')) ?></div>
+      <div class="card-footer hint"><?= e(__('Emails are sent right after they are created (messages to many employees: for up to a minute). Schedule "php scripts/send-emails.php" every 5 minutes (cron or Windows Task Scheduler) to send the rest, retry failures and send the morning attendance emails on time.')) ?></div>
     </div>
   </div>
 </div>
