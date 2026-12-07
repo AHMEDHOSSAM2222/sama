@@ -24,6 +24,7 @@
     <div class="card-body stack" style="gap:12px">
       <?= render('requests/_mission_form') ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
+      <?= render('me/_route', ['route' => $route]) ?>
     </div>
   </form>
 </div>

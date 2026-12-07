@@ -496,3 +496,11 @@ dialog.dialog-wide { width: min(760px, calc(100vw - 32px)); }
 .perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px 20px; }
 .perm-grid .check input:disabled + span { opacity: .65; }
 .perm-tags { display: flex; flex-wrap: wrap; gap: 4px; max-width: 520px; }
+
+/* Who approves the employee's requests: Team leader → Head of collection → HR */
+.route-hint { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.route { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.route li { display: inline-flex; align-items: center; gap: 6px; }
+.route span { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-weight: 500; }
+.route li + li::before { content: "→"; color: var(--muted); }
+[dir="rtl"] .route li + li::before { content: "←"; }

@@ -1125,4 +1125,8 @@ return [
     'setting its clock' => 'ضبط ساعة الجهاز',
     'reading punches' => 'تنزيل الحركات',
     'sending employees' => 'إرسال الموظفين',
+    'Your request goes to' => 'طلبك بيروح لـ',
+    'You can see where it is waiting in the list.' => 'تقدر تشوف الطلب واقف عند مين في القائمة.',
+    'You are team leader of' => 'انت تيم ليدر على',
+    'You are head of collection of' => 'انت رئيس التحصيل على',
 ];

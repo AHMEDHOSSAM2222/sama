@@ -26,6 +26,26 @@ final class Workflow
     public static function start(string $type, int $requestId, int $employeeId): void
     {
         self::table($type);
+        foreach (self::chain($employeeId) as $i => [$role, $approver]) {
+            DB::insert('approval_steps', [
+                'request_type' => $type,
+                'request_id'   => $requestId,
+                'employee_id'  => $employeeId,
+                'step_order'   => $i + 1,
+                'role'         => $role,
+                'approver_id'  => $approver,
+                'status'       => $i === 0 ? 'pending' : 'waiting',
+            ]);
+        }
+        Notifier::stepPending($type, $requestId);
+    }
+
+    /**
+     * Who approves this employee's requests, in order.
+     * @return list<array{0:string,1:?int}> [role, approver employee id (null for HR)]
+     */
+    public static function chain(int $employeeId): array
+    {
         $emp = DB::one(
             'SELECT e.id, ' . Team::LEADER . ' AS team_leader_id, ' . Team::HEAD . ' AS head_id, d.manager_id FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
             [$employeeId]
@@ -49,18 +69,19 @@ final class Workflow
         if (Settings::bool('approval_hr') || !$chain) {
             $chain[] = ['hr', null];
         }
-        foreach ($chain as $i => [$role, $approver]) {
-            DB::insert('approval_steps', [
-                'request_type' => $type,
-                'request_id'   => $requestId,
-                'employee_id'  => $employeeId,
-                'step_order'   => $i + 1,
-                'role'         => $role,
-                'approver_id'  => $approver,
-                'status'       => $i === 0 ? 'pending' : 'waiting',
-            ]);
-        }
-        Notifier::stepPending($type, $requestId);
+        return $chain;
+    }
+
+    /**
+     * The same chain for showing to the employee: "Team leader — Omar Khaled", "Head of collection — …", "HR".
+     * @return list<string>
+     */
+    public static function route(int $employeeId): array
+    {
+        $chain = self::chain($employeeId);
+        $ids = array_values(array_filter(array_column($chain, 1)));
+        $names = $ids ? array_column(DB::all('SELECT id, CONCAT(first_name, " ", last_name) AS name FROM employees WHERE id IN (' . DB::in($ids) . ')', $ids), 'name', 'id') : [];
+        return array_map(static fn ($c) => self::stepLabel(['role' => $c[0], 'approver_name' => $names[$c[1]] ?? null]), $chain);
     }
 
     /** Records a request that HR created as already approved. */

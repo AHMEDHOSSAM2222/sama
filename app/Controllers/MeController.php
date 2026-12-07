@@ -46,7 +46,29 @@ final class MeController
             'month' => AttendanceEngine::summarize($monthData[$id]['days']),
             'balances' => LeaveService::balances($id, (int) date('Y')),
             'team' => $this->teamToday($id),
+            'org' => $this->org($id),
         ]);
+    }
+
+    /** The employee's company, team, team leader, head of collection, the teams they lead or head, and who approves their requests. */
+    private function org(int $employeeId): array
+    {
+        $org = DB::one(
+            'SELECT c.name AS company, t.name AS team, pt.name AS parent_team, d.name AS department,
+                    CONCAT(tl.first_name, " ", tl.last_name) AS team_leader, CONCAT(h.first_name, " ", h.last_name) AS head
+               FROM employees e ' . Team::JOINS . '
+               LEFT JOIN companies c ON c.id = e.company_id
+               LEFT JOIN employees tl ON tl.id = ' . Team::LEADER . ' AND tl.id <> e.id
+               LEFT JOIN employees h ON h.id = ' . Team::HEAD . ' AND h.id <> e.id
+              WHERE e.id = ?',
+            [$employeeId]
+        ) ?? [];
+        $teams = static fn (string $column) => array_map(
+            static fn ($r) => ($r['parent'] ? $r['parent'] . ' / ' : '') . $r['name'] . ($r['company'] ? ' (' . $r['company'] . ')' : ''),
+            DB::all("SELECT t.name, pt.name AS parent, c.name AS company FROM teams t LEFT JOIN teams pt ON pt.id = t.parent_id
+                      LEFT JOIN companies c ON c.id = t.company_id WHERE t.$column = ? ORDER BY c.name, pt.name, t.name", [$employeeId])
+        );
+        return $org + ['leads' => $teams('team_leader_id'), 'heads' => $teams('head_id'), 'route' => Workflow::route($employeeId)];
     }
 
     /** Today's status counts for a team leader's team (null when they lead nobody). */
@@ -97,6 +119,7 @@ final class MeController
             [$id]
         );
         view('me/leaves', [
+            'route' => Workflow::route($id),
             'title' => __('My leaves'),
             'balances' => LeaveService::balances($id, (int) date('Y')),
             'requests' => $requests,
@@ -135,6 +158,7 @@ final class MeController
         $id = (int) $user['employee_id'];
         $rows = DB::all('SELECT * FROM permission_requests WHERE employee_id = ? ORDER BY permission_date DESC, from_time DESC', [$id]);
         view('me/permissions', [
+            'route' => Workflow::route($id),
             'title' => __('My permissions'),
             'rows' => $rows,
             'steps' => Workflow::steps('permission', array_map('intval', array_column($rows, 'id'))),
@@ -167,6 +191,7 @@ final class MeController
         $user = Auth::requireEmployee();
         $rows = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$user['employee_id']]);
         view('me/missions', [
+            'route' => Workflow::route((int) $user['employee_id']),
             'title' => __('My missions'),
             'rows' => $rows,
             'steps' => Workflow::steps('mission', array_map('intval', array_column($rows, 'id'))),

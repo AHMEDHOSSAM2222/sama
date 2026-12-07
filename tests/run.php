@@ -1183,6 +1183,59 @@ test('web: a team leader can open their team and members, but not other employee
 });
 
 
+test('collection setup: collector → team leader → that team\'s head of collection → HR; heads, Finance and HR go straight to HR; the employee sees their team', function () use ($base, $annual, $userFor, $hrUser) {
+    $oldManager = (string) Settings::get('admin_manager_id');
+    Settings::set('admin_manager_id', '');
+    $dept = static fn (string $n) => DB::insert('departments', ['name' => $n]);
+    [$dHead, $dColl, $dFin, $dHr] = [$dept('Head Collection X'), $dept('Collection X'), $dept('Finance X'), $dept('HR X')];
+    $mk = static fn (string $code, string $first, int $d, array $more = []) => DB::insert('employees', ['code' => $code, 'first_name' => $first, 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $d] + $more);
+    $h1 = $mk('HCX-1', 'Hossam', $dHead);
+    $h2 = $mk('HCX-2', 'Karim', $dHead);
+    $la = $mk('HCX-LA', 'Leader', $dColl);
+    $lb = $mk('HCX-LB', 'Leader', $dColl);
+    $teamA = DB::insert('teams', ['name' => 'Team Alpha X', 'team_leader_id' => $la, 'head_id' => $h1]);
+    $teamB = DB::insert('teams', ['name' => 'Team Beta X', 'team_leader_id' => $lb, 'head_id' => $h2]);
+    DB::update('employees', ['team_id' => $teamA], 'id = ?', [$la]);   // leader B is not added to their own team
+    $ca = $mk('HCX-CA', 'Collector', $dColl, ['team_id' => $teamA]);
+    $cb = $mk('HCX-CB', 'Collector', $dColl, ['team_id' => $teamB]);
+    $fin = $mk('HCX-F', 'Finance', $dFin);
+    $hr = $mk('HCX-H', 'Hr', $dHr);
+    $flat = static fn (int $e) => array_map(static fn ($c) => $c[0] . ($c[1] ? ':' . $c[1] : ''), Workflow::chain($e));
+    try {
+        assert_eq(["team_leader:$la", "head:$h1", 'hr'], $flat($ca));
+        assert_eq(["team_leader:$lb", "head:$h2", 'hr'], $flat($cb), 'each team goes to its own head');
+        assert_eq(["head:$h1", 'hr'], $flat($la), 'a team leader: their head, then HR');
+        assert_eq(["head:$h2", 'hr'], $flat($lb), 'also when the leader was not added to the team they lead');
+        assert_eq(['hr'], $flat($h1), 'a head of collection: HR only');
+        assert_eq(['hr'], $flat($fin));
+        assert_eq(['hr'], $flat($hr));
+        assert_eq(['Team leader — Leader HCX-LA', 'Head of collection — Hossam HCX-1', 'HR'], Workflow::route($ca));
+        assert_true(in_array($ca, Team::memberIds($h1), true) && in_array($la, Team::memberIds($h1), true) && !in_array($cb, Team::memberIds($h1), true));
+        assert_true(in_array($lb, Team::memberIds($h2), true), 'head B sees leader B');
+
+        $id = LeaveService::create($ca, $annual, '2025-12-01', '2025-12-01', 'family');
+        [$laUser, $h1User, $h2User] = [$userFor($la), $userFor($h1), $userFor($h2)];
+        assert_throws(fn () => Workflow::act('leave', $id, $h1User, true), DomainException::class, 'cannot approve'); // the team leader first
+        assert_eq('pending', Workflow::act('leave', $id, $laUser, true));
+        assert_throws(fn () => Workflow::act('leave', $id, $h2User, true), DomainException::class, 'cannot approve'); // the other team's head
+        assert_eq('pending', Workflow::act('leave', $id, $h1User, true));
+        assert_eq('approved', Workflow::act('leave', $id, $hrUser, true));
+
+        DB::update('users', ['username' => 'collector.web', 'password_hash' => password_hash('collect123', PASSWORD_DEFAULT)], 'employee_id = ?', [$la]);
+        $cookie = web_login($base, 'collector.web', 'collect123');
+        [$code, $page] = http('GET', "$base/me", '', 'text/plain', [$cookie]);
+        assert_eq(200, $code);
+        foreach (['Team Alpha X', 'Hossam HCX-1', 'You are team leader of', 'Collection X'] as $text) {
+            assert_true(str_contains($page, $text), $text);
+        }
+        [, $page] = http('GET', "$base/me/leaves", '', 'text/plain', [$cookie]);
+        assert_true(str_contains($page, 'Head of collection — Hossam HCX-1') && !str_contains($page, 'administrative manager, then HR'), 'the leave form shows the real route');
+    } finally {
+        Settings::set('admin_manager_id', $oldManager);
+    }
+});
+
+
 test('team leader set on the department: first approver and team for everyone without their own', function () use ($deptId, $hrUser) {
     $d = DB::insert('departments', ['name' => 'Dept with leader']);
     $leader = DB::insert('employees', ['code' => 'DTL', 'first_name' => 'Dept', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d]);

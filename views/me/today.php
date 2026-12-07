@@ -44,6 +44,21 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
   </div>
 
   <div class="stack">
+    <div class="card">
+      <div class="card-header"><h2><?= icon('users') ?> <?= e(__('My team')) ?></h2></div>
+      <div class="card-body">
+        <dl class="dl">
+          <?php if ($org['company']): ?><dt><?= e(__('Company')) ?></dt><dd><?= e($org['company']) ?></dd><?php endif; ?>
+          <dt><?= e(__('Team')) ?></dt><dd><b><?= e($org['team'] ? ($org['parent_team'] ? $org['parent_team'] . ' / ' : '') . $org['team'] : '—') ?></b></dd>
+          <dt><?= e(__('Team leader')) ?></dt><dd><?= e($org['team_leader'] ?: '—') ?></dd>
+          <?php if ($org['head']): ?><dt><?= e(__('Head of collection')) ?></dt><dd><?= e($org['head']) ?></dd><?php endif; ?>
+          <dt><?= e(__('Department')) ?></dt><dd><?= e($org['department'] ?: '—') ?></dd>
+          <?php if ($org['leads']): ?><dt><?= e(__('You are team leader of')) ?></dt><dd><?= e(implode(' · ', $org['leads'])) ?></dd><?php endif; ?>
+          <?php if ($org['heads']): ?><dt><?= e(__('You are head of collection of')) ?></dt><dd><?= e(implode(' · ', $org['heads'])) ?></dd><?php endif; ?>
+        </dl>
+        <div style="margin-top:12px"><?= render('me/_route', ['route' => $org['route']]) ?></div>
+      </div>
+    </div>
     <?php if ($team): ?>
     <div class="card">
       <div class="card-header"><h2><?= icon('users') ?> <?= e(__('My team today')) ?></h2><a class="btn btn-sm" href="<?= e(url('/team')) ?>"><?= e(__('Details')) ?></a></div>

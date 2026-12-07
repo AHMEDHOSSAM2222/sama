@@ -43,7 +43,7 @@
       <?= render('leaves/_attachment_field', ['required' => true]) ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
       <p class="hint" style="margin:0"><?= e(__('Weekends and public holidays are not counted.')) ?></p>
-      <p class="hint" style="margin:0"><?= e(__('Your request goes to your team leader, then the administrative manager, then HR. You can see where it is waiting in the list.')) ?></p>
+      <?= render('me/_route', ['route' => $route]) ?>
     </div>
   </form>
 </div>

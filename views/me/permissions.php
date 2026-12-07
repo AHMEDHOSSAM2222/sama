@@ -29,6 +29,7 @@
           <?= $usage['max_minutes'] ? ' · ' . e(fmt_minutes($usage['minutes']) ?: '0:00') . ' / ' . e(fmt_minutes($usage['max_minutes'])) : '' ?></p>
       <?php endif; ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
+      <?= render('me/_route', ['route' => $route]) ?>
     </div>
   </form>
 </div>

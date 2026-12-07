@@ -22,8 +22,11 @@ final class Team
      */
     public const LEADER = 'COALESCE(e.team_leader_id, IF(t.team_leader_id = e.id AND pt.team_leader_id IS NOT NULL, pt.team_leader_id, t.team_leader_id), pt.team_leader_id, d.team_leader_id)';
 
-    /** An employee's head of collection (second approver): their team's, else the head of the team it sits in. */
-    public const HEAD = 'COALESCE(t.head_id, pt.head_id)';
+    /**
+     * An employee's head of collection (second approver): their team's, else the head of the team it sits in, else
+     * (a team leader not added to the team they lead) the head of a team they lead.
+     */
+    public const HEAD = 'COALESCE(t.head_id, pt.head_id, (SELECT lt.head_id FROM teams lt WHERE lt.team_leader_id = e.id AND lt.head_id IS NOT NULL ORDER BY lt.id LIMIT 1))';
 
     /** @return list<int> */
     public static function memberIds(int $employeeId): array
