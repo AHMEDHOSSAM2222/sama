@@ -28,6 +28,21 @@ final class Team
      */
     public const HEAD = 'COALESCE(t.head_id, pt.head_id, (SELECT lt.head_id FROM teams lt WHERE lt.team_leader_id = e.id AND lt.head_id IS NOT NULL ORDER BY lt.id LIMIT 1))';
 
+    /** @return list<int> active employees who are head of collection of at least one team */
+    public static function headIds(): array
+    {
+        return array_map('intval', array_column(DB::all(
+            "SELECT DISTINCT e.id FROM teams t JOIN employees e ON e.id = t.head_id WHERE e.status = 'active' ORDER BY e.id"
+        ), 'id'));
+    }
+
+    public static function isHead(int $employeeId): bool
+    {
+        return $employeeId > 0 && (bool) DB::val(
+            "SELECT 1 FROM teams t JOIN employees e ON e.id = t.head_id WHERE t.head_id = ? AND e.status = 'active' LIMIT 1", [$employeeId]
+        );
+    }
+
     /** @return list<int> */
     public static function memberIds(int $employeeId): array
     {

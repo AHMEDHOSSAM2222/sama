@@ -107,7 +107,8 @@ final class Notifier
         if ($step['role'] === 'hr') { // everyone with the requests page, except the requester
             return array_column(array_filter(Auth::usersWith('requests'), static fn ($u) => $u['employee_id'] !== $requesterEmployeeId), 'id');
         }
-        $rows = $step['approver_id'] ? DB::all('SELECT id FROM users WHERE active = 1 AND employee_id = ?', [$step['approver_id']]) : [];
+        $ids = Workflow::anyHead($step) ? array_diff(Team::headIds(), [$requesterEmployeeId]) : array_filter([(int) $step['approver_id']]);
+        $rows = $ids ? DB::all('SELECT id FROM users WHERE active = 1 AND employee_id IN (' . DB::in($ids) . ')', array_values($ids)) : [];
         return array_map('intval', array_column($rows, 'id'));
     }
 
@@ -226,9 +227,11 @@ final class Notifier
     {
         $out = [];
         if ($step['role'] !== 'hr') {
-            $emp = $step['approver_id'] ? DB::one('SELECT first_name, last_name, email FROM employees WHERE id = ?', [$step['approver_id']]) : null;
-            if ($emp && filter_var((string) $emp['email'], FILTER_VALIDATE_EMAIL)) {
-                $out[strtolower($emp['email'])] = full_name($emp);
+            $ids = Workflow::anyHead($step) ? array_diff(Team::headIds(), [(int) $step['employee_id']]) : array_filter([(int) $step['approver_id']]);
+            foreach ($ids ? DB::all('SELECT first_name, last_name, email FROM employees WHERE id IN (' . DB::in($ids) . ')', array_values($ids)) : [] as $emp) {
+                if (filter_var((string) $emp['email'], FILTER_VALIDATE_EMAIL)) {
+                    $out[strtolower($emp['email'])] = full_name($emp);
+                }
             }
             return $out;
         }

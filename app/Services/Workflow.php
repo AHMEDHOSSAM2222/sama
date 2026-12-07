@@ -15,12 +15,16 @@ use App\Core\Settings;
  *   3. HR
  * Steps that don't apply (no team leader, approver is the requester, step disabled in Settings) are left out,
  * and nobody approves the same request twice.
+ * A head of collection's own requests go straight to HR. When the administrative manager in Settings is
+ * "heads of collection", the manager step can be approved by any of them (whoever acts first).
  * Each request keeps its own steps, so everyone can see exactly where it is waiting.
  */
 final class Workflow
 {
     public const TABLES = ['leave' => 'leave_requests', 'permission' => 'permission_requests', 'mission' => 'missions'];
     public const ROLES = ['team_leader' => 'Team leader', 'head' => 'Head of collection', 'manager' => 'Administrative manager', 'hr' => 'HR'];
+    /** Value of the admin_manager_id setting meaning "any head of collection"; such a step is role head without an approver. */
+    public const ANY_HEAD = 'heads';
 
     /** Creates the approval steps for a new pending request. */
     public static function start(string $type, int $requestId, int $employeeId): void
@@ -42,7 +46,7 @@ final class Workflow
 
     /**
      * Who approves this employee's requests, in order.
-     * @return list<array{0:string,1:?int}> [role, approver employee id (null for HR)]
+     * @return list<array{0:string,1:?int}> [role, approver employee id (null for HR, and for "any head of collection")]
      */
     public static function chain(int $employeeId): array
     {
@@ -50,6 +54,10 @@ final class Workflow
             'SELECT e.id, ' . Team::LEADER . ' AS team_leader_id, ' . Team::HEAD . ' AS head_id, d.manager_id FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
             [$employeeId]
         ); // the employee's own team leader, otherwise their team's (e.g. CIB "Active" or a team inside it), otherwise the department's
+        $heads = Team::headIds();
+        if (in_array($employeeId, $heads, true)) {
+            return [['hr', null]]; // a head of collection's own requests: HR only, never through the other head
+        }
         $chain = [];
         $teamLeader = (int) ($emp['team_leader_id'] ?? 0);
         if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {
@@ -59,6 +67,11 @@ final class Workflow
         if (Settings::bool('approval_head') && $head && $head !== $employeeId) { // the team's head of collection takes the administrative manager's place
             if ($head !== $teamLeader) {
                 $chain[] = ['head', $head];
+            }
+        } elseif (empty($emp['manager_id']) && Settings::get('admin_manager_id') === self::ANY_HEAD) {
+            // any head of collection approves (unless the team leader already is one: nobody approves twice)
+            if (Settings::bool('approval_manager') && $heads && !in_array($teamLeader, $heads, true)) {
+                $chain[] = ['head', null];
             }
         } else {
             $manager = (int) ($emp['manager_id'] ?: Settings::get('admin_manager_id'));
@@ -81,7 +94,7 @@ final class Workflow
         $chain = self::chain($employeeId);
         $ids = array_values(array_filter(array_column($chain, 1)));
         $names = $ids ? array_column(DB::all('SELECT id, CONCAT(first_name, " ", last_name) AS name FROM employees WHERE id IN (' . DB::in($ids) . ')', $ids), 'name', 'id') : [];
-        return array_map(static fn ($c) => self::stepLabel(['role' => $c[0], 'approver_name' => $names[$c[1]] ?? null]), $chain);
+        return array_map(static fn ($c) => self::stepLabel(['role' => $c[0], 'approver_id' => $c[1], 'approver_name' => $names[$c[1]] ?? null]), $chain);
     }
 
     /** Records a request that HR created as already approved. */
@@ -177,7 +190,17 @@ final class Workflow
         if (Auth::can('requests', $user)) {
             return true;
         }
-        return $step['role'] !== 'hr' && $user['employee_id'] && (int) $user['employee_id'] === (int) $step['approver_id'];
+        $me = (int) ($user['employee_id'] ?? 0);
+        if (self::anyHead($step)) {
+            return $me && $me !== (int) $step['employee_id'] && Team::isHead($me);
+        }
+        return $step['role'] !== 'hr' && $me && $me === (int) $step['approver_id'];
+    }
+
+    /** A step any head of collection may approve. */
+    public static function anyHead(array $step): bool
+    {
+        return $step['role'] === 'head' && empty($step['approver_id']);
     }
 
     /**
@@ -212,6 +235,9 @@ final class Workflow
     /** "Team leader — Omar Khaled" */
     public static function stepLabel(array $step): string
     {
+        if (self::anyHead($step)) {
+            return __('Head of collection (any of them)');
+        }
         $role = __(self::ROLES[$step['role']] ?? $step['role']);
         return $step['role'] === 'hr' || empty($step['approver_name']) ? $role : $role . ' — ' . trim($step['approver_name']);
     }
@@ -225,9 +251,8 @@ final class Workflow
     {
         $staff = Auth::can('requests', $user);
         $emp = (int) ($user['employee_id'] ?? 0);
-        $where = $staff ? "(s.role = 'hr' OR s.approver_id = ?)" : "(s.role <> 'hr' AND s.approver_id = ?)";
-        $mine = self::pendingRequests($where, [$emp]);
-        $others = $staff ? self::pendingRequests("s.role <> 'hr' AND (s.approver_id IS NULL OR s.approver_id <> ?)", [$emp]) : [];
+        $mine = self::pendingRequests(self::mineWhere($staff, $emp), [$emp, $emp]);
+        $others = $staff ? self::pendingRequests("s.role <> 'hr' AND NOT (" . self::mineWhere(false, $emp) . ')', [$emp, $emp]) : [];
         return ['mine' => $mine, 'others' => $others];
     }
 
@@ -238,11 +263,14 @@ final class Workflow
         if (!$staff && !$emp) {
             return 0;
         }
-        return (int) DB::val(
-            "SELECT COUNT(*) FROM approval_steps s WHERE s.status = 'pending' AND " .
-            ($staff ? "(s.role = 'hr' OR s.approver_id = ?)" : "s.role <> 'hr' AND s.approver_id = ?"),
-            [$emp]
-        );
+        return (int) DB::val("SELECT COUNT(*) FROM approval_steps s WHERE s.status = 'pending' AND " . self::mineWhere($staff, $emp), [$emp, $emp]);
+    }
+
+    /** Steps waiting for this person (two ? = their employee id): assigned to them, any-head steps for a head, HR steps for HR. */
+    private static function mineWhere(bool $staff, int $emp): string
+    {
+        $anyHead = $emp && Team::isHead($emp) ? "(s.role = 'head' AND s.approver_id IS NULL AND s.employee_id <> ?)" : '(0 AND ? IS NULL)';
+        return '(' . ($staff ? "s.role = 'hr'" : '0') . " OR (s.role <> 'hr' AND s.approver_id <=> ?) OR $anyHead)";
     }
 
     private static function pendingRequests(string $where, array $params): array

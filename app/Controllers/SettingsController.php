@@ -57,7 +57,8 @@ final class SettingsController
         $shift = input_int('default_shift_id');
         Settings::set('default_shift_id', $shift && DB::val('SELECT id FROM shifts WHERE id = ?', [$shift]) ? (string) $shift : '');
         $manager = input_int('admin_manager_id');
-        Settings::set('admin_manager_id', $manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : '');
+        Settings::set('admin_manager_id', input('admin_manager_id') === \App\Services\Workflow::ANY_HEAD ? \App\Services\Workflow::ANY_HEAD
+            : ($manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : ''));
         flash('success', __('Settings saved.'));
         redirect('/settings');
     }

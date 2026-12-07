@@ -181,6 +181,7 @@ final class LeaveService
         return \App\Core\Auth::can('requests', $user)
             || ($me && $me === (int) $leave['employee_id'])
             || ($me && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND approver_id = ?", [$leave['id'], $me]))
+            || ($me && Team::isHead($me) && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND role = 'head' AND approver_id IS NULL", [$leave['id']]))
             || Team::canView($user, (int) $leave['employee_id']);
     }
 

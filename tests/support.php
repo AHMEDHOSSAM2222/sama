@@ -267,3 +267,26 @@ function web_login(string $base, string $username, string $password): string
     [, , $headers] = http('POST', "$base/login", http_build_query(['_csrf' => $m[1] ?? '', 'username' => $username, 'password' => $password]), 'application/x-www-form-urlencoded', [$jar]);
     return $cookie($headers, $jar);
 }
+
+/** The values a browser would send back for a form (selected options, checked boxes), by the form's action. */
+function form_fields(string $html, string $action): array
+{
+    $doc = new DOMDocument();
+    @$doc->loadHTML($html);
+    $xp = new DOMXPath($doc);
+    $fields = [];
+    foreach ($xp->query("//form[@action=\"$action\"]//input | //form[@action=\"$action\"]//select | //form[@action=\"$action\"]//textarea") as $el) {
+        $name = $el->getAttribute('name');
+        $type = $el->getAttribute('type');
+        if ($name === '' || (in_array($type, ['checkbox', 'radio'], true) && !$el->hasAttribute('checked'))) {
+            continue;
+        }
+        if ($el->nodeName === 'select') {
+            $sel = $xp->query('.//option[@selected]', $el)->item(0) ?? $xp->query('.//option', $el)->item(0);
+            $fields[$name] = $sel ? $sel->getAttribute('value') : '';
+        } else {
+            $fields[$name] = $el->nodeName === 'textarea' ? $el->textContent : $el->getAttribute('value');
+        }
+    }
+    return $fields;
+}

@@ -1230,6 +1230,42 @@ test('collection setup: collector → team leader → that team\'s head of colle
         }
         [, $page] = http('GET', "$base/me/leaves", '', 'text/plain', [$cookie]);
         assert_true(str_contains($page, 'Head of collection — Hossam HCX-1') && !str_contains($page, 'administrative manager, then HR'), 'the leave form shows the real route');
+
+        // the administrative manager is one of the heads: the other head's own request still goes straight to HR
+        Settings::set('admin_manager_id', (string) $h1);
+        assert_eq(["manager:$h1", 'hr'], $flat($fin));
+        assert_eq(['hr'], $flat($h2), 'the other head is not asked');
+
+        // "Heads of collection (any of them approves)": Finance and HR requests wait at both heads, whoever acts first decides
+        DB::insert('users', ['username' => 'heads.admin', 'password_hash' => password_hash('headsadmin1', PASSWORD_DEFAULT), 'role' => 'admin']);
+        $admin = web_login($base, 'heads.admin', 'headsadmin1');
+        [, $form] = http('GET', "$base/settings", '', 'text/plain', [$admin]);
+        $fields = form_fields($form, '/settings');
+        assert_true(str_contains($form, 'value="' . Workflow::ANY_HEAD . '"'), 'the settings offer "heads of collection"');
+        $fields['admin_manager_id'] = Workflow::ANY_HEAD;
+        [$code] = http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$admin]);
+        assert_eq(302, $code);
+        Settings::flush();
+        assert_eq(Workflow::ANY_HEAD, Settings::get('admin_manager_id'));
+        assert_eq(['head', 'hr'], $flat($fin));
+        assert_eq(['hr'], $flat($h1));
+        assert_eq(['hr'], $flat($h2));
+        assert_eq(["team_leader:$la", "head:$h1", 'hr'], $flat($ca), 'collection teams keep their own head');
+        assert_eq(['Head of collection (any of them)', 'HR'], Workflow::route($fin));
+        $id = LeaveService::create($fin, $annual, '2025-12-02', '2025-12-02', 'family');
+        foreach ([$h1, $h2] as $h) {
+            assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.employee_id = ? AND n.kind = 'approval_needed' AND n.request_id = ?", [$h, $id]), "head $h is notified");
+        }
+        $waiting = static fn (array $list) => in_array($id, array_map(static fn ($r) => (int) $r['request_id'], array_filter($list, static fn ($r) => $r['request_type'] === 'leave')), true);
+        assert_true($waiting(Workflow::inbox($h1User)['mine']) && $waiting(Workflow::inbox($h2User)['mine']) && !$waiting(Workflow::inbox($laUser)['mine']), 'both heads see it, a team leader does not');
+        assert_true($waiting(Workflow::inbox($hrUser)['others']) && !$waiting(Workflow::inbox($hrUser)['mine']), 'HR sees where it waits');
+        assert_eq(1, Workflow::inboxCount($h2User));
+        assert_throws(fn () => Workflow::act('leave', $id, $laUser, true), DomainException::class, 'cannot approve');
+        assert_eq('pending', Workflow::act('leave', $id, $h2User, true));
+        assert_true(!$waiting(Workflow::inbox($h1User)['mine']), 'gone from the other head once decided');
+        assert_eq('approved', Workflow::act('leave', $id, $hrUser, true));
+        $h2Name = (string) DB::val('SELECT username FROM users WHERE employee_id = ?', [$h2]);
+        assert_eq($h2Name, DB::val("SELECT u.username FROM approval_steps s JOIN users u ON u.id = s.acted_by WHERE s.request_type = 'leave' AND s.request_id = ? AND s.role = 'head'", [$id]), 'who approved is kept');
     } finally {
         Settings::set('admin_manager_id', $oldManager);
     }
@@ -1863,7 +1899,7 @@ test('head of collection: team leader → head of collection → HR; inner teams
     assert_eq(["team_leader:$innerLead", "head:$head", 'hr'], $chain($a), 'inner team: its leader, then the outer team\'s head, then HR');
     assert_eq(["team_leader:$outerLead", "head:$head", 'hr'], $chain($c));
     assert_eq(["team_leader:$outerLead", "head:$head", 'hr'], $chain($innerLead), 'the inner leader goes up to the outer leader, then the head');
-    assert_eq(["team_leader:$outerLead", "manager:$mgr", 'hr'], $chain($head), 'the head\'s own request: their manager instead');
+    assert_eq(['hr'], $chain($head), 'the head\'s own request goes straight to HR');
     assert_eq(["team_leader:$outerLead", "manager:$mgr", 'hr'], $chain($z), 'a team without a head keeps the administrative manager');
     assert_eq(["team_leader:$head", 'hr'], $chain($s), 'nobody approves twice');
     $head2 = $mk('HD-HEAD2');

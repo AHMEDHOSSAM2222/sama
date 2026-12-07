@@ -20,7 +20,7 @@ $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
     || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
     || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? OR team_leader_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
-    || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
+    || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? OR head_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
 );
 $showApprovals = $can('requests') || ($u && $u['employee_id'] && ($isApprover || $approvalCount));
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';

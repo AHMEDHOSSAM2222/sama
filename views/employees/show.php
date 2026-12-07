@@ -10,7 +10,8 @@ $tabs = [
     'missions' => __('Missions'), 'payroll' => __('Payroll'), 'documents' => __('Documents'), 'access' => __('Fingerprint & login'),
 ];
 $badge = ['leaves' => $counts['leaves'], 'permissions' => $counts['permissions'], 'missions' => $counts['missions']];
-$manager = $emp['manager_name'] ?: (Settings::get('admin_manager_id') ? App\Core\DB::val("SELECT CONCAT(first_name, ' ', last_name) FROM employees WHERE id = ?", [Settings::get('admin_manager_id')]) : null);
+$manager = $emp['manager_name'] ?: (Settings::get('admin_manager_id') === App\Services\Workflow::ANY_HEAD ? __('Heads of collection (any of them approves)')
+    : (Settings::get('admin_manager_id') ? App\Core\DB::val("SELECT CONCAT(first_name, ' ', last_name) FROM employees WHERE id = ?", [Settings::get('admin_manager_id')]) : null));
 $self = [['id' => $eid, 'code' => $emp['code'], 'first_name' => $emp['first_name'], 'last_name' => $emp['last_name']]];
 if ($tab === 'access') {
     push_script('js/fingerprint.js');

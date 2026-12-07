@@ -1129,4 +1129,7 @@ return [
     'You can see where it is waiting in the list.' => 'تقدر تشوف الطلب واقف عند مين في القائمة.',
     'You are team leader of' => 'انت تيم ليدر على',
     'You are head of collection of' => 'انت رئيس التحصيل على',
+    'Head of collection (any of them)' => 'رئيس التحصيل (أي واحد فيهم)',
+    'Heads of collection (any of them approves)' => 'رؤساء التحصيل (أي واحد فيهم يوافق)',
+    'A head of collection\'s own requests always go straight to HR.' => 'طلبات رئيس التحصيل نفسه بتروح للموارد البشرية على طول.',
 ];
