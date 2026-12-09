@@ -1124,6 +1124,7 @@ return [
     'reading its details' => 'قراءة بيانات الجهاز',
     'setting its clock' => 'ضبط ساعة الجهاز',
     'reading punches' => 'تنزيل الحركات',
+    'A download from this terminal is still running (the automatic one every 5 minutes, the scheduled task or another user). The terminal talks to one program at a time; wait a minute and try again.' => 'فيه تنزيل شغال دلوقتي من الجهاز ده (التنزيل التلقائي كل 5 دقايق، أو المهمة المجدولة، أو مستخدم تاني). الجهاز بيكلم برنامج واحد بس في نفس الوقت؛ استنى دقيقة وجرّب تاني.',
     'sending employees' => 'إرسال الموظفين',
     'Your request goes to' => 'طلبك بيروح لـ',
     'You can see where it is waiting in the list.' => 'تقدر تشوف الطلب واقف عند مين في القائمة.',

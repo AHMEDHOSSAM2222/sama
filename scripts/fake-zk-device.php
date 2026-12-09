@@ -15,6 +15,8 @@ declare(strict_types=1);
  * legacy (true = no buffered reads, like very old firmware), tcp (false = UDP only),
  * busy (true = behaves like a terminal another program is connected to: TCP accepted then closed, UDP ignored),
  * mute (list of command numbers left unanswered, e.g. [1504] = stalls while sending a table),
+ * mute_once (the same, but only the next time each command comes; then it answers again),
+ * slow ({"1503": 8} = takes 8 seconds before answering that command, like a terminal preparing many punches),
  * rwb_stream (true = answers a buffered read with the data stream at once), drop_ack (N = loses the final
  * ACK of the next N UDP data blocks, like a lost packet),
  * users[], attendance[].
@@ -135,6 +137,14 @@ function handle(Conn $c, string $packet, string $stateFile): array
     if (in_array($cmd, $s['mute'] ?? [], true)) {
         save_state($stateFile, $s);
         return [];
+    }
+    if (in_array($cmd, $s['mute_once'] ?? [], true)) {
+        $s['mute_once'] = array_values(array_diff($s['mute_once'], [$cmd]));
+        save_state($stateFile, $s);
+        return [];
+    }
+    if (($delay = (float) ($s['slow'][(string) $cmd] ?? 0)) > 0) {
+        usleep((int) ($delay * 1e6));
     }
     if ($cmd === Zk::CMD_CONNECT) {
         $c->session = random_int(1, 60000);

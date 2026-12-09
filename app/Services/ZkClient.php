@@ -64,7 +64,9 @@ final class ZkClient
         private int $commKey = 0,
         private string $mode = 'auto',     // auto | tcp | udp
         private float $timeout = 5.0,
+        private float $dataTimeout = 60.0, // a terminal with many punches can take this long to prepare the table
     ) {
+        $this->dataTimeout = max($this->timeout, $this->dataTimeout);
     }
 
     public function transport(): string
@@ -92,26 +94,53 @@ final class ZkClient
     {
         $errors = [];
         foreach ($this->mode === 'auto' ? ['tcp', 'udp'] : [$this->mode] as $t) {
-            for ($try = 0; ; $try++) {
-                try {
-                    $this->open($t);
-                    $this->handshake();
-                    return $this;
-                } catch (\RuntimeException $e) {
-                    $this->close();
-                    if (str_contains($e->getMessage(), 'Comm Key')) {
-                        throw $e;  // the terminal answered: trying the other transport will not help
-                    }
-                    if ($e->getCode() === self::BUSY && $try === 0) {
-                        usleep(2_000_000);   // busy with another program: it may be done in a moment
-                        continue;
-                    }
-                    $errors[] = strtoupper($t) . ': ' . $e->getMessage();
-                    break;
+            try {
+                return $this->login($t);
+            } catch (\RuntimeException $e) {
+                if (str_contains($e->getMessage(), 'Comm Key')) {
+                    throw $e;  // the terminal answered: trying the other transport will not help
                 }
+                $errors[] = strtoupper($t) . ': ' . $e->getMessage();
             }
         }
         throw new \RuntimeException(implode(' / ', $errors));
+    }
+
+    /**
+     * Starts a new session over the transport that worked, after a step stopped half way
+     * (the old session may still be sending the rest of a table).
+     */
+    public function reconnect(): self
+    {
+        $t = $this->transport ?: ($this->mode === 'udp' ? 'udp' : 'tcp');
+        if ($this->sock) {
+            try {
+                $this->send(self::CMD_EXIT, '');   // ends the old session on the terminal; no need to wait for its answer
+            } catch (\RuntimeException) {
+            }
+        }
+        $this->close();
+        $this->log('-- connecting again');
+        usleep(500_000);
+        return $this->login($t);
+    }
+
+    private function login(string $t): self
+    {
+        for ($try = 0; ; $try++) {
+            try {
+                $this->open($t);
+                $this->handshake();
+                return $this;
+            } catch (\RuntimeException $e) {
+                $this->close();
+                if ($e->getCode() === self::BUSY && $try === 0 && !str_contains($e->getMessage(), 'Comm Key')) {
+                    usleep(2_000_000);   // busy with another program: it may be done in a moment
+                    continue;
+                }
+                throw $e;
+            }
+        }
     }
 
     public function disconnect(): void
@@ -137,8 +166,8 @@ final class ZkClient
                 ? 'port closed (connection refused)'
                 : 'cannot reach the address (' . ($errstr ?: 'no connection') . ')');
         }
-        $sec = (int) $this->timeout;
-        stream_set_timeout($sock, $sec, (int) (($this->timeout - $sec) * 1e6));
+        $this->sock = $sock;
+        $this->wait($this->timeout);
         if ($t === 'udp' && function_exists('socket_import_stream')) {
             // A table arrives as a burst of UDP packets; Windows' default receive buffer is small.
             $raw = @socket_import_stream($sock);
@@ -146,7 +175,6 @@ final class ZkClient
                 @socket_set_option($raw, SOL_SOCKET, SO_RCVBUF, 1 << 20);
             }
         }
-        $this->sock = $sock;
     }
 
     private function close(): void
@@ -464,10 +492,10 @@ final class ZkClient
     // ------------------------------------------------------------------ packets
 
     /** @return array{0:int, 1:string, 2:int} [reply code, data, session id] */
-    private function command(int $cmd, string $data = ''): array
+    private function command(int $cmd, string $data = '', ?float $wait = null): array
     {
         $this->send($cmd, $data);
-        [$code, $session, $reply, $body] = $this->receive();
+        [$code, $session, $reply, $body] = $this->receive($wait);
         $this->reply = $reply;
         return [$code, $body, $session];
     }
@@ -489,21 +517,34 @@ final class ZkClient
         }
     }
 
-    /** @return array{0:int, 1:int, 2:int, 3:string} [code, session, reply id, data] */
-    private function receive(): array
+    /**
+     * @param float|null $wait how long to wait for the packet (longer while the terminal prepares a table)
+     * @return array{0:int, 1:int, 2:int, 3:string} [code, session, reply id, data]
+     */
+    private function receive(?float $wait = null): array
     {
+        $wait ??= $this->timeout;
         if ($this->transport === 'tcp') {
-            $top = unpack('vm1/vm2/Vlen', $this->readExact(8));
-            if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
-                throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
+            if ($wait !== $this->timeout) {
+                $this->wait($wait);
             }
-            $packet = $this->readExact($top['len']);
+            try {
+                $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $wait));
+                if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
+                    throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
+                }
+                $packet = $this->readExact($top['len'], $wait);
+            } finally {
+                if ($wait !== $this->timeout && $this->sock) {
+                    $this->wait($this->timeout);
+                }
+            }
         } else {
             $r = [$this->sock];
             $w = $e = null;
-            $sec = (int) $this->timeout;
-            if (!@stream_select($r, $w, $e, $sec, (int) (($this->timeout - $sec) * 1e6))) {
-                $this->log('  < nothing within ' . round($this->timeout, 1) . ' s');
+            $sec = (int) $wait;
+            if (!@stream_select($r, $w, $e, $sec, (int) (($wait - $sec) * 1e6))) {
+                $this->log('  < nothing within ' . round($wait, 1) . ' s');
                 throw new \RuntimeException('no answer (timeout)');
             }
             $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
@@ -516,14 +557,20 @@ final class ZkClient
         return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
     }
 
-    private function readExact(int $n): string
+    private function wait(float $seconds): void
+    {
+        $sec = (int) $seconds;
+        stream_set_timeout($this->sock, $sec, (int) (($seconds - $sec) * 1e6));
+    }
+
+    private function readExact(int $n, ?float $wait = null): string
     {
         $buf = '';
         while (strlen($buf) < $n) {
             $chunk = @fread($this->sock, $n - strlen($buf));
             if ($chunk === false || $chunk === '') {
                 $meta = stream_get_meta_data($this->sock);
-                $this->log(!empty($meta['timed_out']) ? '  < nothing within ' . round($this->timeout, 1) . ' s' : '  < the terminal closed the connection');
+                $this->log(!empty($meta['timed_out']) ? '  < nothing within ' . round($wait ?? $this->timeout, 1) . ' s' : '  < the terminal closed the connection');
                 throw new \RuntimeException(!empty($meta['timed_out']) ? 'no answer (timeout)' : 'connection closed');
             }
             $buf .= $chunk;
@@ -534,7 +581,8 @@ final class ZkClient
     /** Reads a large table (users / punches): buffered read on current firmware, direct command on old firmware. */
     private function readData(int $cmd, int $fct = 0, string $legacyArg = ''): string
     {
-        [$code, $data] = $this->command(self::CMD_READ_BUFFER, pack('cvVV', 1, $cmd, $fct, 0));
+        $this->log("  (waiting up to {$this->dataTimeout} s while the terminal prepares the table)");
+        [$code, $data] = $this->command(self::CMD_READ_BUFFER, pack('cvVV', 1, $cmd, $fct, 0), $this->dataTimeout);
         if ($code === self::CMD_DATA) {
             return $data;
         }
@@ -584,7 +632,7 @@ final class ZkClient
     /** Receives a reply that is either one DATA packet or PREPARE_DATA, DATA… and a final ACK_OK. */
     private function collect(): string
     {
-        [$code, , $reply, $data] = $this->receive();
+        [$code, , $reply, $data] = $this->receive($this->dataTimeout);
         $this->reply = $reply;
         if ($code === self::CMD_DATA) {
             return $data;
@@ -600,7 +648,8 @@ final class ZkClient
     {
         $out = '';
         while (true) {
-            [$code, , , $data] = $this->receive();
+            // Over UDP a packet can get lost: waiting long for it only delays asking for the block again.
+            [$code, , , $data] = $this->receive($this->transport === 'tcp' ? $this->dataTimeout : null);
             if ($code === self::CMD_DATA) {
                 $out .= $data;
             } elseif ($code === self::ACK_OK) {

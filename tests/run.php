@@ -71,6 +71,7 @@ Installer::seedDefaults('Test Co', '5,6');
 Settings::flush();
 Settings::applyTimezone();
 Settings::set('device_auto_pull', '0');   // no downloads in the background of the web tests (one test turns it on)
+DevicePull::$dataTimeout = 3;              // the fake terminal answers at once: stalls are found in seconds, not a minute
 
 // ================================================================= CBOR
 test('CBOR decodes maps, negative ints, byte strings and nesting', function () {
@@ -1197,6 +1198,25 @@ test('ZK client: table sent as a stream at once, and a lost UDP packet is asked 
     assert_eq(0, fake_zk_state($fake)['drop_ack']);
 });
 
+test('ZK client: waits longer while a terminal prepares a big table than for other answers', function () use ($fake) {
+    fake_zk_state($fake, static fn ($s) => ['slow' => ['1503' => 1.6]] + $s);
+    try {
+        foreach (['tcp', 'udp'] as $t) {
+            $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 1, 4))->connect();
+            assert_eq(3, count($zk->attendance()), "$t: waited for the table");
+            $zk->disconnect();
+            $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 1, 1))->connect();
+            assert_throws(fn () => $zk->attendance(), RuntimeException::class, 'timeout');
+            $zk->reconnect();   // a clean session after the stalled one
+            usleep(1_000_000);  // the fake answers the old request late; the new session must not mind
+            assert_eq(3, $zk->sizes(true)['records'], "$t: new session works");
+            $zk->disconnect();
+        }
+    } finally {
+        fake_zk_state($fake, static fn ($s) => ['slow' => []] + $s);
+    }
+});
+
 test('pull terminal: queued employees uploaded, punches downloaded once, clock fixed, real serial read', function () use ($fake, $emp) {
     fake_zk_state($fake, static fn ($s) => ['clock_offset' => -3600] + $s);
     DB::update('employees', ['card_number' => '12345'], 'id = ?', [$emp]);
@@ -1266,6 +1286,42 @@ test('pull terminal: a terminal that stalls while sending punches says which ste
     assert_eq(1, $r['done']);
     $udp = ['ip_address' => '10.10.10.29', 'port' => 4370, 'transport' => 'udp'];
     assert_true(str_contains(DevicePull::explain('no answer (timeout)', $udp), 'set to UDP only'));
+});
+
+test('pull terminal: a terminal that stalls once while sending punches is asked again on a new session', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    $stored = count(fake_zk_state($fake)['attendance']);
+    foreach (['tcp', 'udp'] as $t) {
+        $d['transport'] = $t;
+        fake_zk_state($fake, static fn ($s) => ['mute_once' => [ZkClient::CMD_READ_CHUNK]] + $s);
+        $r = DevicePull::run($d);
+        assert_eq($stored, $r['read'], "$t: all punches read the second time");
+        assert_eq([], fake_zk_state($fake)['mute_once']);
+        assert_eq(null, DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]));
+    }
+});
+
+test('pull terminal: one connection per terminal: a second download waits for the first and then says so', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    $c = App\Core\App::config('db');
+    $other = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']), $c['user'], $c['pass']);
+    $name = 'sama_pull_' . substr(md5((string) $c['name']), 0, 12) . '_' . $d['id'];
+    assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn());   // another process is downloading from it
+    DevicePull::$busyWait = 1;
+    $before = DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]);
+    try {
+        $t = microtime(true);
+        assert_throws(fn () => DevicePull::run($d), RuntimeException::class, 'still running');
+        assert_true(microtime(true) - $t >= 0.9, 'waited for the other download');
+        assert_eq($before, DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]), 'not the terminal\'s fault');
+        assert_true(str_contains(DevicePull::explain('another download from this terminal is still running', $d), 'one program at a time'));
+        $other->query("SELECT RELEASE_LOCK('$name')");
+        assert_eq(0, DevicePull::run($d)['new'], 'free again');
+        assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn(), 'released after the download');
+        $other->query("SELECT RELEASE_LOCK('$name')");
+    } finally {
+        DevicePull::$busyWait = 90;
+    }
 });
 
 test('pull terminal: an unreachable terminal records the error and keeps its commands queued', function () {

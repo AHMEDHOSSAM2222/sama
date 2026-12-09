@@ -40,6 +40,9 @@ final class DevicePull
             $before = date('Y-m-d H:i:s', $now - self::EVERY * 60 - 60);
             foreach (DB::all("SELECT * FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL
                                AND (last_pull_at IS NULL OR last_pull_at < ?) ORDER BY id", [$before]) as $d) {
+                if (PHP_SAPI !== 'cli') {
+                    @set_time_limit(300);   // per terminal: one with many punches can take a few minutes
+                }
                 try {
                     $out[(int) $d['id']] = self::run($d);
                 } catch (\Throwable $e) {
@@ -68,6 +71,12 @@ final class DevicePull
         return 'sama_pull_' . substr(md5((string) (App::config('db')['name'] ?? '')), 0, 12);
     }
 
+    /** Seconds to wait for a terminal to prepare its punches or people (many punches take a while). */
+    public static float $dataTimeout = 60.0;
+
+    /** Seconds to wait for another download from the same terminal to finish (terminals talk to one program at a time). */
+    public static int $busyWait = 90;
+
     public static function client(array $device, float $timeout = 5.0): ZkClient
     {
         return new ZkClient(
@@ -75,7 +84,8 @@ final class DevicePull
             (int) ($device['port'] ?: 4370),
             (int) ($device['comm_key'] ?? 0),
             (string) ($device['transport'] ?: 'auto'),
-            $timeout
+            $timeout,
+            self::$dataTimeout
         );
     }
 
@@ -86,7 +96,7 @@ final class DevicePull
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
         } finally {
-            $zk->disconnect();
+            self::close($zk, $device);
         }
         self::saved($device, $info, null);
         return $info;
@@ -121,6 +131,7 @@ final class DevicePull
                         throw $e;
                     }
                     $people = null;   // unknown: nothing is uploaded now, the next download looks again
+                    $zk->reconnect(); // the terminal may still be sending the list: start a clean session
                 }
                 if ($people === 0) {
                     $result['uploaded'] = DeviceService::syncAll($id);
@@ -146,7 +157,16 @@ final class DevicePull
 
             // Punches first: they matter most, and are saved even if sending employees fails afterwards.
             $step = 'reading punches';
-            $rows = $zk->attendance();
+            try {
+                $rows = $zk->attendance();
+            } catch (\RuntimeException $e) {
+                if ($e instanceof \PDOException) {
+                    throw $e;
+                }
+                // Once more on a new session: a terminal that stalled half way usually sends everything the second time.
+                $zk->reconnect();
+                $rows = $zk->attendance();
+            }
             $result['read'] = count($rows);
             $since = $from !== null ? $from . ' 00:00:00' : self::since($id);
             $result['new'] = DeviceService::storePunches($id, (static function () use ($rows, $since) {
@@ -178,6 +198,9 @@ final class DevicePull
                         throw $e;
                     }
                     // Punches and commands are done; the list is read again next time.
+                    if ($reboot) {
+                        $zk->reconnect();
+                    }
                 }
             }
             foreach ($reboot as $cid) {
@@ -192,7 +215,7 @@ final class DevicePull
             self::saved($device, null, $e->getMessage());
             throw $e;
         } finally {
-            $zk->disconnect();
+            self::close($zk, $device);
         }
         self::saved($device, $info, null);
         return $result;
@@ -209,7 +232,7 @@ final class DevicePull
             self::saved($device, null, $e->getMessage());
             throw $e;
         } finally {
-            $zk->disconnect();
+            self::close($zk, $device);
         }
         self::storeUsers((int) $device['id'], $users);
         self::saved($device, $info, null);
@@ -242,6 +265,9 @@ final class DevicePull
         if (str_contains($error, 'Comm Key')) {
             return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
         }
+        if (str_contains($error, 'another download from this terminal is still running')) {
+            return __('A download from this terminal is still running (the automatic one every 5 minutes, the scheduled task or another user). The terminal talks to one program at a time; wait a minute and try again.');
+        }
         if (preg_match('/stopped answering while (reading its details|setting its clock|reading punches|sending employees)/', $error, $m)) {
             return __('Connected to the terminal (the Comm Key is right), but it stopped answering while :step. Click "Download punches now" again: punches already saved are kept and duplicates are ignored. If it keeps stopping at the same step, change Protocol on this page (TCP or UDP), save and try again, and run scripts/zk-test.php on this computer to see where it stops. Technical detail: :e', [
                 ':step' => __($m[1]), ':e' => $error,
@@ -263,17 +289,39 @@ final class DevicePull
         return __('Cannot connect to the terminal: :e', [':e' => $error]);
     }
 
+    /**
+     * Connects to the terminal. Only one connection per terminal at a time across the web server, the automatic
+     * download and the scheduled script: a second session makes the terminal stop sending the first one its table.
+     */
     private static function connect(array $device): ZkClient
     {
         if (empty($device['ip_address'])) {
             throw new \RuntimeException(__('This terminal has no IP address.'));
         }
+        if ((int) DB::val('SELECT GET_LOCK(?, ?)', [self::deviceLock($device), self::$busyWait]) !== 1) {
+            throw new \RuntimeException('another download from this terminal is still running');   // not saved as the terminal's error
+        }
         try {
             return self::client($device)->connect();
         } catch (\RuntimeException $e) {
+            DB::val('SELECT RELEASE_LOCK(?)', [self::deviceLock($device)]);
             self::saved($device, null, $e->getMessage());
             throw $e;
         }
+    }
+
+    private static function close(ZkClient $zk, array $device): void
+    {
+        try {
+            $zk->disconnect();
+        } finally {
+            DB::val('SELECT RELEASE_LOCK(?)', [self::deviceLock($device)]);
+        }
+    }
+
+    private static function deviceLock(array $device): string
+    {
+        return self::lockName() . '_' . (int) $device['id'];
     }
 
     /** Return code of an employee upload skipped because the terminal has the number under someone else's name. */
