@@ -58,7 +58,9 @@ if ($tab === 'access') {
           <dt><?= e(__('Shift')) ?></dt><dd><?= e($shift['name'] ?? '') ?> <small class="muted"><?= e($shift['label'] ?? '') ?></small></dd>
           <dt><?= e(__('Base salary')) ?></dt><dd><?= e(money($emp['base_salary'])) ?></dd>
           <dt><?= e(__('Allowances')) ?></dt><dd><?= e(money($emp['allowances'])) ?></dd>
-          <dt><?= e(__('Device PIN')) ?></dt><dd class="mono"><?= e($emp['device_pin'] ?: '—') ?></dd>
+          <dt><?= e(__('Device PIN')) ?></dt><dd><span class="mono"><?= e($emp['device_pin'] ?: '—') ?></span>
+            <?php foreach ($onTerminals as $t): ?><br><small class="muted"><?= e(__('On :device: :name', [':device' => $t['device'], ':name' => $t['name'] ?: '—'])) ?></small><?php endforeach; ?>
+            <?php if ($emp['device_pin'] && Auth::can('devices')): ?><br><a href="<?= e(url('/devices/link', ['q' => $emp['device_pin']])) ?>"><small><?= e(__('Link terminal numbers')) ?></small></a><?php endif; ?></dd>
           <dt><?= e(__('Card number')) ?></dt><dd><?= e($emp['card_number'] ?: '—') ?></dd>
         </dl>
       </div>

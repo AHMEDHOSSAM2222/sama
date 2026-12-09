@@ -660,6 +660,7 @@ function js_strings(): array
         'Fingerprint needs HTTPS (or localhost).', 'Something went wrong.',
         'Name this device (e.g. "Office kiosk", "My phone")', 'Touch the fingerprint sensor…', 'Welcome', 'Goodbye',
         'No notifications yet.', 'Goes to', ':n employees', ':m by email',
+        'No employee with this code or name', ':n changed, not saved yet',
     ];
     $out = [];
     foreach ($keys as $k) {

@@ -7,7 +7,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 
 | Area | What you get |
 |---|---|
-| **Fingerprint terminals** | ZKTeco and compatible devices connect in one of two ways. **Cloud Server / ADMS (push)**: the terminal sends punches in real time; you can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other push terminal. **By IP address (pull, port 4370)**: for terminals without Cloud Server (older TX628, K14, F18…) the server connects to the terminal every few minutes and downloads the punches, and a small bridge script covers branch terminals the server cannot reach. Either way employees are uploaded to terminals automatically, the terminal clock is kept right, and remote commands work: reboot, re-download punches, clear log |
+| **Fingerprint terminals** | ZKTeco and compatible devices connect in one of two ways. **Cloud Server / ADMS (push)**: the terminal sends punches in real time; you can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other push terminal. **By IP address (pull, port 4370)**: for terminals without Cloud Server (older TX628, K14, F18…) the server connects to the terminal every few minutes and downloads the punches, and a small bridge script covers branch terminals the server cannot reach. Either way employees are uploaded to terminals automatically, the terminal clock is kept right, and remote commands work: reboot, re-download punches, clear log. **Link terminal numbers** matches the numbers already on a terminal to employees (by name or code), and punches download every 5 minutes by themselves |
 | **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
 | **Dashboard (لوحة التحكم)** | Number tiles on top: **total employees** and the **employee count of each branch** (a tile opens that branch's employees). Then the **employees in each branch** (head count, who came in today, who is absent, as a bar per branch that opens the branch's attendance, with a table view) and the **absence streak** list below. Works in Arabic, on phones and in dark mode |
@@ -196,10 +196,13 @@ For terminals **without Cloud Server / ADMS**, for example older **TX628**, **K1
 1. On the terminal: **Menu → Comm. → Ethernet**: give it a fixed IP address (e.g. `192.168.1.201`).
    **Menu → Comm. → PC Connection**: note the **Comm Key** (0 = none) and the port (4370).
 2. On **Fingerprint terminals**, click **Add terminal**, choose **By IP address (pull)**, and enter the IP address, port and Comm Key. The serial number is read from the terminal.
-   The server connects right away: all active employees are uploaded (Device PIN = user ID on the terminal) and the stored punches are downloaded. **Test connection** shows the model, serial number, counts and the terminal's clock.
-3. Schedule the download every 5 minutes (the online installer already did this):
+   The server connects right away, reads the list of people on the terminal and downloads the stored punches. **Test connection** shows the model, serial number, counts and the terminal's clock.
+   * A terminal with **nobody on it** yet gets all active employees (Device PIN = user ID on the terminal).
+   * A terminal that **already has people** (enrolled before the system) is left as it is: open **Link terminal numbers** and choose the employee of each number (see below). **Upload all employees** on the terminal's page uploads them anyway; a number that the terminal has under someone else's name is skipped, so nobody there is renamed.
+3. The download runs **every 5 minutes by itself while the system is in use** (after a page is sent, so nobody waits; Settings → *Download punches from IP terminals every 5 minutes…*). To download even when nobody has the system open, schedule it (the online installer already did this):
    * Linux: `*/5 * * * * www-data php /var/www/sama/scripts/pull-devices.php`
-   * Windows (XAMPP): Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
+   * Windows (XAMPP): right-click `scripts\windows-tasks.bat` → **Run as administrator**, once. It adds two Windows scheduled tasks, every 5 minutes: the terminal download and the email queue. Or by hand: Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
+   The page **Fingerprint terminals** warns when a terminal has not been downloaded from for 20 minutes. Only one download runs at a time (a database lock shared by the web server and the script).
 4. Enrol fingerprints on the terminal itself, with the employee's Device PIN as the user ID.
 
 If it says **wrong Comm Key**, the terminal answered (so the IP address and port are right) but it has a communication password: read it on the terminal (**Menu → Comm. → PC Connection → Comm Key**, on older models **Menu → Options → Comm Opt → COMM Key**), type the same number in **Comm Key** on the terminal's page, click **Save**, then **Test connection**. If it says the terminal **accepted the connection but did not answer**, another program is connected to it right now (ZKTeco software such as ZKTime / ZKBio Time / Attendance Management with real-time monitoring, or another attendance system): ZKTeco terminals talk to one program at a time. Close that program or turn off its automatic connection, then test again (the system retries once by itself and disconnects after each download, so it does not block other programs). If it says the terminal **did not answer**, check the IP address, that the terminal is on the network, and that the server can reach it (see below). To check the network from the server: Windows PowerShell `Test-NetConnection 10.10.10.29 -Port 4370`, Linux `nc -vz 10.10.10.29 4370`.
@@ -232,6 +235,18 @@ php scripts/fake-zk-device.php --state=fake-zk.json --punch=1,2
 ```
 
 Add it by IP `127.0.0.1`. The second command stores punches for PINs 1 and 2; the next download picks them up. The JSON file is the terminal's memory (users, punches, Comm Key, record format).
+
+## Linking terminal numbers to employees (ربط أرقام البصمة)
+
+Every person on a terminal has a number (user ID / "AC-No"). The employee whose **Device PIN** is that number gets its punches. When the terminal was in use before the system, its numbers are usually not the system's: open **Fingerprint terminals → Link terminal numbers**.
+
+* One row per number: the **name typed on the terminal**, which terminals have it, its punches in the last 90 days, and the employee who has it now. The list of people is read from IP terminals after a download when it may have changed (at least hourly; **Read names from the terminals** reads it now); push terminals send a person when they are added or changed, and confirm the employees the server sends. Numbers that only appear in punches are listed too.
+* Type or pick the employee's **code** (or exact name) next to each number and click **Save links**. **Suggestions** come from the same name (any Arabic spelling, "عبد الله" = "عبدالله", a name cut short by the terminal, initials) or an employee code equal to the number (`E0105` = `105`); **Accept all suggestions** links them all at once.
+* **Different name**: the number is linked to an employee, but the terminal has another person's name on it (for example the terminal admin): pick the right employee.
+* Saving moves the number's punches to the chosen employee (only from their hire date; earlier ones stay with whoever had them), and from then on its punches count for them. When an employee leaves a number that a terminal has under someone else's name, that terminal's punches with the number stop counting for them. The same number means the same person on every terminal: give each person one number everywhere. Each employee has one number. **Nothing is deleted from the terminals** and fingerprints stay as they are; with *Send new / changed employees to terminals* on, the terminals show the employee's name for the number.
+* **Employees not on any terminal**: active employees whose number no terminal has, so they cannot punch there yet.
+* **Excel** exports the list. Numbers can also be set in bulk with an Employees import (`Code` + `Device PIN` / `رقم البصمة`).
+* A new employee without a Device PIN gets a number that is not on any terminal and in no punch, so it is never another person's number. When an employee's Device PIN changes, the old number is removed from the terminals only if it never punched (otherwise it may be someone else's number there, with their fingerprints).
 
 ## Fingerprint option 2: phone, laptop or kiosk (WebAuthn)
 
@@ -379,7 +394,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, the ZKTeco port 4370 protocol against a fake terminal (TCP and UDP, every record format, Comm Key, old firmware, uploading users, downloading punches once, clock fix, unreachable terminal, the bridge script), and login/CSRF protection.
+It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, the ZKTeco port 4370 protocol against a fake terminal (TCP and UDP, every record format, Comm Key, old firmware, uploading users, downloading punches once, clock fix, unreachable terminal, the bridge script), the list of people on terminals, linking terminal numbers to employees (suggestions, moving punches, never renaming or deleting someone else on a terminal), free numbers for new employees and the automatic download, and login/CSRF protection.
 
 ## Security notes
 
@@ -397,7 +412,7 @@ app/
   Core/          App, DB (PDO), Router, Auth, Settings, Lang
   Controllers/   one controller per area (+ IclockController for terminals)
   Services/      AttendanceEngine, PayrollService, LeaveService, RequestService, Workflow, DeviceService,
-                 ZkClient (ZKTeco port 4370 protocol), DevicePull,
+                 ZkClient (ZKTeco port 4370 protocol), DevicePull, PinLink (terminal numbers ↔ employees),
                  WebAuthn, Cbor, Xlsx, Importer, DocumentService, Mailer, SmtpClient, Notifier,
                  Installer (incl. migrations)
   helpers.php    view/url/csrf/date helpers
@@ -409,7 +424,8 @@ database/        schema.sql, install.php, seed.php
 scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco push simulator),
                  pull-devices.php (reads IP terminals, run every 5 min), zk-bridge.php (branch PC bridge),
                  zk-test.php (connection diagnostic for an IP terminal),
-                 fake-zk-device.php (fake IP terminal), send-emails.php (email queue worker)
+                 fake-zk-device.php (fake IP terminal), send-emails.php (email queue worker),
+                 windows-tasks.bat (schedules the terminal download and the emails on Windows)
 storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```

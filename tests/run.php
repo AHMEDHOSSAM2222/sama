@@ -44,6 +44,7 @@ use App\Services\WebAuthn;
 use App\Services\WebAuthnException;
 use App\Services\DocumentService;
 use App\Services\Importer;
+use App\Services\PinLink;
 use App\Services\RequestService;
 use App\Services\Workflow;
 use App\Services\Xlsx;
@@ -69,6 +70,7 @@ Installer::migrate();
 Installer::seedDefaults('Test Co', '5,6');
 Settings::flush();
 Settings::applyTimezone();
+Settings::set('device_auto_pull', '0');   // no downloads in the background of the web tests (one test turns it on)
 
 // ================================================================= CBOR
 test('CBOR decodes maps, negative ints, byte strings and nesting', function () {
@@ -1348,6 +1350,209 @@ test('zk-bridge.php forwards a LAN terminal to an online server like a push term
         assert_eq('done', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$dev['id']]));
     } finally {
         stop_server($br);
+    }
+});
+// ---------------------------------------------------------------- the people on the terminals, linking their numbers
+test('terminal people: read after a download from an IP terminal, and from what push terminals upload and confirm', function () use ($base, $fake) {
+    $k14 = (int) DB::val("SELECT id FROM devices WHERE serial_number = 'K14ALEX01'");
+    $people = static fn (int $id) => array_column(DB::all('SELECT pin, name, privilege FROM device_users WHERE device_id = ? ORDER BY pin', [$id]), null, 'pin');
+    assert_eq(['Boss', 14], [$people($k14)['9001']['name'], (int) $people($k14)['9001']['privilege']]);
+    fake_zk_state($fake, static function ($s) {
+        $s['users'][] = ['uid' => 50, 'user_id' => '4242', 'name' => 'New Face', 'privilege' => 0, 'password' => '', 'card' => 0, 'group' => '1'];
+        return $s;
+    });
+    DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$k14]));   // the count changed: the list is read again
+    assert_eq('New Face', $people($k14)['4242']['name'] ?? null);
+    assert_true(DB::val('SELECT users_read_at FROM devices WHERE id = ?', [$k14]) !== null);
+    // Terminals set to Arabic keep names in the Windows code page
+    assert_eq('محمد علي', DeviceService::text(iconv('UTF-8', 'CP1256', 'محمد علي')));
+    assert_eq('Ali', DeviceService::text("Ali\0\0\0"));
+
+    $push = (int) DB::val("SELECT id FROM devices WHERE serial_number = 'TEST001'");
+    http('POST', "$base/iclock/cdata?SN=TEST001&table=OPERLOG&Stamp=9", "USER PIN=77\tName=Push Person\tPri=14\tPasswd=\tCard=\tGrp=1\n");
+    assert_eq(['Push Person', 14], [$people($push)['77']['name'] ?? null, (int) ($people($push)['77']['privilege'] ?? 0)]);
+    DeviceService::queue($push, "DATA UPDATE USERINFO PIN=78\tName=Sent Person\tPri=0");
+    [, $res] = http('GET', "$base/iclock/getrequest?SN=TEST001");
+    assert_true((bool) preg_match('/^C:(\d+):DATA UPDATE USERINFO PIN=78/m', $res, $m), $res);
+    http('POST', "$base/iclock/devicecmd?SN=TEST001", "ID={$m[1]}&Return=0&CMD=DATA\n");
+    assert_eq('Sent Person', $people($push)['78']['name'] ?? null);
+    DeviceService::queue($push, 'DATA DELETE USERINFO PIN=78');
+    [, $res] = http('GET', "$base/iclock/getrequest?SN=TEST001");
+    assert_true((bool) preg_match('/^C:(\d+):DATA DELETE USERINFO PIN=78/m', $res, $m), $res);
+    http('POST', "$base/iclock/devicecmd?SN=TEST001", "ID={$m[1]}&Return=0&CMD=DATA\n");
+    assert_true(!isset($people($push)['78']));
+});
+
+test('IP terminal: employees are uploaded at the first download only if nobody is on it; nobody else on the terminal is renamed', function () use ($fake, $zkDir) {
+    // A terminal with its own people: left as it is, so its numbers can be linked first
+    $full = DB::insert('devices', ['serial_number' => 'IP-FULL', 'name' => 'Full', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'approved' => 1]);
+    $before = count(fake_zk_state($fake)['users']);
+    $r = DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$full]));
+    assert_true($r['people'] > 0 && $r['uploaded'] === null, json_encode($r));
+    assert_eq([0, $before], [(int) DB::val('SELECT COUNT(*) FROM device_commands WHERE device_id = ?', [$full]), count(fake_zk_state($fake)['users'])]);
+    assert_eq(null, DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$full]))['people'], 'only at the first contact');
+    DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$full]);
+    DB::run('DELETE FROM devices WHERE id = ?', [$full]);
+    // An empty terminal gets every active employee
+    $empty = start_fake_zk("$zkDir/empty.json", ['serial' => 'EMPTY01', 'users' => [
+        ['uid' => 1, 'user_id' => '1', 'name' => 'Admin', 'privilege' => 14, 'password' => '1', 'card' => 0, 'group' => '1'],
+    ], 'attendance' => []]);
+    try {
+        $id = DB::insert('devices', ['serial_number' => 'IP-EMPTY', 'name' => 'Empty', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => $empty['port'], 'approved' => 1]);
+        $r = DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id]));
+        assert_true($r['uploaded'] > 0 && $r['done'] > 0 && $r['people'] === null, json_encode($r));
+        $users = array_column(fake_zk_state($empty)['users'], 'name', 'user_id');
+        assert_eq('Admin', $users['1'] ?? null, 'a terminal admin is not renamed');   // employee T1 has number 1 as well
+        assert_eq((string) DevicePull::SOMEONE_ELSE, DB::val("SELECT return_code FROM device_commands WHERE device_id = ? AND command LIKE 'DATA UPDATE USERINFO PIN=1\t%'", [$id]));
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+    } finally {
+        stop_server($empty);
+    }
+    assert_true(PinLink::clash('Admin', 'Test One') && !PinLink::clash('Mohamed Ali', 'Mohammed Ali') && !PinLink::clash('Ahmed Ha', 'Ahmed Hassan')
+        && !PinLink::clash('Ahmed Hassan', 'أحمد حسن') && !PinLink::clash('M. Saeed', 'Mahmoud Saeed') && !PinLink::clash('T One', 'Test Renamed'), 'clash');
+});
+
+$linkDev = DB::insert('devices', ['serial_number' => 'LINK01', 'name' => 'Link test', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => 1, 'approved' => 0]);
+test('linking numbers: suggestions by name (cut short, any Arabic spelling) and by code; a number that is someone else\'s on the terminal', function () use ($linkDev) {
+    assert_eq(['احمد', 'عبدالرحمن'], PinLink::tokens('أحمد  عبد الرحمن'));
+    assert_eq(['abdelrahman', 'said'], PinLink::tokens('Abd El-Rahman Said'));
+    $mk = static fn (string $code, string $first, string $last, ?string $pin = null) => DB::insert('employees',
+        ['code' => $code, 'first_name' => $first, 'last_name' => $last, 'device_pin' => $pin, 'hire_date' => '2025-01-01']);
+    $ahmed = $mk('LK-1', 'Ahmed', 'Hassan Lotfy', '70001');   // given number 70001, which is the terminal admin's
+    $mona = $mk('LK-2', 'Mona', 'Adel');
+    $abd = $mk('LK-3', 'عبدالله', 'السيد');
+    $zed = $mk('E70005', 'Zed', 'Unique');
+    $twin = $mk('LK-6', 'Twin', 'Name');
+    DevicePull::storeUsers($linkDev, array_map(static fn ($u) => ['user_id' => $u[0], 'name' => $u[1], 'privilege' => $u[2] ?? 0], [
+        ['70001', 'Admin Office', 14], ['70002', 'Ahmed Hassan'], ['70003', 'mona adel'], ['70004', 'عبد الله السي'],
+        ['70005', ''], ['70009', 'Somebody Else'], ['70010', 'Twin Name'], ['70011', 'Twin Name'],
+    ]));
+    $punch = static fn (string $pin, string $time, ?int $emp) => DB::insert('attendance_logs',
+        ['employee_id' => $emp, 'device_pin' => $pin, 'punch_time' => $time, 'source' => 'device', 'device_id' => $linkDev]);
+    $punch('70001', '2025-02-03 08:00:00', $ahmed);   // the admin's punch, counted for Ahmed by mistake
+    DB::insert('attendance_logs', ['employee_id' => $ahmed, 'device_pin' => '70001', 'punch_time' => '2025-02-03 17:00:00', 'source' => 'device',
+        'device_id' => DB::val("SELECT id FROM devices WHERE serial_number = 'TEST001'")]);   // another terminal, where 70001 is Ahmed
+    $punch('70002', '2024-12-31 09:00:00', null);     // before Ahmed was hired
+    $punch('70002', '2025-02-04 09:00:00', null);
+    $punch('70011', '2025-02-04 09:05:00', null);
+
+    $rows = array_column(PinLink::build()['rows'], null, 'pin');
+    $sug = static fn (string $pin) => [(int) ($rows[$pin]['suggest']['id'] ?? 0), $rows[$pin]['reason']];
+    assert_eq(['mismatch', true], [$rows['70001']['state'], $rows['70001']['admin']]);
+    assert_eq([$ahmed, 'name'], $sug('70002'));   // not held back by the wrong number 70001
+    assert_eq([$mona, 'name'], $sug('70003'));
+    assert_eq([$abd, 'name'], $sug('70004'));
+    assert_eq([$zed, 'code'], $sug('70005'));
+    assert_eq(['unlinked', null], [$rows['70009']['state'], $rows['70009']['suggest']]);
+    assert_eq([[0, null], [$twin, 'name']], [$sug('70010'), $sug('70011')]);   // two numbers, same name: the one that punches
+    assert_eq([1, 2], [$rows['70011']['unknown'], $rows['70002']['unknown']]);
+});
+
+test('linking numbers: saving moves the number\'s punches (from the hire date), one number per employee, nothing deleted from the terminals', function () use ($linkDev) {
+    $id = static fn (string $code) => (int) DB::val('SELECT id FROM employees WHERE code = ?', [$code]);
+    $owner = static fn (string $pin, string $time) => DB::val('SELECT employee_id FROM attendance_logs WHERE device_id = ? AND device_pin = ? AND punch_time = ?', [$linkDev, $pin, $time]);
+    $r = PinLink::apply(['70002' => 'LK-1', '70003' => 'Mona Adel', '70009' => 'NOPE', '70010' => 'LK-6', '70011' => 'LK-6', 'bad pin!' => 'LK-2']);
+    assert_eq([2, 0, 2, 3], [$r['linked'], $r['unlinked'], $r['moved'], count($r['errors'])], implode(' | ', $r['errors']));
+    assert_eq(['70002', '70003', null], [DB::val('SELECT device_pin FROM employees WHERE id = ?', [$id('LK-1')]),
+        DB::val('SELECT device_pin FROM employees WHERE id = ?', [$id('LK-2')]), DB::val('SELECT device_pin FROM employees WHERE id = ?', [$id('LK-6')])]);
+    assert_eq($id('LK-1'), (int) $owner('70002', '2025-02-04 09:00:00'));
+    assert_eq([null, null], [$owner('70002', '2024-12-31 09:00:00'), $owner('70001', '2025-02-03 08:00:00')]);   // before hiring; the admin's
+    assert_eq($id('LK-1'), (int) DB::val("SELECT employee_id FROM attendance_logs WHERE device_pin = '70001' AND punch_time = '2025-02-03 17:00:00'"), 'the other terminal\'s punch stays');
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM device_commands WHERE command LIKE 'DATA DELETE USERINFO PIN=7000%'"));
+    assert_true((int) DB::val("SELECT COUNT(*) FROM device_commands WHERE command LIKE 'DATA UPDATE USERINFO PIN=70002\tName=Ahmed Hassan Lotfy%'") > 0, 'the terminals get the name');
+
+    $r = PinLink::apply(['70003' => '']);   // unlinked: its punches count for nobody, Mona has no number
+    assert_eq([0, 1], [$r['linked'], $r['unlinked']]);
+    assert_eq(null, DB::val('SELECT device_pin FROM employees WHERE id = ?', [$id('LK-2')]));
+    // Accept all suggestions
+    $all = PinLink::suggestions();
+    assert_eq(['70003' => 'LK-2', '70004' => 'LK-3', '70005' => 'E70005', '70011' => 'LK-6'], array_intersect_key($all, array_flip(['70003', '70004', '70005', '70010', '70011'])));
+    $r = PinLink::apply($all);
+    assert_true($r['linked'] >= 4 && !$r['errors'], json_encode($r));
+    assert_eq($id('LK-6'), (int) $owner('70011', '2025-02-04 09:05:00'));
+});
+
+test('numbers: a new employee gets a number no terminal or punch uses; a changed number that punched stays on the terminals', function () use ($linkDev) {
+    $next = (int) DB::one("SHOW TABLE STATUS LIKE 'employees'")['Auto_increment'];
+    DB::insert('device_users', ['device_id' => $linkDev, 'pin' => (string) $next, 'name' => 'Old Timer', 'updated_at' => now()]);
+    DB::insert('device_users', ['device_id' => $linkDev, 'pin' => (string) ($next + 1), 'name' => 'Old Timer 2', 'updated_at' => now()]);
+    DB::insert('attendance_logs', ['device_pin' => (string) ($next + 2), 'punch_time' => '2025-02-05 08:00:00', 'source' => 'device', 'device_id' => $linkDev]);
+    $r = Importer::employees([['Code', 'Name'], ['NP-1', 'New Pin One'], ['NP-2', 'New Pin Two']]);
+    assert_eq(2, $r['created'], json_encode($r['errors']));
+    assert_eq([(string) ($next + 3), (string) ($next + 4)], [DB::val("SELECT device_pin FROM employees WHERE code = 'NP-1'"), DB::val("SELECT device_pin FROM employees WHERE code = 'NP-2'")]);
+
+    $e = DB::one("SELECT * FROM employees WHERE code = 'LK-1'");
+    $deletes = static fn (string $pin) => (int) DB::val('SELECT COUNT(*) FROM device_commands WHERE command = ?', ['DATA DELETE USERINFO PIN=' . $pin]);
+    DeviceService::syncEmployee(['device_pin' => '79999'] + $e, '70002');   // 70002 punched: maybe someone else's there
+    DeviceService::syncEmployee(['device_pin' => '79999'] + $e, '79998');   // never used: removed
+    assert_eq([0, true], [$deletes('70002'), $deletes('79998') > 0]);
+});
+
+test('web: HR links numbers on the page and reads the names from the terminals; other users cannot open it', function () use ($base) {
+    DB::insert('users', ['username' => 'link.hr', 'password_hash' => password_hash('linkhr12', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $nine = DB::insert('employees', ['code' => 'LK-9', 'first_name' => 'Somebody', 'last_name' => 'Elsewhere', 'hire_date' => '2024-01-01']);
+    $hr = web_login($base, 'link.hr', 'linkhr12');
+    [, $page] = http('GET', "$base/devices", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'are not linked to an employee') && str_contains($page, '/devices/link'), 'unlinked alert');
+    [$code, $page] = http('GET', "$base/devices/link?q=70009", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'Somebody Else') && str_contains($page, 'name="pin[70009]"') && str_contains($page, '<option value="LK-9"'), 'row and employee list');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    [$code] = http('POST', "$base/devices/link", http_build_query(['_csrf' => $m[1], 'pin' => ['70009' => 'LK-9'], 'was' => ['70009' => '']]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    [, $page] = http('GET', "$base/devices/link?show=linked&q=70009", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '1 numbers linked'), 'flash');
+    assert_eq('70009', DB::val('SELECT device_pin FROM employees WHERE id = ?', [$nine]));
+    [, $sheet] = http('GET', "$base/devices/link?q=70009&export=1", '', 'text/plain', [$hr]);
+    assert_true(str_starts_with($sheet, 'PK') || str_contains($sheet, '70009'), 'export');
+
+    [$code] = http('POST', "$base/devices/link/read", http_build_query(['_csrf' => $m[1]]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    [, $page] = http('GET', "$base/devices/link", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Read from the terminals.') && str_contains($page, 'K14'), 'read flash');
+
+    $emp = DB::insert('employees', ['code' => 'LK-E', 'first_name' => 'Plain', 'last_name' => 'Employee']);
+    DB::insert('users', ['username' => 'link.emp', 'password_hash' => password_hash('linkemp1', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emp]);
+    [$code] = http('GET', "$base/devices/link", '', 'text/plain', [web_login($base, 'link.emp', 'linkemp1')]);
+    assert_eq(403, $code);
+});
+
+test('automatic download: every 5 minutes while the system is in use, one at a time, started by a page load', function () use ($base, $fake) {
+    $c = App\Core\App::config('db');
+    $other = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']), $c['user'], $c['pass']);
+    $lock = 'sama_pull_' . substr(md5((string) $c['name']), 0, 12);
+    $k14 = (int) DB::val("SELECT id FROM devices WHERE serial_number = 'K14ALEX01'");
+    Settings::set('device_auto_pull', '1');
+    try {
+        DB::run("UPDATE devices SET last_pull_at = '2000-01-01 00:00:00' WHERE mode = 'pull'");
+        Settings::set('device_pull_next', '0');
+        assert_true(DevicePull::isDue());
+        $other->query("SELECT GET_LOCK('$lock', 0)");   // another download is running
+        assert_eq([], DevicePull::runDue());
+        assert_true(!DevicePull::isDue() && DevicePull::isDue(time() + 301), 'due again in 5 minutes');
+        $other->query("SELECT RELEASE_LOCK('$lock')");
+        $r = DevicePull::runDue(time() + 301);
+        assert_true(is_array($r[$k14] ?? null), json_encode($r));
+        assert_eq([], DevicePull::runDue(), 'just downloaded: nothing due');
+
+        DB::run("UPDATE devices SET last_pull_at = '2000-01-01 00:00:00' WHERE mode = 'pull'");
+        Settings::set('device_pull_next', '0');
+        fake_zk_state($fake, static function ($s) {
+            $s['attendance'][] = ['pin' => '1', 'time' => '2025-04-05 08:30:00', 'state' => 0, 'verify' => 1];
+            return $s;
+        });
+        http('GET', "$base/login");
+        $found = 0;
+        for ($i = 0; $i < 100 && !$found; $i++) {
+            usleep(100000);
+            $found = (int) DB::val("SELECT COUNT(*) FROM attendance_logs WHERE device_id = ? AND punch_time = '2025-04-05 08:30:00'", [$k14]);
+        }
+        assert_eq(1, $found, 'downloaded after the page was sent');
+        Settings::set('device_auto_pull', '0');
+        Settings::set('device_pull_next', '0');
+        assert_true(!DevicePull::isDue(), 'off in Settings');
+    } finally {
+        Settings::set('device_auto_pull', '0');
     }
 });
 stop_server($fake);

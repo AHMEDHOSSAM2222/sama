@@ -49,7 +49,7 @@ final class SettingsController
                 Settings::set($key, (string) (float) $v);
             }
         }
-        foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state',
+        foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state', 'device_auto_pull',
                   'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr', 'payroll_finance_approval'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }

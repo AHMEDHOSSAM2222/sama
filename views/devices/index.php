@@ -1,4 +1,21 @@
-<?php use App\Services\DeviceService; ?>
+<?php
+use App\Services\DeviceService;
+
+// IP terminals the automatic download has not reached for a while (scheduled task off, or the terminal unreachable)
+$late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && $d['mode'] === 'pull'
+    && (!$d['last_pull_at'] || strtotime((string) $d['last_pull_at']) < time() - 20 * 60)));
+?>
+<div class="toolbar">
+  <span class="spacer"></span>
+  <a class="btn" href="<?= e(url('/devices/link')) ?>"><?= icon('users') ?> <?= e(__('Link terminal numbers')) ?></a>
+</div>
+<?php if ((int) $unlinked['pins'] > 0): ?>
+  <div class="alert alert-warn"><?= e(__(':pins numbers on the terminals are not linked to an employee (:punches punches). Their punches are kept, but count for nobody until you link them.', [':pins' => (int) $unlinked['pins'], ':punches' => (int) $unlinked['punches']])) ?>
+    <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><b><?= e(__('Link them')) ?></b></a></div>
+<?php endif; ?>
+<?php if ($late): ?>
+  <div class="alert alert-warn"><?= e(__('No automatic download from :names in the last 20 minutes. Punches are downloaded every 5 minutes while the system is in use; for downloads even when nobody has it open, schedule scripts/pull-devices.php (on Windows: run scripts\\windows-tasks.bat as administrator once).', [':names' => implode(', ', array_column($late, 'name'))])) ?></div>
+<?php endif; ?>
 <div class="grid grid-sidebar">
   <div class="card">
     <div class="card-header"><h2><?= e(__('Fingerprint terminals')) ?></h2>
@@ -65,7 +82,8 @@
         <li><?= e(__('On the terminal: Menu → Comm. → Ethernet — give it a fixed IP address.')) ?></li>
         <li><?= e(__('Menu → Comm. → PC Connection — note the Comm Key (0 = none) and the port (4370).')) ?></li>
         <li><?= e(__('Click "Add terminal", choose "By IP address", then "Test connection".')) ?></li>
-        <li><?= e(__('Schedule scripts/pull-devices.php every 5 minutes (see README).')) ?></li>
+        <li><?= e(__('Punches are then downloaded every 5 minutes while the system is in use. To download even when nobody has it open, schedule scripts/pull-devices.php (on Windows: run scripts\\windows-tasks.bat as administrator once).')) ?></li>
+        <li><?= e(__('Open "Link terminal numbers" and choose the employee of each number on the terminal.')) ?></li>
       </ol>
       <p class="hint"><?= e(__('The server must be able to reach the terminal\'s IP: same network, a VPN between the branches, or port 4370 forwarded on the branch router. For a terminal the server cannot reach, run scripts/zk-bridge.php on a PC in that branch.')) ?></p>
     </div>

@@ -108,6 +108,9 @@ $r->post('/payslips/{id}', [C\PayrollController::class, 'adjust']);
 // Fingerprint terminals
 $r->get('/devices', [C\DeviceController::class, 'index']);
 $r->post('/devices', [C\DeviceController::class, 'store']);
+$r->get('/devices/link', [C\DeviceLinkController::class, 'index']);
+$r->post('/devices/link', [C\DeviceLinkController::class, 'save']);
+$r->post('/devices/link/read', [C\DeviceLinkController::class, 'read']);
 $r->get('/devices/{id}', [C\DeviceController::class, 'show']);
 $r->post('/devices/{id}', [C\DeviceController::class, 'update']);
 $r->post('/devices/{id}/approve', [C\DeviceController::class, 'approve']);

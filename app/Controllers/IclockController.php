@@ -80,6 +80,9 @@ final class IclockController
                         'return_code'  => mb_substr((string) ($r['Return'] ?? ''), 0, 20),
                         'completed_at' => now(),
                     ], 'id = ? AND device_id = ?', [(int) $r['ID'], $device['id']]);
+                    if ($ok) {
+                        $this->rememberUser($device, (string) DB::val('SELECT command FROM device_commands WHERE id = ? AND device_id = ?', [(int) $r['ID'], $device['id']]));
+                    }
                 }
             } elseif (preg_match('/^~?(\w+)=(.*)$/', $line, $m)) {
                 $info[$m[1]] = trim($m[2]);
@@ -196,7 +199,17 @@ final class IclockController
                 continue;
             }
             $n++;
-            if (str_starts_with($line, 'FP ')) {
+            if (str_starts_with($line, 'USER ')) {   // a person added or changed on the terminal
+                $kv = DeviceService::parsePairs(substr($line, 5));
+                $pin = trim((string) ($kv['PIN'] ?? ''));
+                if ($pin !== '' && strlen($pin) <= 24) {
+                    DB::run(
+                        'INSERT INTO device_users (device_id, pin, name, privilege, updated_at) VALUES (?, ?, ?, ?, ?)
+                         ON DUPLICATE KEY UPDATE name = VALUES(name), privilege = VALUES(privilege), updated_at = VALUES(updated_at)',
+                        [$device['id'], $pin, DeviceService::text((string) ($kv['Name'] ?? ''), 40) ?: null, min(255, max(0, (int) ($kv['Pri'] ?? 0))), now()]
+                    );
+                }
+            } elseif (str_starts_with($line, 'FP ')) {
                 $kv = DeviceService::parsePairs(substr($line, 3));
                 if (isset($kv['PIN'], $kv['FID'], $kv['TMP']) && $kv['TMP'] !== '') {
                     $this->saveTemplate($device, $kv['PIN'], (int) $kv['FID'], 'FP', $kv['TMP'], (int) ($kv['Size'] ?? 0), (int) ($kv['Valid'] ?? 1), null);
@@ -211,6 +224,24 @@ final class IclockController
             }
         }
         return $n;
+    }
+
+    /** Keeps the list of people on a push terminal current when it confirms adding, changing or removing one. */
+    private function rememberUser(array $device, string $command): void
+    {
+        if (str_starts_with($command, 'DATA UPDATE USERINFO ')) {
+            $kv = DeviceService::parsePairs(substr($command, 21));
+            $pin = trim((string) ($kv['PIN'] ?? ''));
+            if ($pin !== '') {
+                DB::run(
+                    'INSERT INTO device_users (device_id, pin, name, privilege, updated_at) VALUES (?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE name = VALUES(name), updated_at = VALUES(updated_at)',
+                    [$device['id'], mb_substr($pin, 0, 24), DeviceService::text((string) ($kv['Name'] ?? ''), 40) ?: null, (int) ($kv['Pri'] ?? 0), now()]
+                );
+            }
+        } elseif (str_starts_with($command, 'DATA DELETE USERINFO PIN=')) {
+            DB::run('DELETE FROM device_users WHERE device_id = ? AND pin = ?', [$device['id'], trim(substr($command, 25))]);
+        }
     }
 
     private function saveTemplate(array $device, string $pin, int $finger, string $kind, string $tmp, int $size, int $valid, ?string $meta): void

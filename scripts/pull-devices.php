@@ -41,6 +41,10 @@ do {
         echo date('Y-m-d H:i:s') . " no IP terminals to read\n";
     }
     $failed = 0;
+    if ($devices && !DevicePull::lock()) {   // the web server is downloading right now
+        echo date('Y-m-d H:i:s') . " another download is running, skipped\n";
+        $devices = [];
+    }
     foreach ($devices as $d) {
         $label = date('Y-m-d H:i:s') . " {$d['name']} ({$d['ip_address']})";
         try {
@@ -51,6 +55,9 @@ do {
             $failed++;
             echo "$label: ERROR " . $e->getMessage() . "\n";
         }
+    }
+    if ($devices) {
+        DevicePull::unlock();
     }
     if ($loop) {
         DB::setPdo(null);   // reconnect next time: MySQL drops idle connections

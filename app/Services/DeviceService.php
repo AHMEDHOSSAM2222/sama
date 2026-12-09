@@ -74,6 +74,20 @@ final class DeviceService
         });
     }
 
+    /**
+     * A name as the terminal stores it, as valid UTF-8: terminals set to Arabic often use the Windows Arabic code page.
+     */
+    public static function text(string $raw, int $max = 0): string
+    {
+        $raw = trim($raw, " \0\t\r\n");
+        if (!mb_check_encoding($raw, 'UTF-8')) {
+            $arabic = @iconv('CP1256', 'UTF-8//IGNORE', $raw);
+            $raw = is_string($arabic) && $arabic !== '' ? $arabic : mb_convert_encoding($raw, 'UTF-8', 'UTF-8');
+        }
+        $raw = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $raw));
+        return $max > 0 ? mb_substr($raw, 0, $max) : $raw;
+    }
+
     public static function clean(?string $value, int $max = 0): string
     {
         $v = trim(preg_replace('/[\t\r\n=]+/', ' ', (string) $value));
@@ -116,13 +130,40 @@ final class DeviceService
         );
     }
 
+    /**
+     * A number for a new employee that nobody uses: not another employee's, not on any terminal, not in any punch.
+     * Starts at $preferred (the employee's id). Pass the same $used array for many employees at once (imports).
+     */
+    public static function freePin(int $preferred, ?array &$used = null): string
+    {
+        if ($used === null) {
+            $used = [];
+            $rows = DB::all("SELECT device_pin AS p FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''
+                             UNION SELECT pin FROM device_users
+                             UNION SELECT DISTINCT device_pin FROM attendance_logs WHERE device_pin IS NOT NULL AND device_pin <> ''");
+            foreach ($rows as $r) {
+                $used[(string) $r['p']] = true;
+            }
+        }
+        $n = max(1, $preferred);
+        while (isset($used[(string) $n])) {
+            $n++;
+        }
+        $used[(string) $n] = true;
+        return (string) $n;
+    }
+
     /** Pushes an employee change to all terminals (if auto sync is on). */
     public static function syncEmployee(array $emp, ?string $oldPin = null): void
     {
         if (!Settings::bool('auto_sync_devices')) {
             return;
         }
-        if ($oldPin && $oldPin !== ($emp['device_pin'] ?? null)) {
+        // A changed number is removed from the terminals only if nobody used it: when it punched, it may be
+        // another person's number there (with their fingerprints), so it is left alone.
+        if ($oldPin && $oldPin !== ($emp['device_pin'] ?? null)
+            && !DB::val('SELECT 1 FROM employees WHERE device_pin = ?', [$oldPin])
+            && !DB::val("SELECT 1 FROM attendance_logs WHERE device_pin = ? AND source = 'device' LIMIT 1", [$oldPin])) {
             self::queueAll(self::deleteUserCommand($oldPin));
         }
         if (empty($emp['device_pin'])) {

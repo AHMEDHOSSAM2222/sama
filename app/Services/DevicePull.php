@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\App;
 use App\Core\DB;
 use App\Core\Settings;
 
@@ -13,6 +14,60 @@ use App\Core\Settings;
  */
 final class DevicePull
 {
+    /** Minutes between automatic downloads from IP terminals. */
+    public const EVERY = 5;
+
+    /** True when the automatic download is due (checked on every page load, so it only reads a setting). */
+    public static function isDue(?int $now = null): bool
+    {
+        return Settings::bool('device_auto_pull') && (int) Settings::get('device_pull_next', '0') <= ($now ?? time());
+    }
+
+    /**
+     * Downloads from the IP terminals nobody visited in the last few minutes. Runs after a page is sent, so punches
+     * arrive even where scripts/pull-devices.php is not scheduled; where it is, the terminals are never due here.
+     * @return array<int, array|string> per terminal id: the result of run(), or the error
+     */
+    public static function runDue(?int $now = null): array
+    {
+        $now ??= time();
+        Settings::set('device_pull_next', (string) ($now + self::EVERY * 60));
+        if (!self::lock()) {
+            return [];   // a download is running right now
+        }
+        $out = [];
+        try {
+            $before = date('Y-m-d H:i:s', $now - self::EVERY * 60 - 60);
+            foreach (DB::all("SELECT * FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL
+                               AND (last_pull_at IS NULL OR last_pull_at < ?) ORDER BY id", [$before]) as $d) {
+                try {
+                    $out[(int) $d['id']] = self::run($d);
+                } catch (\Throwable $e) {
+                    $out[(int) $d['id']] = $e->getMessage();   // kept on the terminal (devices.last_error) too
+                }
+            }
+        } finally {
+            self::unlock();
+        }
+        return $out;
+    }
+
+    /** One download at a time across the web server and the scheduled script (a lock in the database). */
+    public static function lock(): bool
+    {
+        return (int) DB::val('SELECT GET_LOCK(?, 0)', [self::lockName()]) === 1;
+    }
+
+    public static function unlock(): void
+    {
+        DB::val('SELECT RELEASE_LOCK(?)', [self::lockName()]);
+    }
+
+    private static function lockName(): string
+    {
+        return 'sama_pull_' . substr(md5((string) (App::config('db')['name'] ?? '')), 0, 12);
+    }
+
     public static function client(array $device, float $timeout = 5.0): ZkClient
     {
         return new ZkClient(
@@ -46,13 +101,32 @@ final class DevicePull
     {
         $zk = self::connect($device);
         $id = (int) $device['id'];
-        $result = ['read' => 0, 'new' => 0, 'done' => 0, 'failed' => 0, 'clock' => null];
+        $result = ['read' => 0, 'new' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
         $step = 'reading its details';
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
             $step = 'setting its clock';
             if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
                 $result['clock'] = $info['time'];
+            }
+
+            // First contact with a terminal just added: the employees are uploaded only if nobody is on it yet.
+            // A terminal that already has people keeps them as they are, so their numbers can be linked first.
+            if (empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
+                $step = 'reading the people on it';
+                try {
+                    $people = count(array_filter($zk->users(true), static fn ($u) => (int) $u['privilege'] === 0));
+                } catch (\RuntimeException $e) {
+                    if ($e instanceof \PDOException) {
+                        throw $e;
+                    }
+                    $people = null;   // unknown: nothing is uploaded now, the next download looks again
+                }
+                if ($people === 0) {
+                    $result['uploaded'] = DeviceService::syncAll($id);
+                } elseif ($people !== null) {
+                    $result['people'] = $people;
+                }
             }
 
             $reboot = $commands = [];
@@ -93,6 +167,19 @@ final class DevicePull
             $step = 'reading its details';
             $sizes = $zk->sizes(true);
             $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
+
+            // The list of people on the terminal (for linking its numbers to employees): when it may have changed.
+            if ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
+                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600) {
+                try {
+                    self::storeUsers($id, $zk->users(true));
+                } catch (\RuntimeException $e) {
+                    if ($e instanceof \PDOException) {
+                        throw $e;
+                    }
+                    // Punches and commands are done; the list is read again next time.
+                }
+            }
             foreach ($reboot as $cid) {
                 self::finish($cid, $zk->restart() ? 0 : -1);
                 $result['done']++;
@@ -109,6 +196,44 @@ final class DevicePull
         }
         self::saved($device, $info, null);
         return $result;
+    }
+
+    /** Reads the people stored on the terminal (the "Read names from the terminals" button). Returns how many. */
+    public static function readUsers(array $device): int
+    {
+        $zk = self::connect($device);
+        try {
+            $users = $zk->users(true);
+            $info = $zk->info() + ['transport' => $zk->transport()];
+        } catch (\Throwable $e) {
+            self::saved($device, null, $e->getMessage());
+            throw $e;
+        } finally {
+            $zk->disconnect();
+        }
+        self::storeUsers((int) $device['id'], $users);
+        self::saved($device, $info, null);
+        return count($users);
+    }
+
+    /**
+     * Replaces the stored list of people on a terminal.
+     * @param list<array{user_id:string, name:string, privilege:int}> $users
+     */
+    public static function storeUsers(int $deviceId, array $users): void
+    {
+        DB::tx(static function () use ($deviceId, $users): void {
+            DB::run('DELETE FROM device_users WHERE device_id = ?', [$deviceId]);
+            $stmt = DB::pdo()->prepare('INSERT IGNORE INTO device_users (device_id, pin, name, privilege, updated_at) VALUES (?, ?, ?, ?, ?)');
+            $now = now();
+            foreach ($users as $u) {
+                $pin = trim((string) $u['user_id']);
+                if ($pin !== '' && strlen($pin) <= 24) {
+                    $stmt->execute([$deviceId, $pin, DeviceService::text((string) $u['name'], 40) ?: null, min(255, max(0, (int) $u['privilege'])), $now]);
+                }
+            }
+            DB::update('devices', ['users_read_at' => $now], 'id = ?', [$deviceId]);
+        });
     }
 
     /** Turns a connection error into advice for HR (the technical text stays in devices.last_error). */
@@ -151,9 +276,15 @@ final class DevicePull
         }
     }
 
+    /** Return code of an employee upload skipped because the terminal has the number under someone else's name. */
+    public const SOMEONE_ELSE = -1003;
+
     private static function exec(ZkClient $zk, string $command): int
     {
         try {
+            if (str_starts_with($command, 'DATA UPDATE USERINFO ') && self::someoneElse($zk, $command)) {
+                return self::SOMEONE_ELSE;   // never rename another person on the terminal (their fingerprints are on that number)
+            }
             return $zk->runAdmsCommand($command);
         } catch (\RuntimeException $e) {
             if ($e->getCode() === ZkClient::REFUSED) {
@@ -161,6 +292,18 @@ final class DevicePull
             }
             throw $e;        // connection problem: leave the rest queued for the next run
         }
+    }
+
+    private static function someoneElse(ZkClient $zk, string $command): bool
+    {
+        $kv = DeviceService::parsePairs(substr($command, 21));
+        $pin = trim((string) ($kv['PIN'] ?? ''));
+        foreach ($zk->users() as $u) {
+            if ($u['user_id'] === $pin) {
+                return PinLink::clash(DeviceService::text((string) $u['name']), (string) ($kv['Name'] ?? ''));
+            }
+        }
+        return false;
     }
 
     private static function finish(int $commandId, int $code): void

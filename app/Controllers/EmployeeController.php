@@ -95,8 +95,8 @@ final class EmployeeController
         }
         $id = DB::tx(function () use ($data, $login): int {
             $id = DB::insert('employees', $data);
-            if (empty($data['device_pin']) && !DB::val('SELECT 1 FROM employees WHERE device_pin = ?', [(string) $id])) {
-                DB::update('employees', ['device_pin' => (string) $id], 'id = ?', [$id]);
+            if (empty($data['device_pin'])) {   // a number no terminal uses yet, so it is nobody else's there
+                DB::update('employees', ['device_pin' => DeviceService::freePin($id)], 'id = ?', [$id]);
             }
             if ($login) {
                 DB::insert('users', $login + ['employee_id' => $id]);
@@ -167,6 +167,10 @@ final class EmployeeController
                 $data['devices'] = DB::all('SELECT * FROM devices WHERE approved = 1 ORDER BY name');
                 break;
         }
+        // The name this employee's number has on each terminal (to spot a number that is someone else's there)
+        $data['onTerminals'] = $data['emp']['device_pin']
+            ? DB::all('SELECT u.name, d.name AS device FROM device_users u JOIN devices d ON d.id = u.device_id WHERE u.pin = ? ORDER BY d.name', [$data['emp']['device_pin']])
+            : [];
         view('employees/show', $data);
     }
 

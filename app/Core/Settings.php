@@ -31,6 +31,7 @@ final class Settings
         'sync_fingerprints'      => '1',    // copy fingerprints enrolled on one terminal to the others
         'device_sync_clock'      => '1',    // set the clock of IP terminals to the server time when it is off by > 1 min
         'device_use_punch_state' => '0',    // trust the in/out key pressed on the terminal
+        'device_auto_pull'       => '1',    // download from IP terminals every few minutes while the system is in use
         // Approval chain for leaves, permissions and missions: team leader → head of collection (else administrative manager) → HR
         'approval_team_leader'   => '1',
         'approval_head'          => '1',    // head of collection (set on each team)

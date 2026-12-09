@@ -50,6 +50,9 @@ try {
         if (\App\Services\AttendanceMail::isDue()) { // yesterday's lateness / absence emails, after this page is sent
             \App\Services\Mailer::afterResponse(static fn () => \App\Services\AttendanceMail::runDue());
         }
+        if (\App\Services\DevicePull::isDue()) { // punches from IP terminals every few minutes, after this page is sent
+            \App\Services\Mailer::afterResponse(static fn () => \App\Services\DevicePull::runDue());
+        }
     }
 
     $router = require BASE_PATH . '/app/routes.php';

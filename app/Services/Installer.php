@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 15;
+    public const SCHEMA_VERSION = 16;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -194,6 +194,9 @@ final class Installer
         if ($version < 15) { // each team's own weekly hours; its special days (team_days) come from createSchema()
             self::addColumn('teams', 'schedule', 'VARCHAR(400) NULL AFTER head_id');
             self::addColumn('teams', 'schedule_grace', 'SMALLINT UNSIGNED NULL AFTER schedule');
+        }
+        if ($version < 16) { // the people on each terminal, to link terminal numbers to employees; device_users comes from createSchema()
+            self::addColumn('devices', 'users_read_at', 'DATETIME NULL AFTER operlog_stamp');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

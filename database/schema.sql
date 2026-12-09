@@ -166,8 +166,22 @@ CREATE TABLE IF NOT EXISTS devices (
   log_count     INT NULL,
   attlog_stamp  VARCHAR(30)  NULL,
   operlog_stamp VARCHAR(30)  NULL,
+  users_read_at DATETIME NULL,                     -- when the list of people on the terminal was last read (IP terminals)
   created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_device_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The people stored on each terminal (user ID / PIN and the name typed there), read from IP terminals after each
+-- download and from what push terminals upload. Used to link terminal numbers to employees.
+CREATE TABLE IF NOT EXISTS device_users (
+  device_id  INT UNSIGNED NOT NULL,
+  pin        VARCHAR(24)  NOT NULL,
+  name       VARCHAR(40)  NULL,
+  privilege  TINYINT UNSIGNED NOT NULL DEFAULT 0,  -- > 0: an administrator of the terminal
+  updated_at DATETIME     NOT NULL,
+  PRIMARY KEY (device_id, pin),
+  KEY ix_du_pin (pin),
+  CONSTRAINT fk_du_device FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS device_commands (

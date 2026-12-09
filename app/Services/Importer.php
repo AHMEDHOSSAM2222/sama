@@ -91,6 +91,7 @@ final class Importer
         }
         $leaders = [];
         $touched = [];
+        $usedPins = null;   // numbers in use, loaded when the first new employee needs one
 
         foreach ($rows as $i => $row) {
             if ($i <= $headerRow || !array_filter($row, static fn ($v) => trim((string) $v) !== '')) {
@@ -218,6 +219,9 @@ final class Importer
                     $result['errors'][] = ['row' => $line, 'message' => __('This device PIN is already used by another employee.') . ' (' . $data['device_pin'] . ')'];
                     unset($data['device_pin']);
                 }
+                if (isset($data['device_pin']) && $usedPins !== null) {
+                    $usedPins[(string) $data['device_pin']] = true;   // not handed out to a later row
+                }
                 if ($existing) {
                     if ($data) {
                         DB::update('employees', $data, 'id = ?', [$existing['id']]);
@@ -231,8 +235,8 @@ final class Importer
                         continue;
                     }
                     $id = DB::insert('employees', ['code' => mb_substr($code, 0, 30)] + $data + ['hire_date' => null]);
-                    if (empty($data['device_pin']) && !DB::val('SELECT 1 FROM employees WHERE device_pin = ?', [(string) $id])) {
-                        DB::update('employees', ['device_pin' => (string) $id], 'id = ?', [$id]);
+                    if (empty($data['device_pin'])) {   // a number no terminal uses yet
+                        DB::update('employees', ['device_pin' => DeviceService::freePin($id, $usedPins)], 'id = ?', [$id]);
                     }
                     $result['created']++;
                 }

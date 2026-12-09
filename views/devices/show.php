@@ -23,7 +23,7 @@
         <?php foreach ($commands as $c): ?>
           <tr><td class="num"><?= (int) $c['id'] ?></td>
             <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= e(mb_substr($c['command'], 0, 300)) ?>"><?= e(mb_substr(str_replace("\t", ' ', $c['command']), 0, 90)) ?></td>
-            <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e($c['return_code'] === '-1002' ? __('not possible by IP') : $c['return_code']) . ')</small>' : '' ?></td>
+            <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e(match ($c['return_code']) { '-1002' => __('not possible by IP'), '-1003' => __('someone else has this number on the terminal'), default => $c['return_code'] }) . ')</small>' : '' ?></td>
             <td><small><?= e($c['created_at']) ?></small></td></tr>
         <?php endforeach; ?>
         </tbody>
@@ -36,7 +36,7 @@
         <?php if (!$punches): ?><tr><td class="muted"><?= e(__('No punches yet')) ?></td></tr><?php endif; ?>
         <?php foreach ($punches as $p): ?>
           <tr><td class="num nowrap"><?= e(substr($p['punch_time'], 0, 16)) ?></td>
-            <td><?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<span class="badge badge-late">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</span>' ?></td>
+            <td><?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<a class="badge badge-late" href="' . e(url('/devices/link', ['q' => $p['device_pin']])) . '" title="' . e(__('Link terminal numbers')) . '">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</a>' ?></td>
             <td><?= e(__(ucfirst((string) $p['verify_mode']))) ?></td></tr>
         <?php endforeach; ?>
         </tbody>

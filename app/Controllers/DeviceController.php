@@ -25,6 +25,7 @@ final class DeviceController
             'branches' => branch_list(),
             'serverHost' => parse_url(App::origin(), PHP_URL_HOST),
             'serverPort' => parse_url(App::origin(), PHP_URL_PORT) ?: (App::isHttps() ? 443 : 80),
+            'unlinked' => DB::one("SELECT COUNT(DISTINCT device_pin) AS pins, COUNT(*) AS punches FROM attendance_logs WHERE employee_id IS NULL AND source = 'device'"),
         ]);
     }
 
@@ -54,11 +55,13 @@ final class DeviceController
             'mode' => $pull ? 'pull' : 'push',
             'approved' => 1,
         ] + $conn);
-        $n = DeviceService::syncAll($id);
         if (!$pull) {
+            DeviceService::syncAll($id);
             flash('success', __('Terminal added. Employees will be sent to it when it connects.'));
             redirect('/devices');
         }
+        // An IP terminal gets the employees at the first download, only if nobody is on it yet (see DevicePull::run).
+
         $this->pullNow($this->find($id), null, __('Terminal added.') . ' ');
         redirect('/devices/' . $id);
     }
@@ -218,6 +221,12 @@ final class DeviceController
             }
             if ($r['clock']) {
                 $msg .= ' ' . __('The terminal clock was :time and has been set to the server time.', [':time' => $r['clock']]);
+            }
+            if ($r['uploaded']) {
+                $msg .= ' ' . __(':n employees uploaded to it.', [':n' => $r['uploaded']]);
+            }
+            if ($r['people']) {
+                $msg .= ' ' . __('The terminal already has :n people on it, so your employees were not uploaded to it. Link its numbers to your employees on "Link terminal numbers" first; to upload them anyway, click "Upload all employees".', [':n' => $r['people']]);
             }
             flash($r['failed'] ? 'error' : 'success', $prefix . $msg);
         } catch (\Throwable $e) {

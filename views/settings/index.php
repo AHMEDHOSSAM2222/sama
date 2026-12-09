@@ -75,6 +75,7 @@
           <label class="check"><input type="checkbox" name="auto_register_devices" value="1"<?= $chk('auto_register_devices') ?>> <span><?= e(__('Show unknown terminals as "pending approval"')) ?></span></label>
           <label class="check"><input type="checkbox" name="auto_sync_devices" value="1"<?= $chk('auto_sync_devices') ?>> <span><?= e(__('Send new / changed employees to terminals automatically')) ?></span></label>
           <label class="check"><input type="checkbox" name="sync_fingerprints" value="1"<?= $chk('sync_fingerprints') ?>> <span><?= e(__('Copy fingerprints enrolled on one terminal to all other terminals')) ?></span></label>
+          <label class="check"><input type="checkbox" name="device_auto_pull" value="1"<?= $chk('device_auto_pull') ?>> <span><?= e(__('Download punches from IP terminals every 5 minutes while the system is in use')) ?></span></label>
           <label class="check"><input type="checkbox" name="device_use_punch_state" value="1"<?= $chk('device_use_punch_state') ?>> <span><?= e(__('Record the in/out key pressed on the terminal (calculation always uses first in / last out)')) ?></span></label>
         </div></div>
     </div>
