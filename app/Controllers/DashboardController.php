@@ -29,8 +29,28 @@ final class DashboardController
             $streakIds
         ), 'last', 'employee_id') : [];
 
+        // the teams working today, with their hours and who came in (Team hours page has the rest)
+        $byTeam = [];
+        foreach ($data as $row) {
+            if ($row['employee']['team_id']) {
+                $byTeam[(int) $row['employee']['team_id']][] = $row;
+            }
+        }
+        $teams = [];
+        $teamsOff = 0;
+        foreach (team_list() as $t) {
+            $day = ScheduleController::dayOf($byTeam[(int) $t['id']] ?? [], $today);
+            if ($day['working'] > 0) {
+                $teams[] = $t + ['day' => $day];
+            } elseif ($day['members'] > 0) {
+                $teamsOff++;
+            }
+        }
+
         view('dashboard/index', [
             'title'     => __('Dashboard'),
+            'teams'     => $teams,
+            'teamsOff'  => $teamsOff,
             'branches'  => self::branches($data, $today),
             'streaks'   => $streaks,
             'minStreak' => $minStreak,

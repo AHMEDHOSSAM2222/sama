@@ -119,6 +119,11 @@ $r->get('/teams', [C\SetupController::class, 'teams']);
 $r->post('/teams', [C\SetupController::class, 'saveTeam']);
 $r->post('/teams/{id}', [C\SetupController::class, 'saveTeam']);
 $r->post('/teams/{id}/delete', [C\SetupController::class, 'deleteTeam']);
+// Team hours: who works on a day, each team's weekly hours, special days
+$r->get('/schedules', [C\ScheduleController::class, 'index']);
+$r->post('/schedules/teams/{id}', [C\ScheduleController::class, 'saveTeam']);
+$r->post('/schedules/days', [C\ScheduleController::class, 'addDay']);
+$r->post('/schedules/days/{id}/delete', [C\ScheduleController::class, 'deleteDay']);
 $r->get('/companies', [C\SetupController::class, 'companies']);
 $r->post('/companies', [C\SetupController::class, 'saveCompany']);
 $r->post('/companies/{id}', [C\SetupController::class, 'saveCompany']);

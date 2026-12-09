@@ -28,9 +28,9 @@ final class TeamController
         }
         if (input('export')) {
             excel_download("team-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status', 'Note'],
+                ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status', 'Note'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['shift']['label'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], self::statusText($r['day']['status']),
                     $r['day']['holiday'] ?? ($r['day']['leave']['name'] ?? ($r['day']['mission'] ?? '')),

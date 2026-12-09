@@ -21,10 +21,10 @@ final class MeController
         $user = Auth::requireEmployee();
         $id = (int) $user['employee_id'];
         $emp = AttendanceEngine::employees(['employee_id' => $id])[$id];
-        $date = AttendanceEngine::attendanceDate($emp['shift'], now());
+        $date = AttendanceEngine::attendanceDate($emp, now());
         $data = AttendanceEngine::compute($date, $date, ['employee_id' => $id]);
         $day = $data[$id]['days'][$date];
-        $winStart = wall_date(wall_ts($date . ' 00:00:00') + $emp['shift']['start'] * 60 - AttendanceEngine::PRE_SHIFT_SECONDS);
+        $winStart = wall_date(AttendanceEngine::windowStart($emp, $date));
 
         $month = date('Y-m');
         [$from, $to] = month_bounds($month);

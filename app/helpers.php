@@ -425,6 +425,46 @@ function days_html(?float $days, bool $bold = false): string
     return $bold ? '<b>' . $text . '</b>' : $text;
 }
 
+/** A day's hours from AttendanceEngine::compute(): "09:00–17:00", or "Off" / the holiday's name on a day off. */
+function day_hours(array $d): string
+{
+    if (!empty($d['holiday'])) {
+        return (string) $d['holiday'];
+    }
+    return $d['offday'] ? __('Day off') : substr((string) $d['shift_start'], 11, 5) . '–' . substr((string) $d['shift_end'], 11, 5);
+}
+
+/** "09:00–17:00" for [start, end] in minutes. */
+function hours_label(array $hours): string
+{
+    return \App\Services\AttendanceEngine::clock((int) $hours[0]) . '–' . \App\Services\AttendanceEngine::clock((int) $hours[1]);
+}
+
+/**
+ * Weekly hours in a few words, e.g. "Sun–Thu 09:00–17:00 · Fri 10:00–16:00": days with the same hours together,
+ * neighbouring days (Saturday first) as a range. $days: day of week (0 = Sunday) => [start, end] in minutes.
+ */
+function schedule_label(array $days): string
+{
+    $groups = []; // hours => list of [first day, last day]
+    $last = null;
+    foreach (\App\Services\AttendanceEngine::WEEK as $dow) {
+        $key = isset($days[$dow]) ? hours_label($days[$dow]) : null;
+        if ($key !== null && $key === $last) {
+            $groups[$key][count($groups[$key]) - 1][1] = $dow;
+        } elseif ($key !== null) {
+            $groups[$key][] = [$dow, $dow];
+        }
+        $last = $key;
+    }
+    $parts = [];
+    foreach ($groups as $hours => $ranges) {
+        $names = array_map(static fn ($r) => day_name($r[0]) . ($r[1] !== $r[0] ? '–' . day_name($r[1]) : ''), $ranges);
+        $parts[] = implode(__(', '), $names) . ' ' . $hours;
+    }
+    return implode(' · ', $parts);
+}
+
 function day_name(int $dow, bool $short = true): string
 {
     $names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

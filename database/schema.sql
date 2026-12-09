@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS teams (
   name           VARCHAR(120) NOT NULL,
   team_leader_id INT UNSIGNED NULL,                 -- first approver of the team's requests; sees the team under My team
   head_id        INT UNSIGNED NULL,                 -- head of collection: approves after the team leader, before HR; sees the team too
+  schedule       VARCHAR(400) NULL,                 -- the team's own weekly hours, e.g. {"0":["09:00","17:00"],"5":["10:00","16:00"]} (0 = Sunday); empty = each member's shift
+  schedule_grace SMALLINT UNSIGNED NULL,            -- minutes late allowed with those hours (empty = the member's shift)
   created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_team_name (company_id, name),
   CONSTRAINT fk_team_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
@@ -322,6 +324,23 @@ CREATE TABLE IF NOT EXISTS holiday_teams (
   PRIMARY KEY (holiday_id, team_id),
   CONSTRAINT fk_ht_holiday FOREIGN KEY (holiday_id) REFERENCES holidays(id) ON DELETE CASCADE,
   CONSTRAINT fk_ht_team    FOREIGN KEY (team_id)    REFERENCES teams(id)    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A team's hours on one date instead of its usual week (special days): comes in on a Friday, or is off one day.
+-- No times = day off. The team's members (and the teams inside it) follow it.
+CREATE TABLE IF NOT EXISTS team_days (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  team_id    INT UNSIGNED NOT NULL,
+  work_date  DATE NOT NULL,
+  start_time TIME NULL,
+  end_time   TIME NULL,
+  note       VARCHAR(160) NULL,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_team_day (team_id, work_date),
+  KEY idx_team_day_date (work_date),
+  CONSTRAINT fk_td_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE,
+  CONSTRAINT fk_td_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Short permissions (إذن): leave early, come late or go out during the day, on a date between two times.

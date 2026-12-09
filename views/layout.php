@@ -46,6 +46,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($can('attendance')): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
       <?php if ($can('employees')): ?><?= $nav('/employees', 'Employees', 'users') ?><?php endif; ?>
       <?php if ($can('attendance')): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
+      <?php if ($can('attendance', 'organization')): ?><?= $nav('/schedules', 'Team hours', 'calendar') ?><?php endif; ?>
       <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
       <?php if ($can('payroll', 'payroll_approve')): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
       <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>

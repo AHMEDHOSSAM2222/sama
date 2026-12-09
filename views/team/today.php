@@ -34,14 +34,14 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
   <?php else: ?>
   <div class="table-wrap"><table>
     <thead><tr>
-      <th><?= e(__('Employee')) ?></th><th><?= e(__('Shift')) ?></th><th><?= e(__('Check in')) ?></th><th><?= e(__('Check out')) ?></th>
+      <th><?= e(__('Employee')) ?></th><th><?= e(__('Hours')) ?></th><th><?= e(__('Check in')) ?></th><th><?= e(__('Check out')) ?></th>
       <th class="right"><?= e(__('Worked')) ?></th><th class="right"><?= e(__('Late')) ?></th><th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(__('Overtime')) ?></th><th><?= e(__('Status')) ?></th>
     </tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $d = $r['day']; $emp = $r['employee']; ?>
       <tr>
         <td><a href="<?= e(url('/team/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a><br><small class="muted"><?= e($emp['code']) ?><?= $emp['department'] ? ' · ' . e($emp['department']) : '' ?></small></td>
-        <td class="nowrap"><?= e($emp['shift']['label']) ?></td>
+        <td class="nowrap num" title="<?= e($emp['shift']['name']) ?>"><?= e(day_hours($d)) ?><?= $d['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '' ?></td>
         <td class="num"><?= e(fmt_time($d['in'])) ?></td>
         <td class="num"><?= $d['open'] ? '<span class="badge badge-info">' . e(__('At work')) . '</span>' : ($d['incomplete'] ? '<span class="badge badge-late">' . e(__('Missing')) . '</span>' : e(fmt_time($d['out']))) ?></td>
         <td class="right num"><?= e(fmt_minutes($d['worked'])) ?></td>

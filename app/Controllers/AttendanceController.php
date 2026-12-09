@@ -27,9 +27,9 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
+                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
                 array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], $r['employee']['shift']['label'],
+                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
                 ], $rows));

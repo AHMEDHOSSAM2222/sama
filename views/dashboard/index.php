@@ -73,6 +73,31 @@ $came = static fn (array $g) => $g['present'] + $g['late'];
   </div>
 </div>
 
+<?php if ($teams || $teamsOff): $now = now(); ?>
+<div class="card" id="teams-today" style="margin-top:16px">
+  <div class="card-header"><h2><?= e(__('Teams working today')) ?></h2>
+    <small class="muted"><?= e(__(':n working', [':n' => count($teams)])) ?><?= $teamsOff ? ' · ' . e(__(':n off today', [':n' => $teamsOff])) : '' ?></small>
+    <a class="btn btn-sm" href="<?= e(url('/schedules')) ?>"><?= e(__('Team hours')) ?></a></div>
+  <?php if (!$teams): ?><div class="card-body muted"><?= e(__('No team works today.')) ?></div><?php else: ?>
+  <div class="table-wrap"><table class="table-compact">
+    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Hours')) ?></th><th class="right"><?= e(__('Came in')) ?></th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($teams as $t): $d = $t['day']; ?>
+      <tr><td><a href="<?= e(url('/attendance', ['date' => today(), 'team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : []))) ?>"><b><?= e(($t['parent'] ? $t['parent'] . ' / ' : '') . $t['name']) ?></b></a><?php if ($t['company']): ?> <small class="muted"><?= e($t['company']) ?></small><?php endif; ?></td>
+        <td class="nowrap num"><?= e(implode(' · ', array_keys($d['hours']))) ?><?php if ($d['special']): ?> <span class="badge badge-info"><?= e(__('Special day')) ?></span><?php endif; ?></td>
+        <td class="right num"><b><?= $d['in'] ?></b> <small class="muted">/ <?= $d['working'] ?></small></td>
+        <td class="nowrap"><?= match (true) {
+            $now < $d['start'] => '<span class="badge badge-neutral">' . e(__('Starts :t', [':t' => substr($d['start'], 11, 5)])) . '</span>',
+            $now <= $d['end'] => '<span class="badge badge-present">' . e(__('Working now')) . '</span>',
+            default => '<span class="badge badge-neutral">' . e(__('Finished')) . '</span>',
+        } ?></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
+
 <div class="card" id="streaks" style="margin-top:16px">
   <div class="card-header"><h2><?= e(__('Absence streaks')) ?></h2>
     <small class="muted"><?= e(__('absent :n working days in a row or more', [':n' => $minStreak])) ?></small>

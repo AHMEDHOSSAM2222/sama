@@ -13,10 +13,17 @@ use App\Core\Settings;
  * (so overnight shifts and late check-outs land on the right day). The first punch in the
  * window is the check-in and the last one the check-out, whatever key was pressed on the
  * terminal — the same "first in / last out" rule most fingerprint attendance software uses.
+ * A day's window ends where the next day's begins, so days with different hours never lose a punch.
+ *
+ * Hours come from the employee's team when the team (or the team it sits in) has its own weekly
+ * hours, else from the employee's shift; a team's special day (team_days) overrides both for one date.
  */
 final class AttendanceEngine
 {
     public const PRE_SHIFT_SECONDS = 4 * 3600;
+
+    /** Days of the week in the order the week is shown: Saturday first. */
+    public const WEEK = [6, 0, 1, 2, 3, 4, 5];
 
     public static function defaultShift(): array
     {
@@ -45,6 +52,72 @@ final class AttendanceEngine
             'grace'   => (int) $s['grace_minutes'],
             'weekend' => $weekend,
             'label'   => substr($s['start_time'], 0, 5) . '–' . substr($s['end_time'], 0, 5),
+            'days'    => array_fill_keys(array_values(array_diff(range(0, 6), $weekend)), [$start, $end]),
+            'team'    => null,
+        ];
+    }
+
+    /**
+     * A team's weekly hours as stored ({"0":["09:00","17:00"], …}, 0 = Sunday): day => [start, end] in minutes
+     * (end past 1440 when the day ends after midnight). Days not listed are days off.
+     * @return array<int,array{0:int,1:int}>
+     */
+    public static function parseSchedule(?string $json): array
+    {
+        $days = [];
+        $time = static fn ($t) => is_string($t) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t);
+        foreach ((array) json_decode((string) $json, true) as $dow => $hours) {
+            if (is_array($hours) && count($hours) === 2 && $time($hours[0] ?? null) && $time($hours[1] ?? null) && $hours[0] !== $hours[1]
+                && in_array((int) $dow, range(0, 6), true)) {
+                $start = self::toMinutes($hours[0]);
+                $end = self::toMinutes($hours[1]);
+                $days[(int) $dow] = [$start, $end <= $start ? $end + 1440 : $end];
+            }
+        }
+        ksort($days);
+        return $days;
+    }
+
+    /** The other way round: day => [start, end] minutes to the stored JSON (null when the team works no day). */
+    public static function encodeSchedule(array $days): ?string
+    {
+        ksort($days);
+        $out = [];
+        foreach ($days as $dow => [$start, $end]) {
+            $out[(string) $dow] = [self::clock($start), self::clock($end)];
+        }
+        return $out ? json_encode((object) $out) : null; // an object even for days 0, 1, 2… in a row
+    }
+
+    /** "HH:MM" for minutes since midnight (also past midnight). */
+    public static function clock(int $minutes): string
+    {
+        $minutes %= 1440;
+        return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+
+    /** What 'shift' holds for the members of a team with its own weekly hours. */
+    public static function teamShift(array $days, int $grace, string $team): array
+    {
+        $count = [];
+        foreach (self::WEEK as $dow) { // the usual hours: the ones most days have
+            if (isset($days[$dow])) {
+                $key = $days[$dow][0] . '-' . $days[$dow][1];
+                $count[$key] = ($count[$key] ?? 0) + 1;
+            }
+        }
+        arsort($count);
+        [$start, $end] = array_map('intval', explode('-', (string) array_key_first($count)));
+        return [
+            'name'    => __(':team team hours', [':team' => $team]),
+            'start'   => $start,
+            'end'     => $end,
+            'minutes' => (int) round(array_sum(array_map(static fn ($d) => $d[1] - $d[0], $days)) / max(1, count($days))),
+            'grace'   => $grace,
+            'weekend' => array_values(array_diff(range(0, 6), array_keys($days))),
+            'label'   => schedule_label($days),
+            'days'    => $days,
+            'team'    => $team,
         ];
     }
 
@@ -86,11 +159,13 @@ final class AttendanceEngine
         $rows = DB::all(
             'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.team_id, t.parent_id AS team_parent_id, e.branch_id, e.base_salary,
                     e.allowances, e.status, d.name AS department, c.name AS company, t.name AS team, b.name AS branch,
-                    s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days
+                    s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days,
+                    t.schedule AS team_schedule, t.schedule_grace AS team_grace, p.name AS parent_team, p.schedule AS parent_schedule, p.schedule_grace AS parent_grace
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
                LEFT JOIN teams t ON t.id = e.team_id
+               LEFT JOIN teams p ON p.id = t.parent_id
                LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
               WHERE ' . implode(' AND ', $where) . '
@@ -98,6 +173,7 @@ final class AttendanceEngine
             $params
         );
         $default = null;
+        $teams = []; // team id => its hours, worked out once per team
         $out = [];
         foreach ($rows as $r) {
             if ($r['start_time'] === null) {
@@ -108,7 +184,21 @@ final class AttendanceEngine
                 $r['grace_minutes'] = $default['grace_minutes'];
                 $r['weekend_days'] = $default['weekend_days'];
             }
-            $r['shift'] = self::shiftInfo($r);
+            $team = $r['team_id'] ? (int) $r['team_id'] : 0;
+            if ($team && !array_key_exists($team, $teams)) { // the team's own hours, else the hours of the team it sits in
+                $own = self::parseSchedule($r['team_schedule']);
+                $outer = $own ? [] : self::parseSchedule($r['parent_schedule']);
+                $teams[$team] = $own || $outer ? [
+                    'days' => $own ?: $outer,
+                    'grace' => $own ? $r['team_grace'] : $r['parent_grace'],
+                    'name' => (string) ($own ? $r['team'] : $r['parent_team']),
+                ] : null;
+            }
+            $plan = $team ? $teams[$team] : null;
+            $r['shift'] = $plan
+                ? self::teamShift($plan['days'], $plan['grace'] !== null ? (int) $plan['grace'] : (int) $r['grace_minutes'], $plan['name'])
+                : self::shiftInfo($r);
+            unset($r['team_schedule'], $r['team_grace'], $r['parent_schedule'], $r['parent_grace']);
             $out[(int) $r['id']] = $r;
         }
         return $out;
@@ -139,6 +229,7 @@ final class AttendanceEngine
         $in = DB::in($ids);
 
         $holidays = self::holidays($from, $to);
+        $teamDays = self::teamDays($from, add_days($to, 1));
 
         $leaves = [];
         $rows = DB::all(
@@ -198,15 +289,18 @@ final class AttendanceEngine
         $dates = date_range($from, $to);
         $result = [];
 
+        $after = add_days($to, 1);
         foreach ($employees as $id => $emp) {
             $list = $punches[$id] ?? [];
             $n = count($list);
             $ptr = 0;
             $days = [];
-            foreach ($dates as $date) {
+            $plan = self::dayPlan($emp, $from, $teamDays);
+            foreach ($dates as $i => $date) {
                 $dayTs = wall_ts($date . ' 00:00:00');
-                $winStart = $dayTs + $emp['shift']['start'] * 60 - self::PRE_SHIFT_SECONDS;
-                $winEnd = $winStart + 86400;
+                $next = self::dayPlan($emp, $dates[$i + 1] ?? $after, $teamDays);
+                $winStart = $dayTs + $plan['start'] * 60 - self::PRE_SHIFT_SECONDS;
+                $winEnd = $dayTs + 86400 + $next['start'] * 60 - self::PRE_SHIFT_SECONDS; // where the next day's window starts
                 while ($ptr < $n && $list[$ptr] < $winStart) {
                     $ptr++;
                 }
@@ -214,12 +308,11 @@ final class AttendanceEngine
                 while ($ptr < $n && $list[$ptr] < $winEnd) {
                     $dayPunches[] = $list[$ptr++];
                 }
-                $holiday = isset($holidays[$date]) && self::holidayApplies($holidays[$date], $emp)
-                    ? $holidays[$date]['name'] : null;
                 $days[$date] = self::dayRecord(
-                    $emp, $date, $dayTs, $winEnd, $dayPunches, $holiday, $leaves[$id][$date] ?? null,
-                    $missions[$id][$date] ?? null, $windows[$id][$date] ?? [], $today, $nowTs, $otMin
+                    $emp, $date, $dayTs, $winEnd, $dayPunches, self::holidayFor($holidays, $emp, $date, $plan), $leaves[$id][$date] ?? null,
+                    $missions[$id][$date] ?? null, $windows[$id][$date] ?? [], $today, $nowTs, $otMin, $plan
                 );
+                $plan = $next;
             }
             $result[$id] = ['employee' => $emp, 'days' => $days];
         }
@@ -228,13 +321,13 @@ final class AttendanceEngine
 
     private static function dayRecord(
         array $emp, string $date, int $dayTs, int $winEnd, array $punches, ?string $holiday, ?array $leave,
-        ?string $mission, array $windows, string $today, int $nowTs, int $otMin
+        ?string $mission, array $windows, string $today, int $nowTs, int $otMin, array $plan
     ): array {
         $s = $emp['shift'];
         $dow = (int) gmdate('w', $dayTs);
-        $start = $dayTs + $s['start'] * 60;
-        $end = $dayTs + $s['end'] * 60;
-        $weekend = in_array($dow, $s['weekend'], true);
+        $start = $dayTs + $plan['start'] * 60;
+        $end = $dayTs + $plan['end'] * 60;
+        $weekend = $plan['off'];
         $offday = $holiday !== null || $weekend;
 
         $r = [
@@ -244,6 +337,7 @@ final class AttendanceEngine
             'permission' => array_sum(array_map(static fn ($w) => $w[3], $windows)),
             'open' => false, 'incomplete' => false,
             'shift_start' => wall_date($start), 'shift_end' => wall_date($end),
+            'special' => $plan['special'], // the team's hours were changed for this date
         ];
 
         if ($emp['hire_date'] && $date < $emp['hire_date']) {
@@ -414,6 +508,58 @@ final class AttendanceEngine
     }
 
     /**
+     * Team hours changed for single dates (special days): team id => date => [start, end] in minutes,
+     * or null when the team is off that day.
+     * @return array<int,array<string,?array{0:int,1:int}>>
+     */
+    public static function teamDays(string $from, string $to): array
+    {
+        $out = [];
+        foreach (DB::all('SELECT team_id, work_date, start_time, end_time FROM team_days WHERE work_date BETWEEN ? AND ?', [$from, $to]) as $r) {
+            $hours = null;
+            if ($r['start_time'] !== null && $r['end_time'] !== null) {
+                $start = self::toMinutes($r['start_time']);
+                $end = self::toMinutes($r['end_time']);
+                $hours = [$start, $end <= $start ? $end + 1440 : $end];
+            }
+            $out[(int) $r['team_id']][$r['work_date']] = $hours;
+        }
+        return $out;
+    }
+
+    /**
+     * The hours an employee works on a date: their team's special day (or that of the team it sits in) when there is
+     * one, else their usual hours for that day of the week. A day off keeps the usual start, so punches still land.
+     * @return array{start:int,end:int,off:bool,special:bool}
+     */
+    public static function dayPlan(array $emp, string $date, array $teamDays): array
+    {
+        $s = $emp['shift'];
+        foreach (['team_id', 'team_parent_id'] as $key) {
+            $team = (int) ($emp[$key] ?? 0);
+            if ($team && isset($teamDays[$team]) && array_key_exists($date, $teamDays[$team])) {
+                $hours = $teamDays[$team][$date];
+                return $hours
+                    ? ['start' => $hours[0], 'end' => $hours[1], 'off' => false, 'special' => true]
+                    : ['start' => $s['start'], 'end' => $s['end'], 'off' => true, 'special' => true];
+            }
+        }
+        $hours = $s['days'][(int) gmdate('w', wall_ts($date . ' 00:00:00'))] ?? null;
+        return $hours
+            ? ['start' => $hours[0], 'end' => $hours[1], 'off' => false, 'special' => false]
+            : ['start' => $s['start'], 'end' => $s['end'], 'off' => true, 'special' => false];
+    }
+
+    /** The name of the holiday the employee gets off on a date, if any (a special working day of their team overrides it). */
+    public static function holidayFor(array $holidays, array $emp, string $date, array $plan): ?string
+    {
+        if (!isset($holidays[$date]) || ($plan['special'] && !$plan['off'])) {
+            return null;
+        }
+        return self::holidayApplies($holidays[$date], $emp) ? $holidays[$date]['name'] : null;
+    }
+
+    /**
      * Whether a holiday is a day off for this employee: not when their department works normally on it, nor when their
      * team (or the team it sits in) does.
      *
@@ -442,10 +588,25 @@ final class AttendanceEngine
         return min($covered, max(0, $to - $from));
     }
 
-    /** The attendance date whose window contains the given wall-clock time. */
-    public static function attendanceDate(array $shift, string $datetime): string
+    /** The attendance date whose window contains the given wall-clock time (an employee from employees()). */
+    public static function attendanceDate(array $emp, string $datetime): string
     {
-        return gmdate('Y-m-d', wall_ts($datetime) - ($shift['start'] * 60 - self::PRE_SHIFT_SECONDS));
+        $t = wall_ts($datetime);
+        $day = gmdate('Y-m-d', $t);
+        $teamDays = self::teamDays(add_days($day, -1), add_days($day, 1));
+        foreach ([add_days($day, 1), $day] as $d) { // windows follow each other, so the latest one started is it
+            if (self::windowStart($emp, $d, $teamDays) <= $t) {
+                return $d;
+            }
+        }
+        return add_days($day, -1);
+    }
+
+    /** When the employee's window for a date opens: 4 hours before that day's start. */
+    public static function windowStart(array $emp, string $date, ?array $teamDays = null): int
+    {
+        $teamDays ??= self::teamDays($date, $date);
+        return wall_ts($date . ' 00:00:00') + self::dayPlan($emp, $date, $teamDays)['start'] * 60 - self::PRE_SHIFT_SECONDS;
     }
 
     /**
@@ -466,8 +627,8 @@ final class AttendanceEngine
             throw new \DomainException(__('You already punched at :time.', [':time' => fmt_time($last)]));
         }
 
-        $date = self::attendanceDate($emp['shift'], $now);
-        $winStart = wall_date(wall_ts($date . ' 00:00:00') + $emp['shift']['start'] * 60 - self::PRE_SHIFT_SECONDS);
+        $date = self::attendanceDate($emp, $now);
+        $winStart = wall_date(self::windowStart($emp, $date));
         $count = (int) DB::val(
             'SELECT COUNT(*) FROM attendance_logs WHERE employee_id = ? AND punch_time >= ? AND punch_time <= ?',
             [$employeeId, $winStart, $now]

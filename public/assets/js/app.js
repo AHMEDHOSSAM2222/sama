@@ -147,6 +147,7 @@
       $$('input, select, textarea', block).forEach((i) => { i.disabled = !on; });
     });
     select.addEventListener('change', sync);
+    if (select.form) select.form.addEventListener('values-applied', sync); // a dialog filled in for another row
     sync();
   });
 

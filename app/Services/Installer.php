@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 14;
+    public const SCHEMA_VERSION = 15;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -190,6 +190,10 @@ final class Installer
             if (self::addColumn('payslips', 'emailed_at', 'DATETIME NULL AFTER note')) {
                 DB::run("UPDATE payslips p JOIN payroll_runs r ON r.id = p.run_id SET p.emailed_at = r.finalized_at WHERE r.status = 'finalized'"); // don't announce old payslips
             }
+        }
+        if ($version < 15) { // each team's own weekly hours; its special days (team_days) come from createSchema()
+            self::addColumn('teams', 'schedule', 'VARCHAR(400) NULL AFTER head_id');
+            self::addColumn('teams', 'schedule_grace', 'SMALLINT UNSIGNED NULL AFTER schedule');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

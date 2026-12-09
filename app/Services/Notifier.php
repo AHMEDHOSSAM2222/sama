@@ -98,6 +98,46 @@ final class Notifier
     }
 
     /**
+     * A team's hours changed for a date or a few dates (special day): its people are told in the bell and,
+     * when email is on, by email. $data: team, from, to, off, hours ("10:00–16:00" or null), note.
+     */
+    public static function teamDay(array $employeeIds, array $data): void
+    {
+        $employeeIds = array_values(array_unique(array_filter(array_map('intval', $employeeIds))));
+        if (!$employeeIds) {
+            return;
+        }
+        self::employees($employeeIds, 'team_day', $data, '/me');
+        if (!Mailer::enabled()) {
+            return;
+        }
+        foreach (array_chunk($employeeIds, 500) as $chunk) {
+            foreach (DB::all('SELECT first_name, last_name, code, email FROM employees WHERE id IN (' . DB::in($chunk) . ')', $chunk) as $emp) {
+                if (!filter_var((string) $emp['email'], FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+                Lang::using(self::language(), static function () use ($emp, $data): void {
+                    $text = self::text(['kind' => 'team_day', 'data' => json_encode($data), 'request_type' => null]);
+                    $rows = [__('Employee') => full_name($emp) . ' (' . $emp['code'] . ')', __('Team') => $data['team'],
+                        __('Hours') => $data['off'] ? __('Day off') : $data['hours']];
+                    if (!empty($data['note'])) {
+                        $rows[__('Note')] = $data['note'];
+                    }
+                    Mailer::queue((string) $emp['email'], full_name($emp), self::prefix() . $text['title'],
+                        Mailer::page($text['title'], Mailer::rows($rows), '/me', __('My day')));
+                });
+            }
+        }
+    }
+
+    /** "Friday 11/12/2026", or "from … to …" for a few days. */
+    private static function days(string $from, string $to): string
+    {
+        $one = static fn (string $d) => day_name((int) gmdate('w', wall_ts($d . ' 00:00:00')), false) . ' ' . fmt_date($d);
+        return $from === $to ? $one($from) : __(':from to :to', [':from' => $one($from), ':to' => $one($to)]);
+    }
+
+    /**
      * Finance approved (or HR finalized) a payroll: each employee is told once that their payslip is ready,
      * in the bell and, when switched on, by email (days worked and days deducted, like the payslip they see; no amounts).
      */
@@ -208,6 +248,12 @@ final class Notifier
         $other = match ($n['kind']) {
             'hr_message' => ['title' => __('Message from HR: :subject', [':subject' => $d['subject'] ?? '']),
                 'body' => __('From :name', [':name' => $d['by'] ?? 'HR']) . (!empty($d['attachment']) ? ' · ' . __('with an attachment') : '')],
+            'team_day' => !empty($d['off'])
+                ? ['title' => __('Your team is off on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
+                    'body' => (string) ($d['note'] ?? '') ?: __(':team does not work that day.', [':team' => $d['team'] ?? ''])]
+                : ['title' => __('Your team works on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
+                    'body' => __(':team works :hours that day.', [':team' => $d['team'] ?? '', ':hours' => $d['hours'] ?? ''])
+                        . (!empty($d['note']) ? ' ' . $d['note'] : '')],
             'payslip_ready' => ['title' => __('Your payslip for :p is ready', [':p' => $d['period'] ?? '']),
                 'body' => __('Open My payslips to see it.')],
             'attendance_late' => ['title' => __('You were late on :date', [':date' => fmt_date($d['date'] ?? '')]),

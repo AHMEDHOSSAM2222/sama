@@ -517,4 +517,16 @@ dialog.dialog-wide { width: min(760px, calc(100vw - 32px)); }
 .message-body { line-height: 1.8; white-space: normal; overflow-wrap: anywhere; margin-bottom: 14px; }
 .recipient-count { font-size: 13px; color: var(--muted); }
 .recipient-count b { color: var(--text); }
+
+/* ---------- Team hours ---------- */
+.week-table td, .week-table th { text-align: center; }
+.week-table td:first-child, .week-table th:first-child { text-align: start; min-width: 150px; }
+.week-table .col-today { background: var(--primary-soft); }
+.week-table thead .col-today { color: var(--text); }
+.day-off { color: var(--muted); font-size: 12px; }
+.off-teams { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.off-team { display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+tr.row-current td { background: var(--primary-soft); }
+.hours-table input[type="time"] { min-width: 0; width: 100%; }
+.hours-table tr:has(input[type="checkbox"]:not(:checked)) input[type="time"] { opacity: .4; }
 select[multiple] { min-height: 180px; }

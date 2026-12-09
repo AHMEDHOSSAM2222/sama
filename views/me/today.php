@@ -26,7 +26,8 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
       <div class="card-header"><h2><?= e(__('Today')) ?></h2><?= status_badge($day['status']) ?></div>
       <div class="card-body">
         <dl class="dl">
-          <dt><?= e(__('Shift')) ?></dt><dd><?= e($emp['shift']['name']) ?> · <?= e($emp['shift']['label']) ?></dd>
+          <dt><?= e(__('Hours today')) ?></dt><dd><?= e(day_hours($day)) ?><?= $day['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '' ?></dd>
+          <dt><?= e(__('Shift')) ?></dt><dd><?= e($emp['shift']['name']) ?> · <small class="muted"><?= e($emp['shift']['label']) ?></small></dd>
           <dt><?= e(__('Check in')) ?></dt><dd><?= e(fmt_time($day['in'])) ?><?= $day['late'] ? ' <span class="badge badge-late">' . e(__('Late')) . ' ' . e(fmt_minutes($day['late'])) . '</span>' : '' ?></dd>
           <dt><?= e(__('Check out')) ?></dt><dd><?= e(fmt_time($day['out'])) ?></dd>
           <dt><?= e(__('Worked')) ?></dt><dd><?= e(fmt_minutes($day['worked'])) ?></dd>

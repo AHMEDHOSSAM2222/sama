@@ -198,6 +198,68 @@ test('monthly summary totals', function () use ($days) {
     );
 });
 
+// ================================================================= team hours
+// Crew F works Sun–Thu 09–17 and Friday 10–16 (grace 5); "Crew F inner" sits inside it with no hours of its own;
+// Sunday crew works Sundays 08–14 only. 2025-03-02 is a Sunday; Sunday 2025-03-09 is the test holiday.
+$crewF = DB::insert('teams', ['name' => 'Crew F', 'schedule' => AttendanceEngine::encodeSchedule(
+    array_fill_keys([0, 1, 2, 3, 4], [540, 1020]) + [5 => [600, 960]]), 'schedule_grace' => 5]);
+$crewInner = DB::insert('teams', ['name' => 'Crew F inner', 'parent_id' => $crewF]);
+$sunCrew = DB::insert('teams', ['name' => 'Sunday crew', 'schedule' => json_encode(['0' => ['08:00', '14:00']])]);
+$fA = DB::insert('employees', ['code' => 'TH-A', 'first_name' => 'Fri', 'last_name' => 'Worker', 'hire_date' => '2025-01-01', 'team_id' => $crewF, 'shift_id' => $night]);
+$fB = DB::insert('employees', ['code' => 'TH-B', 'first_name' => 'Inner', 'last_name' => 'Worker', 'hire_date' => '2025-01-01', 'team_id' => $crewInner]);
+$fD = DB::insert('employees', ['code' => 'TH-D', 'first_name' => 'Late', 'last_name' => 'Night', 'hire_date' => '2025-01-01', 'team_id' => $crewF]);
+$sC = DB::insert('employees', ['code' => 'TH-C', 'first_name' => 'Sunday', 'last_name' => 'Worker', 'hire_date' => '2025-01-01', 'team_id' => $sunCrew]);
+foreach (['2025-03-06 09:03:00', '2025-03-06 17:00:00', '2025-03-07 10:20:00', '2025-03-07 16:00:00'] as $t) {
+    $punch($fA, $t);
+}
+$punch($fD, '2025-03-06 09:00:00');
+$punch($fD, '2025-03-07 05:30:00'); // worked through the night: after Thursday's 4-hour margin, before Friday's (from 06:00)
+foreach (['2025-03-02 08:00:00', '2025-03-02 14:00:00', '2025-03-08 11:30:00', '2025-03-08 15:00:00'] as $t) {
+    $punch($sC, $t);
+}
+DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-08', 'start_time' => '11:00:00', 'end_time' => '15:00:00']); // comes in on a Saturday
+DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-09', 'start_time' => '08:00:00', 'end_time' => '12:00:00']); // and works the holiday
+DB::insert('team_days', ['team_id' => $crewF, 'work_date' => '2025-03-12', 'start_time' => null, 'end_time' => null]); // Crew F is off one Wednesday
+
+test('team hours replace the members\' shifts: Friday is a working day, with its own hours and the team\'s grace', function () use ($fA) {
+    $emp = AttendanceEngine::employees(['employee_id' => $fA])[$fA];
+    assert_eq([6], $emp['shift']['weekend'], 'only Saturday is off, whatever the night shift says');
+    assert_eq([460, 5, 'Crew F'], [$emp['shift']['minutes'], $emp['shift']['grace'], $emp['shift']['team']], 'average day for the minute rate');
+    assert_eq('Sun–Thu 09:00–17:00 · Fri 10:00–16:00', App\Core\Lang::using('en', fn () => $emp['shift']['label']));
+    $d = AttendanceEngine::compute('2025-03-06', '2025-03-12')[$fA]['days'];
+    assert_eq(['present', 0], [$d['2025-03-06']['status'], $d['2025-03-06']['late']], 'inside the 5-minute grace');
+    assert_eq(['late', 20, 0, '2025-03-07 10:00:00'], [$d['2025-03-07']['status'], $d['2025-03-07']['late'], $d['2025-03-07']['early'], $d['2025-03-07']['shift_start']]);
+    assert_eq(['weekend', 'holiday', 'absent', 'weekend'], [$d['2025-03-08']['status'], $d['2025-03-09']['status'], $d['2025-03-10']['status'], $d['2025-03-12']['status']]);
+    assert_eq([false, true], [$d['2025-03-11']['special'], $d['2025-03-12']['special']], 'the day off is a special day');
+});
+test('a team inside a team without hours of its own follows the outer team', function () use ($fB) {
+    $d = AttendanceEngine::compute('2025-03-07', '2025-03-08')[$fB]['days'];
+    assert_eq(['absent', '2025-03-07 10:00:00', 'weekend'], [$d['2025-03-07']['status'], $d['2025-03-07']['shift_start'], $d['2025-03-08']['status']]);
+});
+test('a day\'s window ends where the next one starts, so a late check-out lands on the right day', function () use ($fD) {
+    $d = AttendanceEngine::compute('2025-03-06', '2025-03-07')[$fD]['days'];
+    assert_eq(['2025-03-07 05:30:00', 'absent'], [$d['2025-03-06']['out'], $d['2025-03-07']['status']]);
+    $emp = AttendanceEngine::employees(['employee_id' => $fD])[$fD];
+    assert_eq(['2025-03-06', '2025-03-07'], [AttendanceEngine::attendanceDate($emp, '2025-03-07 05:30:00'), AttendanceEngine::attendanceDate($emp, '2025-03-07 06:30:00')]);
+});
+test('special days: a Sunday-only team works a Saturday and a holiday, other days are off', function () use ($sC) {
+    $d = AttendanceEngine::compute('2025-03-02', '2025-03-09')[$sC]['days'];
+    assert_eq(['present', 'weekend', 'weekend'], [$d['2025-03-02']['status'], $d['2025-03-03']['status'], $d['2025-03-07']['status']]);
+    assert_eq(['late', 30, true], [$d['2025-03-08']['status'], $d['2025-03-08']['late'], $d['2025-03-08']['special']], 'the special day\'s hours, with the shift\'s 15-minute grace');
+    assert_eq(['absent', null], [$d['2025-03-09']['status'], $d['2025-03-09']['holiday']], 'working the holiday');
+    assert_eq(3, AttendanceEngine::summarize($d)['scheduled']);
+});
+test('leave days follow the team\'s week and its special days', function () use ($fA, $sC) {
+    assert_eq(4.0, (float) LeaveService::workingDays($fA, '2025-03-06', '2025-03-12'), 'Thu, Fri, Mon, Tue');
+    assert_eq(3.0, (float) LeaveService::workingDays($sC, '2025-03-02', '2025-03-09'), 'Sunday, the special Saturday and the holiday it works');
+});
+test('weekly hours are stored as day => [from, to] and read back', function () {
+    $days = AttendanceEngine::parseSchedule('{"5":["22:00","06:00"],"0":["09:00","17:00"],"9":["09:00","17:00"],"1":["10:00","10:00"],"2":"x"}');
+    assert_eq([0 => [540, 1020], 5 => [1320, 1800]], $days, 'night work ends the next morning; bad days dropped');
+    assert_eq('{"0":["09:00","17:00"],"5":["22:00","06:00"]}', AttendanceEngine::encodeSchedule($days));
+    assert_eq(null, AttendanceEngine::encodeSchedule([]));
+});
+
 // ================================================================= leaves
 test('leave days skip weekends and holidays', function () use ($emp) {
     // Thu 6 → Mon 10 March: Thu, (Fri, Sat weekend), (Sun holiday), Mon = 2
@@ -1409,6 +1471,52 @@ test('collection setup: collector → team leader → that team\'s head of colle
     } finally {
         Settings::set('admin_manager_id', $oldManager);
     }
+});
+
+
+test('web: HR sets a team\'s weekly hours and a special day on the Team hours page; the team is told; employees cannot open it', function () use ($base) {
+    $team = DB::insert('teams', ['name' => 'Web crew']);
+    $member = DB::insert('employees', ['code' => 'WC-1', 'first_name' => 'Web', 'last_name' => 'Crew', 'hire_date' => '2025-01-01', 'team_id' => $team]);
+    DB::insert('users', ['username' => 'wc.emp', 'password_hash' => password_hash('wcpass123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $member]);
+    DB::insert('users', ['username' => 'wc.hr', 'password_hash' => password_hash('wcpass123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $hr = web_login($base, 'wc.hr', 'wcpass123');
+    [$code, $page] = http('GET', "$base/schedules?date=2026-01-02", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'Web crew') && str_contains($page, 'data-action="/schedules/teams/' . $team . '"'), 'the team is listed with an edit button');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $post = static fn (string $path, array $fields) => http('POST', "$base$path", http_build_query(['_csrf' => $m[1], 'back_date' => '2026-01-02'] + $fields), 'application/x-www-form-urlencoded', [$hr]);
+
+    $hours = ['uses' => 'own', 'on' => [0, 1, 2, 3, 4, 5], 'schedule_grace' => 10];
+    foreach ([0, 1, 2, 3, 4] as $d) {
+        $hours += ["from_$d" => '09:00', "to_$d" => '17:00'];
+    }
+    [$code, , $headers] = $post("/schedules/teams/$team", $hours + ['from_5' => '10:00', 'to_5' => '16:00', 'from_6' => '09:00', 'to_6' => '17:00']);
+    assert_eq(302, $code);
+    assert_true(str_contains(implode("\n", $headers), 'Location: /schedules?date=2026-01-02'), 'back to the same day');
+    assert_eq(['{"0":["09:00","17:00"],"1":["09:00","17:00"],"2":["09:00","17:00"],"3":["09:00","17:00"],"4":["09:00","17:00"],"5":["10:00","16:00"]}', 10],
+        [DB::val('SELECT schedule FROM teams WHERE id = ?', [$team]), (int) DB::val('SELECT schedule_grace FROM teams WHERE id = ?', [$team])], 'Saturday unticked = day off');
+    $post("/schedules/teams/$team", ['uses' => 'own', 'on' => [6], 'from_6' => '', 'to_6' => '17:00', 'schedule_grace' => 10]);
+    assert_true(str_contains((string) DB::val('SELECT schedule FROM teams WHERE id = ?', [$team]), '"5":["10:00","16:00"]'), 'a day without times is refused and nothing changes');
+
+    [$code] = $post('/schedules/days', ['date' => '2026-01-03', 'team_ids' => [$team], 'kind' => 'work', 'from_time' => '11:00', 'to_time' => '15:00', 'note' => 'Bank visit', 'notify' => 1]);
+    assert_eq(302, $code);
+    $day = DB::one('SELECT * FROM team_days WHERE team_id = ? AND work_date = ?', [$team, '2026-01-03']);
+    assert_eq(['11:00:00', '15:00:00', 'Bank visit'], [$day['start_time'], $day['end_time'], $day['note']]);
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'wc.emp' AND n.kind = 'team_day'"), 'the team is told');
+    [, $page] = http('GET', "$base/schedules?date=2026-01-03", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '11:00–15:00') && str_contains($page, 'Bank visit'), 'Saturday shows the special hours');
+    $post('/schedules/days', ['date' => '2026-01-04', 'team_ids' => [$team], 'kind' => 'work', 'from_time' => '', 'to_time' => '15:00']);
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM team_days WHERE team_id = ? AND work_date = '2026-01-04'", [$team]), 'hours are needed for a working day');
+
+    $emp = web_login($base, 'wc.emp', 'wcpass123');
+    assert_eq(403, http('GET', "$base/schedules", '', 'text/plain', [$emp])[0]);
+    preg_match('/name="_csrf" value="([^"]+)"/', http('GET', "$base/me", '', 'text/plain', [$emp])[1], $own);
+    assert_eq(403, http('POST', "$base/schedules/days/{$day['id']}/delete", http_build_query(['_csrf' => $own[1] ?? '']), 'application/x-www-form-urlencoded', [$emp])[0]);
+
+    $post("/schedules/days/{$day['id']}/delete", []);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM team_days WHERE id = ?', [$day['id']]));
+    $post("/schedules/teams/$team", ['uses' => 'shifts']);
+    assert_eq(null, DB::val('SELECT schedule FROM teams WHERE id = ?', [$team]), 'back to each member\'s shift');
 });
 
 

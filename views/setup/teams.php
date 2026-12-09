@@ -11,7 +11,7 @@
 <div class="card">
   <?php if (!$teams): ?><div class="empty-state"><?= e(__('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Company / bank')) ?></th><th><?= e(__('Team leader')) ?></th><th><?= e(__('Head of collection')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
+    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Company / bank')) ?></th><th><?= e(__('Team leader')) ?></th><th><?= e(__('Head of collection')) ?></th><th><?= e(__('Hours')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($teams as $t): $org = ['team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : ['company_id' => 'none']); ?>
       <tr<?= $t['parent_id'] ? ' class="subteam-row"' : '' ?>><td<?= $t['parent_id'] ? ' class="subteam"' : '' ?>>
@@ -24,6 +24,9 @@
             : '<span class="muted">' . e($t['parent_id'] && $t['parent_leader_name'] ? __('None — :name (team leader of :team) approves', [':name' => $t['parent_leader_name'], ':team' => $t['parent']]) : __('None — the department\'s team leader approves')) . '</span>' ?></td>
         <td><?= $t['head_name'] ? '<a href="' . e(url('/employees/' . $t['head_id'])) . '">' . e($t['head_name']) . '</a>'
             : '<span class="muted">' . e($t['parent_id'] && $t['parent_head_name'] ? __('None — :name (head of collection of :team) approves', [':name' => $t['parent_head_name'], ':team' => $t['parent']]) : __('None — the administrative manager approves')) . '</span>' ?></td>
+        <td><?php $own = \App\Services\AttendanceEngine::parseSchedule($t['schedule']); ?>
+          <a href="<?= e(url('/schedules', $t['company_id'] ? ['company_id' => $t['company_id']] : []) . '#week') ?>"><?= $own ? '<small class="num">' . e(schedule_label($own)) . '</small>'
+            : '<small class="muted">' . e($t['parent_id'] && \App\Services\AttendanceEngine::parseSchedule($t['parent_schedule']) ? __('Same as :team', [':team' => $t['parent']]) : __('Members\' shifts')) . '</small>' ?></a></td>
         <td class="right num"><a href="<?= e(url('/employees', $org)) ?>"><?= (int) $t['employees'] ?></a></td>
         <td class="actions">
           <a class="link-btn" href="<?= e(url('/attendance', $t['company_id'] ? ['company_id' => $t['company_id'], 'team_id' => $t['id']] : ['team_id' => $t['id']])) ?>"><?= e(__('Attendance')) ?></a>

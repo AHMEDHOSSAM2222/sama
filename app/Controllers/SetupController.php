@@ -170,7 +170,7 @@ final class SetupController
         view('setup/teams', [
             'title' => __('Teams'),
             'teams' => DB::all( // each team, then the teams inside it; a team's count includes the teams inside it
-                "SELECT t.*, c.name AS company, c.kind, p.name AS parent, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
+                "SELECT t.*, c.name AS company, c.kind, p.name AS parent, p.schedule AS parent_schedule, CONCAT(l.first_name, ' ', l.last_name) AS leader_name,
                         CONCAT(pl.first_name, ' ', pl.last_name) AS parent_leader_name,
                         CONCAT(h.first_name, ' ', h.last_name) AS head_name, CONCAT(ph.first_name, ' ', ph.last_name) AS parent_head_name,
                         (SELECT COUNT(*) FROM teams s WHERE s.parent_id = t.id) AS inside,
