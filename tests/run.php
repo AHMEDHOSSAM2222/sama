@@ -1834,6 +1834,44 @@ test('web: a branch\'s teams and their days, from the Branches page; counts only
     assert_true(str_contains($page, 'BrT AlexOnly') && !str_contains($page, 'BrT Inner'), 'another branch, other teams');
 });
 
+test('web: Core staff and Collectors pages: core staff (no team) by department, collectors by team with its leader and head', function () use ($base) {
+    $legal = DB::insert('departments', ['name' => 'Legal GP']);
+    $it = DB::insert('departments', ['name' => 'IT GP']);
+    $bank = DB::insert('companies', ['name' => 'GP Bank', 'kind' => 'bank']);
+    $mk = static fn (string $code, array $more) => DB::insert('employees', ['code' => $code, 'first_name' => 'Gp', 'last_name' => $code, 'hire_date' => '2024-01-01'] + $more);
+    $lawyer = $mk('GP-LAW', ['department_id' => $legal]);
+    $dev = $mk('GP-IT', ['department_id' => $it]);
+    $head = $mk('GP-HEAD', ['department_id' => $legal]);
+    $leader = $mk('GP-TL', []);
+    $team = DB::insert('teams', ['company_id' => $bank, 'name' => 'GP Recovery', 'team_leader_id' => $leader, 'head_id' => $head]);
+    $inner = DB::insert('teams', ['company_id' => $bank, 'name' => 'GP Cards', 'parent_id' => $team]);
+    $collector = $mk('GP-COL', ['team_id' => $team, 'company_id' => $bank]);
+    $cardsGuy = $mk('GP-CARD', ['team_id' => $inner, 'company_id' => $bank]);
+    $hr = web_login($base, 'wc.hr', 'wcpass123');
+    $has = static fn (string $page, string $code) => str_contains($page, '<small>' . $code . '</small>');
+
+    [$code, $page] = http('GET', "$base/employees/core?q=GP-", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true($has($page, 'GP-LAW') && $has($page, 'GP-IT') && $has($page, 'GP-HEAD'), 'core staff: no team (a head of collection too)');
+    assert_true(!$has($page, 'GP-TL') && !$has($page, 'GP-COL') && !$has($page, 'GP-CARD'), 'no collectors, and not a team leader who is not in their team');
+    assert_true(str_contains($page, '<b>Legal GP</b> <span class="muted">· 2 employees</span>'), 'grouped by department with a count');
+    [, $page] = http('GET', "$base/employees/core?q=GP-&department_id=$it", '', 'text/plain', [$hr]);
+    assert_true($has($page, 'GP-IT') && !$has($page, 'GP-LAW') && str_contains($page, 'Legal GP <b>2</b>'), 'one department; the counts stay');
+
+    [$code, $page] = http('GET', "$base/employees/collectors?q=GP-", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true($has($page, 'GP-TL') && $has($page, 'GP-COL') && $has($page, 'GP-CARD') && !$has($page, 'GP-LAW'), 'collectors and team leaders only');
+    assert_true(str_contains($page, 'GP Bank ·</span> <b>GP Recovery</b>') && str_contains($page, 'Team leader: Gp GP-TL · Head of collection: Gp GP-HEAD'), 'each team with its leader and head');
+    assert_true(str_contains($page, '<b>GP Recovery / GP Cards</b>'), 'a team inside a team');
+    assert_true(str_contains($page, 'GP Bank · GP Recovery <b>3</b>'), 'the team counts its leader and the team inside it');
+    [, $page] = http('GET', "$base/employees/collectors?q=GP-&team_id=$inner", '', 'text/plain', [$hr]);
+    assert_true($has($page, 'GP-CARD') && !$has($page, 'GP-COL'), 'one team');
+    [$code, , $headers] = http('GET', "$base/employees/collectors?q=GP-&export=xlsx", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains(implode("\n", $headers), 'collectors.xlsx'), 'Excel of the collectors');
+    [, $page] = http('GET', "$base/employees?q=GP-", '', 'text/plain', [$hr]);
+    assert_true($has($page, 'GP-LAW') && $has($page, 'GP-COL') && str_contains($page, 'href="/employees/core"'), 'all employees, with the two tabs');
+});
+
 test('web: HR writes a message with a file to chosen employees; they read it under My messages; others cannot open it', function () use ($base) {
     $mk = static fn (string $code) => DB::insert('employees', ['code' => $code, 'first_name' => 'Web', 'last_name' => $code, 'hire_date' => '2024-01-01', 'email' => strtolower($code) . '@test.co']);
     [$a, $b, $other] = [$mk('WM-A'), $mk('WM-B'), $mk('WM-X')];

@@ -26,10 +26,32 @@ final class EmployeeController
 
     public function index(): void
     {
+        $this->listPage(null);
+    }
+
+    /** Core staff: employees with no team (Legal, Accounts, HR, Head Collection, IT…), by department. */
+    public function core(): void
+    {
+        $this->listPage('core');
+    }
+
+    /** Collectors: employees in a team (and team leaders), by bank or company and team. */
+    public function collectors(): void
+    {
+        $this->listPage('collectors');
+    }
+
+    /** The employees list: everyone, or only core staff, or only collectors (grouped, with a count per group). */
+    private function listPage(?string $group): void
+    {
         Auth::requirePermission('employees');
+        $path = '/employees' . ($group ? '/' . $group : '');
         $q = (string) input('q', '');
         $dept = input_int('department_id');
         $org = org_filter(true); // company / team / branch ids, or "none" for employees without one
+        if ($group === 'core') { // no team; usually our own staff
+            $org = ['company_id' => null, 'team_id' => null, 'branch_id' => $org['branch_id']];
+        }
         $status = (string) input('status', 'active');
 
         $where = ['1=1'];
@@ -38,13 +60,16 @@ final class EmployeeController
             $where[] = "(e.first_name LIKE ? OR e.last_name LIKE ? OR e.code LIKE ? OR e.email LIKE ? OR e.phone LIKE ? OR CONCAT(e.first_name, ' ', e.last_name) LIKE ?)";
             array_push($params, ...array_fill(0, 6, '%' . $q . '%'));
         }
-        if ($dept) {
+        if ($dept && $group !== 'core') { // the core staff page counts every department, then shows the chosen one
             $where[] = 'e.department_id = ?';
             $params[] = $dept;
         }
-        [$orgWhere, $orgParams] = org_where($org);
+        [$orgWhere, $orgParams] = org_where($group === 'collectors' ? ['team_id' => null] + $org : $org); // collectors: the team is chosen below, with the counts
         array_push($where, ...$orgWhere);
         array_push($params, ...$orgParams);
+        if ($group) {
+            $where[] = ($group === 'core' ? '' : 'NOT ') . Team::CORE;
+        }
         if ($status === 'left') { // the filter's old name
             $status = 'inactive';
         }
@@ -52,38 +77,82 @@ final class EmployeeController
             $where[] = 'e.status = ?';
             $params[] = $status;
         }
+        // collectors: the team they are in (or lead), the team it sits in, its bank, team leader and head of collection
+        $teamCols = $group === 'collectors' ? ",
+                    gt.id AS group_team_id, gt.name AS group_team, gp.name AS group_parent, COALESCE(gp.id, gt.id) AS top_team_id,
+                    COALESCE(gp.name, gt.name) AS top_team, gc.name AS group_company, gl.id AS group_leader_id,
+                    CONCAT(gl.first_name, ' ', gl.last_name) AS group_leader, CONCAT(gh.first_name, ' ', gh.last_name) AS group_head" : '';
+        $teamJoins = $group === 'collectors' ? '
+               LEFT JOIN teams gt ON gt.id = COALESCE(e.team_id, (SELECT lt.id FROM teams lt WHERE lt.team_leader_id = e.id ORDER BY lt.id LIMIT 1))
+               LEFT JOIN teams gp ON gp.id = gt.parent_id
+               LEFT JOIN companies gc ON gc.id = gt.company_id
+               LEFT JOIN employees gl ON gl.id = COALESCE(gt.team_leader_id, gp.team_leader_id)
+               LEFT JOIN employees gh ON gh.id = COALESCE(gt.head_id, gp.head_id)' : '';
+        $order = match ($group) {
+            'core' => 'd.name IS NULL, d.name, ',
+            'collectors' => 'gc.name IS NULL, gc.name, top_team, gp.id IS NOT NULL, gt.name, gl.id = e.id DESC, ',
+            default => '',
+        };
         $employees = DB::all(
             'SELECT e.*, d.name AS department, c.name AS company, tm.name AS team, b.name AS branch, s.name AS shift_name, u.username, u.role,
                     (SELECT COUNT(*) FROM webauthn_credentials c WHERE c.employee_id = e.id) AS passkeys,
-                    (SELECT COUNT(*) FROM fingerprint_templates t WHERE t.employee_id = e.id) AS templates
+                    (SELECT COUNT(*) FROM fingerprint_templates t WHERE t.employee_id = e.id) AS templates' . $teamCols . '
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
                LEFT JOIN teams tm ON tm.id = e.team_id
                LEFT JOIN branches b ON b.id = e.branch_id
                LEFT JOIN shifts s ON s.id = e.shift_id
-               LEFT JOIN users u ON u.employee_id = e.id
+               LEFT JOIN users u ON u.employee_id = e.id' . $teamJoins . '
               WHERE ' . implode(' AND ', $where) . '
-              ORDER BY ' . ($status === 'inactive' ? 'e.left_on IS NULL, e.left_on DESC, ' : '') . 'e.first_name, e.last_name',
+              ORDER BY ' . $order . ($status === 'inactive' ? 'e.left_on IS NULL, e.left_on DESC, ' : '') . 'e.first_name, e.last_name',
             $params
         );
+
+        // one count per department (core staff) or per team (collectors), then only the chosen one is listed
+        $groups = [];
+        $chosen = null;
+        if ($group) {
+            $key = $group === 'core' ? 'department_id' : 'top_team_id';
+            foreach ($employees as $e) {
+                $k = (string) ($e[$key] ?? '');
+                $groups[$k] ??= ['id' => $k, 'count' => 0, 'label' => $group === 'core'
+                    ? ($e['department'] ?? __('No department'))
+                    : ($e['top_team'] !== null ? ($e['group_company'] ? $e['group_company'] . ' · ' : '') . $e['top_team'] : __('No team'))];
+                $groups[$k]['count']++;
+            }
+            $chosen = $group === 'core'
+                ? ($dept ? (string) $dept : (input('department_id') === 'none' ? '' : null)) // '' = no department
+                : (is_int($org['team_id']) ? (string) $org['team_id'] : null);
+            if ($chosen !== null) {
+                $employees = array_values(array_filter($employees, static fn ($e) => $group === 'core'
+                    ? (string) $e['department_id'] === $chosen
+                    : in_array($chosen, [(string) $e['group_team_id'], (string) $e['top_team_id']], true)));
+            }
+        }
         if (input('export')) {
-            excel_download('employees.xlsx',
+            excel_download(($group ?? 'employees') . '.xlsx',
                 ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
                 array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
-                    $e['department'], $e['company'], $e['team'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
+                    $e['department'], $e['company'], $e['team'] ?? ($e['group_team'] ?? null), $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
                     __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees));
         }
+        $total = count($employees);
         [$employees, $pager] = paginate($employees);
         view('employees/index', [
-            'title' => __('Employees'),
+            'title' => match ($group) { 'core' => __('Core staff'), 'collectors' => __('Collectors'), default => __('Employees') },
+            'group' => $group,
+            'path' => $path,
+            'groups' => array_values($groups),
+            'chosen' => $chosen,
+            'total' => $total,
             'employees' => $employees,
             'pager' => $pager,
             'departments' => DB::all('SELECT * FROM departments ORDER BY name'),
-            'companies' => company_list(),
+            'companies' => $group === 'core' ? [] : company_list(),
             'branches' => branch_list(),
-            'teams' => team_list(),
-            'filters' => ['q' => $q, 'department_id' => $dept, 'status' => $status] + $org,
+            'teams' => $group === 'core' ? [] : team_list(),
+            'filters' => ['q' => $q, 'department_id' => $chosen === '' ? 'none' : $dept, 'status' => $status] + $org,
         ]);
     }
 

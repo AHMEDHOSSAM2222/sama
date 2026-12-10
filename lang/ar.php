@@ -1367,4 +1367,11 @@ return [
     ':n teams' => ':n تيم',
     'Inactive employees' => 'الموظفون غير النشطين',
     'left the company' => 'اللي سابوا الشركة',
+    'No department' => 'بدون قسم',
+    'Core staff' => 'موظفين الأقسام',
+    'Collectors' => 'المحصّلين',
+    'Employees with no team: Legal, Accounts, HR, Head Collection, IT… Their requests go to HR, then the CEO.' => 'الموظفين اللي ملهمش تيم: الشؤون القانونية، الحسابات، الموارد البشرية، رئاسة التحصيل، الـ IT… طلباتهم بتروح للموارد البشرية، وبعدها للمدير التنفيذي.',
+    'Employees who work in a team at a bank or company, and the team leaders. Their requests go to the team leader, then the head of collection, then HR.' => 'الموظفين اللي شغالين في تيم في بنك أو شركة، والتيم ليدرز. طلباتهم بتروح للتيم ليدر، وبعدها لرئيس التحصيل، وبعدها للموارد البشرية.',
+    'No core staff found. Core staff are employees with no team.' => 'مفيش موظفين أقسام. موظفين الأقسام هم اللي ملهمش تيم.',
+    'No collectors found. Collectors are employees in a team: choose the team on the employee page.' => 'مفيش محصّلين. المحصّلين هم موظفين التيمات: اختار التيم من صفحة الموظف.',
 ];

@@ -44,7 +44,11 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
     <nav class="nav">
       <?php /* Each office page shows only for users who were given it (Users page); the admin sees everything. */ ?>
       <?php if ($can('attendance')): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
-      <?php if ($can('employees')): ?><?= $nav('/employees', 'Employees', 'users') ?><?php endif; ?>
+      <?php if ($can('employees')): $onGroup = in_array($current, ['/employees/core', '/employees/collectors'], true); ?>
+        <?= $nav('/employees', 'Employees', 'users', $onGroup) ?>
+        <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/core', 'Core staff', 'building')) ?>
+        <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/collectors', 'Collectors', 'user')) ?>
+      <?php endif; ?>
       <?php if ($can('attendance')): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
       <?php if ($can('attendance', 'organization')): ?><?= $nav('/schedules', 'Team hours', 'calendar') ?><?php endif; ?>
       <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>

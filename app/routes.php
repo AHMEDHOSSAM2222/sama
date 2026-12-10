@@ -32,6 +32,8 @@ $r->get('/', [C\DashboardController::class, 'index']);
 // Employees
 $r->get('/employees', [C\EmployeeController::class, 'index']);
 $r->get('/employees/create', [C\EmployeeController::class, 'create']);
+$r->get('/employees/core', [C\EmployeeController::class, 'core']);
+$r->get('/employees/collectors', [C\EmployeeController::class, 'collectors']);
 $r->post('/employees', [C\EmployeeController::class, 'store']);
 $r->get('/employees/{id}', [C\EmployeeController::class, 'show']);
 $r->get('/employees/{id}/edit', [C\EmployeeController::class, 'edit']);
