@@ -531,7 +531,7 @@ function status_badge(string $status): string
         'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave',
         'weekend' => 'Weekend', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
         'not_hired' => '—', 'mission' => 'Mission', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
-        'draft' => 'Draft', 'submitted' => 'Waiting for Finance', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive',
+        'draft' => 'Draft', 'submitted' => 'Waiting for Finance', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive', 'left' => 'Left',
         'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed',
     ];
     $label = $labels[$status] ?? ucfirst($status);

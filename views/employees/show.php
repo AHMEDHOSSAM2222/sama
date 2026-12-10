@@ -20,16 +20,46 @@ if ($tab === 'access') {
 <div class="toolbar">
   <div class="person">
     <span class="avatar" style="width:44px;height:44px;font-size:15px"><?= e(mb_strtoupper(mb_substr($emp['first_name'], 0, 1) . mb_substr($emp['last_name'], 0, 1))) ?></span>
-    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status']) ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['team'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'], $emp['team'])) : '' ?></small></div>
+    <div><h2><?= e(full_name($emp)) ?> <?= status_badge($emp['status'] === 'active' ? 'active' : 'left') ?></h2><small><?= e($emp['code']) ?> · <?= e($emp['job_title'] ?: '—') ?> · <?= e($emp['department'] ?: '—') ?><?= $emp['company'] || $emp['team'] || $emp['branch'] ? ' · ' . e(org_label($emp['company'], $emp['branch'], $emp['team'])) : '' ?></small></div>
   </div>
   <span class="spacer"></span>
   <?php if (App\Core\Auth::can('messages') && $emp['status'] === 'active'): ?><a class="btn" href="<?= e(url('/messages/new?employee=' . $eid)) ?>"><?= icon('mail') ?> <?= e(__('Send a message')) ?></a><?php endif; ?>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/edit')) ?>"><?= e(__('Edit')) ?></a>
+  <?php if ($emp['status'] === 'active'): ?>
+  <button type="button" class="btn" data-open="left-dialog"><?= icon('logout') ?> <?= e(__('Left the company')) ?></button>
+  <?php else: ?>
+  <form method="post" action="<?= e(url('/employees/' . $eid . '/rejoin')) ?>" data-confirm="<?= e(__('Mark :name as back at work? Their login works again and their number goes back on the terminals.', [':name' => full_name($emp)])) ?>">
+    <?= csrf_field() ?><button class="btn"><?= e(__('Back to work')) ?></button>
+  </form>
+  <?php endif; ?>
   <form method="post" action="<?= e(url('/employees/' . $eid . '/delete')) ?>" data-confirm="<?= e(__('Delete this employee and all their attendance? This cannot be undone.')) ?>">
     <?= csrf_field() ?><button class="btn btn-danger"><?= e(__('Delete')) ?></button>
   </form>
 </div>
+
+<?php if ($emp['status'] !== 'active'): ?>
+<div class="alert alert-warn"><?= e($emp['left_on'] ? __('Left the company on :date.', [':date' => fmt_date($emp['left_on'])]) : __('Left the company.')) ?>
+  <?= $emp['left_reason'] ? '<b>' . e(__(App\Controllers\EmployeeController::LEFT_REASONS[$emp['left_reason']] ?? $emp['left_reason'])) . '</b>' : '' ?>
+  <?= $emp['left_note'] ? '· ' . e($emp['left_note']) : '' ?></div>
+<?php else: ?>
+<dialog id="left-dialog">
+  <form method="post" action="<?= e(url('/employees/' . $eid . '/left')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-header"><h2><?= e(__('Left the company')) ?> — <?= e(full_name($emp)) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
+    <div class="card-body form-grid">
+      <div class="field"><label><?= e(__('Last working day')) ?></label><input type="date" name="left_on" value="<?= e(today()) ?>" min="<?= e((string) $emp['hire_date']) ?>" required></div>
+      <div class="field"><label><?= e(__('Reason for leaving')) ?></label>
+        <select name="left_reason"><option value="">—</option>
+          <?php foreach (App\Controllers\EmployeeController::LEFT_REASONS as $k => $label): ?><option value="<?= e($k) ?>"><?= e(__($label)) ?></option><?php endforeach; ?>
+        </select></div>
+      <div class="field full"><label><?= e(__('Note')) ?></label><input type="text" name="left_note" maxlength="255"></div>
+      <p class="hint full"><?= e(__('From the day after the last working day they are not counted absent, payroll pays only the days they worked, their login stops working and their number is removed from the terminals. They still show in reports for the months they worked.')) ?></p>
+    </div>
+    <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
+  </form>
+</dialog>
+<?php endif; ?>
 
 <nav class="tabs">
   <?php foreach ($tabs as $key => $label): ?>

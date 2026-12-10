@@ -38,6 +38,8 @@ $r->get('/employees/{id}/edit', [C\EmployeeController::class, 'edit']);
 $r->get('/employees/{id}/export', [C\EmployeeController::class, 'export']);
 $r->post('/employees/{id}', [C\EmployeeController::class, 'update']);
 $r->post('/employees/{id}/delete', [C\EmployeeController::class, 'destroy']);
+$r->post('/employees/{id}/left', [C\EmployeeController::class, 'markLeft']);
+$r->post('/employees/{id}/rejoin', [C\EmployeeController::class, 'rejoin']);
 $r->post('/employees/{id}/account', [C\EmployeeController::class, 'account']);
 $r->post('/employees/{id}/enroll', [C\EmployeeController::class, 'enrollOnDevice']);
 $r->post('/employees/{id}/sync', [C\EmployeeController::class, 'syncToDevices']);

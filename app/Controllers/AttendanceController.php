@@ -139,7 +139,7 @@ final class AttendanceController
         $filter = ['department_id' => $dept] + $org;
         $pager = null;
         if (!input('export')) {
-            [$pageIds, $pager] = paginate(array_keys(AttendanceEngine::employees($filter)));
+            [$pageIds, $pager] = paginate(array_keys(AttendanceEngine::employees($filter + ['from' => $from])));
             $filter['employee_ids'] = $pageIds;
         }
         $rows = [];

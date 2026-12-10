@@ -289,7 +289,7 @@ final class PinLink
     }
 
     /** @return list<int> the terminals that have this number under a clearly different person's name than the employee's */
-    private static function otherPerson(string $pin, array $emp): array
+    public static function otherPerson(string $pin, array $emp): array
     {
         $name = full_name($emp);
         $ids = [];

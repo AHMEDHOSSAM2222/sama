@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\DeviceService;
 use App\Services\DocumentService;
@@ -17,6 +18,9 @@ final class EmployeeController
 {
     private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'job_title',
         'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
+
+    /** Why someone left the company. */
+    public const LEFT_REASONS = ['resigned' => 'Resigned', 'terminated' => 'Terminated', 'contract_ended' => 'End of contract', 'other' => 'Other'];
 
     public const TABS = ['overview', 'attendance', 'leaves', 'permissions', 'missions', 'payroll', 'documents', 'access'];
 
@@ -41,6 +45,9 @@ final class EmployeeController
         [$orgWhere, $orgParams] = org_where($org);
         array_push($where, ...$orgWhere);
         array_push($params, ...$orgParams);
+        if ($status === 'left') { // the filter's old name
+            $status = 'inactive';
+        }
         if (in_array($status, ['active', 'inactive'], true)) {
             $where[] = 'e.status = ?';
             $params[] = $status;
@@ -57,14 +64,15 @@ final class EmployeeController
                LEFT JOIN shifts s ON s.id = e.shift_id
                LEFT JOIN users u ON u.employee_id = e.id
               WHERE ' . implode(' AND ', $where) . '
-              ORDER BY e.first_name, e.last_name',
+              ORDER BY ' . ($status === 'inactive' ? 'e.left_on IS NULL, e.left_on DESC, ' : '') . 'e.first_name, e.last_name',
             $params
         );
         if (input('export')) {
             excel_download('employees.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status'],
+                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
                 array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
-                    $e['department'], $e['company'], $e['team'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'], $e['status']], $employees));
+                    $e['department'], $e['company'], $e['team'], $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
+                    __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees));
         }
         [$employees, $pager] = paginate($employees);
         view('employees/index', [
@@ -284,7 +292,138 @@ final class EmployeeController
         $this->linkLogs($emp);
         DeviceService::syncEmployee($emp, $old['device_pin']);
         flash('success', __('Employee updated.'));
+        $this->statusChanged($old, $emp);
         redirect('/employees/' . $id);
+    }
+
+    /** From the employee's page: they left the company (last working day, reason, note). */
+    public function markLeft(string $id): void
+    {
+        Auth::requirePermission('employees');
+        $old = $this->find((int) $id);
+        $errors = [];
+        $left = self::leftInput($old['hire_date'], $old['status'] === 'inactive', $errors);
+        if ($errors) {
+            flash('error', implode(' ', $errors));
+            redirect('/employees/' . $id);
+        }
+        DB::update('employees', ['status' => 'inactive'] + $left, 'id = ?', [$old['id']]);
+        $emp = $this->find((int) $id);
+        DeviceService::syncEmployee($emp);
+        flash('success', __(':name left the company on :date.', [':name' => full_name($emp), ':date' => fmt_date($emp['left_on'])]));
+        $this->statusChanged($old, $emp);
+        redirect('/employees/' . $id);
+    }
+
+    /** From the employee's page: someone who left is back at work. */
+    public function rejoin(string $id): void
+    {
+        Auth::requirePermission('employees');
+        $old = $this->find((int) $id);
+        DB::update('employees', ['status' => 'active', 'left_on' => null, 'left_reason' => null, 'left_note' => null], 'id = ?', [$old['id']]);
+        $emp = $this->find((int) $id);
+        DeviceService::syncEmployee($emp);
+        flash('success', __(':name is back at work.', [':name' => full_name($emp)]));
+        $this->statusChanged($old, $emp);
+        redirect('/employees/' . $id);
+    }
+
+    /**
+     * Last working day, reason and note from the form. Empty date: today for someone leaving now
+     * (an employee marked inactive before these fields existed keeps no date, so old months stay as they were).
+     * @return array{left_on:?string,left_reason:?string,left_note:?string}
+     */
+    private static function leftInput(?string $hireDate, bool $alreadyLeft, array &$errors): array
+    {
+        $on = trim((string) input('left_on', ''));
+        if ($on === '') {
+            $on = $alreadyLeft ? null : today();
+        } elseif (!valid_date($on)) {
+            $errors['left_on'] = __('Enter a valid date.');
+        } elseif ($hireDate && $on < $hireDate) {
+            $errors['left_on'] = __('The last working day can\'t be before the hire date.');
+        }
+        $reason = (string) input('left_reason', '');
+        $note = mb_substr(trim((string) input('left_note', '')), 0, 255);
+        return [
+            'left_on' => $on,
+            'left_reason' => isset(self::LEFT_REASONS[$reason]) ? $reason : null,
+            'left_note' => $note !== '' ? $note : null,
+        ];
+    }
+
+    /**
+     * After someone leaves: their login stops working (not the admin's), their requests for days after
+     * they left are cancelled, and HR is told what they were in charge of (approvals skip them from now on).
+     * Back at work: the login works again.
+     */
+    private function statusChanged(array $old, array $emp): void
+    {
+        if ($old['status'] === $emp['status']) {
+            return;
+        }
+        $eid = (int) $emp['id'];
+        if ($emp['status'] === 'active') {
+            if (DB::update('users', ['active' => 1], 'employee_id = ? AND active = 0', [$eid])) {
+                flash('info', __('Their login works again.'));
+            }
+            return;
+        }
+        $notes = [];
+        if (DB::update('users', ['active' => 0], "employee_id = ? AND active = 1 AND role <> 'admin'", [$eid])) {
+            $notes[] = __('Their login is turned off.');
+        }
+        $after = $emp['left_on'] ?? today();
+        $cancelled = 0;
+        foreach (['leave' => ['leave_requests', 'end_date'], 'permission' => ['permission_requests', 'permission_date'], 'mission' => ['missions', 'end_date']] as $type => [$table, $date]) {
+            foreach (DB::all("SELECT id FROM `$table` WHERE employee_id = ? AND status = 'pending' AND `$date` > ?", [$eid, $after]) as $r) {
+                $cancelled += (int) Workflow::cancel($type, (int) $r['id'], $eid);
+            }
+        }
+        if ($cancelled) {
+            $notes[] = __(':n waiting request(s) for days after they left were cancelled.', [':n' => $cancelled]);
+        }
+        if ($notes) {
+            flash('info', implode(' ', $notes));
+        }
+        if ($roles = self::rolesHeld($eid)) {
+            flash('warn', __(':name was :roles. The approval chain skips them from now on; choose someone else.', [':name' => full_name($emp), ':roles' => implode(\App\Core\Lang::current() === 'ar' ? '، ' : ', ', $roles)]));
+        }
+        $waiting = (int) DB::val("SELECT COUNT(*) FROM approval_steps WHERE approver_id = ? AND status = 'pending'", [$eid]);
+        if ($waiting) {
+            flash('warn', __(':n request(s) are waiting for their approval. HR can decide them on the Approvals page (the CEO step: the admin).', [':n' => $waiting]));
+        }
+    }
+
+    /** @return list<string> what someone is in charge of: team leader, head of collection, manager, CEO... */
+    private static function rolesHeld(int $eid): array
+    {
+        $out = [];
+        foreach (DB::all('SELECT name FROM teams WHERE team_leader_id = ? ORDER BY name', [$eid]) as $t) {
+            $out[] = __('team leader of :name', [':name' => $t['name']]);
+        }
+        foreach (DB::all('SELECT name FROM teams WHERE head_id = ? ORDER BY name', [$eid]) as $t) {
+            $out[] = __('head of collection of :name', [':name' => $t['name']]);
+        }
+        foreach (DB::all('SELECT name, team_leader_id, manager_id FROM departments WHERE team_leader_id = ? OR manager_id = ? ORDER BY name', [$eid, $eid]) as $d) {
+            if ((int) $d['team_leader_id'] === $eid) {
+                $out[] = __('team leader of the :name department', [':name' => $d['name']]);
+            }
+            if ((int) $d['manager_id'] === $eid) {
+                $out[] = __('administrative manager of the :name department', [':name' => $d['name']]);
+            }
+        }
+        $n = (int) DB::val("SELECT COUNT(*) FROM employees WHERE team_leader_id = ? AND status = 'active'", [$eid]);
+        if ($n) {
+            $out[] = __('the own team leader of :n employee(s)', [':n' => $n]);
+        }
+        if ((int) Settings::get('admin_manager_id') === $eid) {
+            $out[] = __('the administrative manager in Settings');
+        }
+        if ((int) Settings::get('ceo_id') === $eid) {
+            $out[] = __('the CEO in Settings');
+        }
+        return $out;
     }
 
     public function destroy(string $id): void
@@ -297,14 +436,14 @@ final class EmployeeController
             redirect('/employees/' . $id);
         }
         if (DB::val('SELECT COUNT(*) FROM payslips WHERE employee_id = ?', [$emp['id']])) {
-            flash('error', __('This employee has payroll history. Set the status to Inactive instead of deleting.'));
+            flash('error', __('This employee has payroll history. Mark them as left the company instead of deleting.'));
             redirect('/employees/' . $id);
         }
         DocumentService::deleteAllFor((int) $emp['id']);
         \App\Services\LeaveService::deleteAttachmentsFor((int) $emp['id']);
         DB::run('DELETE FROM employees WHERE id = ?', [$emp['id']]);
         if ($emp['device_pin']) {
-            DeviceService::syncEmployee(['device_pin' => $emp['device_pin'], 'status' => 'inactive']);
+            DeviceService::syncEmployee(['status' => 'inactive'] + $emp);
         }
         flash('success', __('Employee deleted.'));
         redirect('/employees');
@@ -486,6 +625,10 @@ final class EmployeeController
             }
         }
         $d['status'] = $d['status'] === 'inactive' ? 'inactive' : 'active';
+        $wasLeft = $id && DB::val('SELECT status FROM employees WHERE id = ?', [$id]) === 'inactive';
+        $d += $d['status'] === 'inactive'
+            ? self::leftInput(valid_date($d['hire_date']) ? $d['hire_date'] : null, $wasLeft, $e)
+            : ['left_on' => null, 'left_reason' => null, 'left_note' => null];
         foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;

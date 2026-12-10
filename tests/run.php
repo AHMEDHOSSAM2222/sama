@@ -335,10 +335,13 @@ test('browser punches alternate in / out and respect the minimum interval', func
 
 
 // ================================================================= approval chain
+// Collectors work in a team (here one with no head of collection, so the administrative manager approves second);
+// staff with no team go straight to HR (then the CEO, when one is set).
 $wfDept = DB::insert('departments', ['name' => 'Workflow']);
-$tl = DB::insert('employees', ['code' => 'WF-TL', 'first_name' => 'Team', 'last_name' => 'Lead', 'hire_date' => '2024-01-01', 'department_id' => $wfDept]);
+$wfTeam = DB::insert('teams', ['name' => 'Workflow team']);
+$tl = DB::insert('employees', ['code' => 'WF-TL', 'first_name' => 'Team', 'last_name' => 'Lead', 'hire_date' => '2024-01-01', 'department_id' => $wfDept, 'team_id' => $wfTeam]);
 $mgr = DB::insert('employees', ['code' => 'WF-M', 'first_name' => 'Admin', 'last_name' => 'Manager', 'hire_date' => '2024-01-01', 'department_id' => $wfDept]);
-$member = DB::insert('employees', ['code' => 'WF-E', 'first_name' => 'Team', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $wfDept, 'team_leader_id' => $tl]);
+$member = DB::insert('employees', ['code' => 'WF-E', 'first_name' => 'Team', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $wfDept, 'team_id' => $wfTeam, 'team_leader_id' => $tl]);
 DB::update('departments', ['manager_id' => $mgr], 'id = ?', [$wfDept]);
 $userFor = static function (int $empId, string $role = 'employee'): array {
     $id = DB::insert('users', ['username' => 'u' . $empId . $role, 'password_hash' => 'x', 'role' => $role, 'employee_id' => $role === 'employee' ? $empId : null]);
@@ -1694,9 +1697,15 @@ test('collection setup: collector → team leader → that team\'s head of colle
         [, $page] = http('GET', "$base/me/leaves", '', 'text/plain', [$cookie]);
         assert_true(str_contains($page, 'Head of collection — Hossam HCX-1') && !str_contains($page, 'administrative manager, then HR'), 'the leave form shows the real route');
 
-        // the administrative manager is one of the heads: the other head's own request still goes straight to HR
+        // a team with no head of collection: the administrative manager approves second. When that is one of the
+        // heads, the other head's own request still goes straight to HR; core staff (Finance) never ask a manager.
+        $lc = $mk('HCX-LC', 'Leader', $dColl);
+        $teamC = DB::insert('teams', ['name' => 'Team Gamma X', 'team_leader_id' => $lc]);
+        DB::update('employees', ['team_id' => $teamC], 'id = ?', [$lc]);
+        $cc = $mk('HCX-CC', 'Collector', $dColl, ['team_id' => $teamC]);
         Settings::set('admin_manager_id', (string) $h1);
-        assert_eq(["manager:$h1", 'hr'], $flat($fin));
+        assert_eq(["team_leader:$lc", "manager:$h1", 'hr'], $flat($cc));
+        assert_eq(['hr'], $flat($fin), 'core staff: straight to HR');
         assert_eq(['hr'], $flat($h2), 'the other head is not asked');
 
         // "Heads of collection (any of them approves)": Finance and HR requests wait at both heads, whoever acts first decides
@@ -1710,12 +1719,14 @@ test('collection setup: collector → team leader → that team\'s head of colle
         assert_eq(302, $code);
         Settings::flush();
         assert_eq(Workflow::ANY_HEAD, Settings::get('admin_manager_id'));
-        assert_eq(['head', 'hr'], $flat($fin));
+        assert_eq(["team_leader:$lc", 'head', 'hr'], $flat($cc));
+        assert_eq(['hr'], $flat($fin));
         assert_eq(['hr'], $flat($h1));
         assert_eq(['hr'], $flat($h2));
         assert_eq(["team_leader:$la", "head:$h1", 'hr'], $flat($ca), 'collection teams keep their own head');
-        assert_eq(['Head of collection (any of them)', 'HR'], Workflow::route($fin));
-        $id = LeaveService::create($fin, $annual, '2025-12-02', '2025-12-02', 'family');
+        assert_eq(['Team leader — Leader HCX-LC', 'Head of collection (any of them)', 'HR'], Workflow::route($cc));
+        $id = LeaveService::create($cc, $annual, '2025-12-02', '2025-12-02', 'family');
+        assert_eq('pending', Workflow::act('leave', $id, $userFor($lc), true)); // the team leader first, then the heads
         foreach ([$h1, $h2] as $h) {
             assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.employee_id = ? AND n.kind = 'approval_needed' AND n.request_id = ?", [$h, $id]), "head $h is notified");
         }
@@ -1781,6 +1792,46 @@ test('web: HR sets a team\'s weekly hours and a special day on the Team hours pa
 });
 
 
+test('web: a branch\'s teams and their days, from the Branches page; counts only the people of that branch', function () use ($base) {
+    $cairo = DB::insert('branches', ['name' => 'BrT Cairo']);
+    $alex = DB::insert('branches', ['name' => 'BrT Alex']);
+    $mixed = DB::insert('teams', ['name' => 'BrT Mixed']);
+    $alexOnly = DB::insert('teams', ['name' => 'BrT AlexOnly']);
+    $outer = DB::insert('teams', ['name' => 'BrT Outer']);
+    $inner = DB::insert('teams', ['name' => 'BrT Inner', 'parent_id' => $outer]);
+    $n = 0;
+    $mk = static function (int $team, int $branch) use (&$n): int {
+        return DB::insert('employees', ['code' => 'BRT-' . ++$n, 'first_name' => 'Br', 'last_name' => 'T' . $n, 'hire_date' => '2024-01-01', 'team_id' => $team, 'branch_id' => $branch]);
+    };
+    $mk($mixed, $cairo);
+    $mk($mixed, $cairo);
+    $mk($mixed, $alex);
+    $mk($alexOnly, $alex);
+    $mk($inner, $cairo);
+    $hr = web_login($base, 'wc.hr', 'wcpass123');
+
+    [, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'href="/schedules?branch_id=' . $cairo . '"'), 'each branch links to its teams and days');
+    [$code, $page] = http('GET', "$base/schedules?branch_id=$cairo&date=2026-01-05", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'Teams of BrT Cairo'), 'the branch is in the title');
+    assert_true(str_contains($page, 'BrT Mixed') && str_contains($page, 'BrT Inner') && str_contains($page, 'BrT Outer') && !str_contains($page, 'BrT AlexOnly'), 'only the teams with people in Cairo (and the team they sit in)');
+    assert_true(str_contains($page, '2 employees · <span class="text-warn">+1 in other branches'), 'counts the Cairo people, says the team has more elsewhere');
+    assert_true(str_contains($page, 'name="back_branch" value="' . $cairo . '"'), 'saving comes back to the branch');
+
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $hours = ['_csrf' => $m[1], 'back_date' => '2026-01-05', 'back_branch' => $cairo, 'uses' => 'own', 'on' => [0, 1, 2, 3, 4, 6], 'schedule_grace' => 15];
+    foreach ([0, 1, 2, 3, 4, 6] as $d) {
+        $hours += ["from_$d" => '10:00', "to_$d" => '18:00'];
+    }
+    [$code, , $headers] = http('POST', "$base/schedules/teams/$mixed", http_build_query($hours), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    assert_true(str_contains(implode("\n", $headers), 'branch_id=' . $cairo), 'back to the branch');
+    assert_true(str_contains((string) DB::val('SELECT schedule FROM teams WHERE id = ?', [$mixed]), '"6":["10:00","18:00"]'), 'Saturday is a working day for the team');
+    [, $page] = http('GET', "$base/schedules?branch_id=$alex&date=2026-01-05", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'BrT AlexOnly') && !str_contains($page, 'BrT Inner'), 'another branch, other teams');
+});
+
 test('web: HR writes a message with a file to chosen employees; they read it under My messages; others cannot open it', function () use ($base) {
     $mk = static fn (string $code) => DB::insert('employees', ['code' => $code, 'first_name' => 'Web', 'last_name' => $code, 'hire_date' => '2024-01-01', 'email' => strtolower($code) . '@test.co']);
     [$a, $b, $other] = [$mk('WM-A'), $mk('WM-B'), $mk('WM-X')];
@@ -1832,12 +1883,13 @@ test('web: HR writes a message with a file to chosen employees; they read it und
 });
 
 
-test('team leader set on the department: first approver and team for everyone without their own', function () use ($deptId, $hrUser) {
+test('team leader set on the department: first approver and team for collectors whose team has no leader', function () use ($deptId, $hrUser) {
     $d = DB::insert('departments', ['name' => 'Dept with leader']);
-    $leader = DB::insert('employees', ['code' => 'DTL', 'first_name' => 'Dept', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d]);
+    $crew = DB::insert('teams', ['name' => 'Crew with no leader']);
+    $leader = DB::insert('employees', ['code' => 'DTL', 'first_name' => 'Dept', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d, 'team_id' => $crew]);
     $other = DB::insert('employees', ['code' => 'OTL', 'first_name' => 'Other', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $deptId]);
-    $a = DB::insert('employees', ['code' => 'DA', 'first_name' => 'Dept', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $d]);
-    $b = DB::insert('employees', ['code' => 'DB', 'first_name' => 'Own', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d, 'team_leader_id' => $other]);
+    $a = DB::insert('employees', ['code' => 'DA', 'first_name' => 'Dept', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'department_id' => $d, 'team_id' => $crew]);
+    $b = DB::insert('employees', ['code' => 'DB', 'first_name' => 'Own', 'last_name' => 'Leader', 'hire_date' => '2024-01-01', 'department_id' => $d, 'team_id' => $crew, 'team_leader_id' => $other]);
     DB::update('departments', ['team_leader_id' => $leader], 'id = ?', [$d]);
     assert_eq([$a], Team::memberIds($leader));         // not $b (has their own team leader), not the leader themself
     assert_eq([$b], Team::memberIds($other));
@@ -1846,6 +1898,125 @@ test('team leader set on the department: first approver and team for everyone wi
     assert_eq(['team_leader', $leader], [$first['role'], (int) $first['approver_id']]);
     $id = RequestService::createPermission($leader, '2025-09-01', '09:00', '10:00', 'late_arrival', null);
     assert_true(!in_array('team_leader', array_column(Workflow::steps('permission', [$id])[$id], 'role'), true)); // own request skips that step
+});
+
+test('core staff (no team) and heads of collection: HR, then the CEO; only the CEO (or the admin) decides that step', function () use ($base, $annual, $userFor, $hrUser) {
+    $mk = static fn (string $code, array $more = []) => DB::insert('employees', ['code' => $code, 'first_name' => 'Ceo', 'last_name' => $code, 'hire_date' => '2024-01-01'] + $more);
+    $ceo = $mk('CEO-1');
+    $lawyer = $mk('CEO-LAW');
+    $head = $mk('CEO-HEAD');
+    $lead = $mk('CEO-TL');
+    $crew = DB::insert('teams', ['name' => 'CEO test crew', 'team_leader_id' => $lead, 'head_id' => $head]);
+    DB::update('employees', ['team_id' => $crew], 'id = ?', [$lead]);
+    $collector = $mk('CEO-COL', ['team_id' => $crew]);
+    $flat = static fn (int $e) => array_map(static fn ($c) => $c[0] . ($c[1] ? ':' . $c[1] : ''), Workflow::chain($e));
+    $old = Settings::get('ceo_id');
+    try {
+        assert_eq(['hr'], $flat($lawyer), 'no CEO set: HR is the last step');
+        // the admin picks the CEO on the Settings page
+        DB::insert('users', ['username' => 'ceo.admin', 'password_hash' => password_hash('ceoadmin1', PASSWORD_DEFAULT), 'role' => 'admin']);
+        $admin = web_login($base, 'ceo.admin', 'ceoadmin1');
+        $fields = form_fields(http('GET', "$base/settings", '', 'text/plain', [$admin])[1], '/settings');
+        assert_true(array_key_exists('ceo_id', $fields), 'the CEO is on the settings form');
+        $fields['ceo_id'] = (string) $ceo;
+        assert_eq(302, http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$admin])[0]);
+        Settings::flush();
+        assert_eq((string) $ceo, Settings::get('ceo_id'));
+
+        assert_eq(['hr', "ceo:$ceo"], $flat($lawyer), 'core staff: HR, then the CEO');
+        assert_eq(['hr', "ceo:$ceo"], $flat($head), 'a head of collection: the same');
+        assert_eq(["team_leader:$lead", "head:$head", 'hr'], $flat($collector), 'collectors: no CEO');
+        assert_eq(['hr'], $flat($ceo), 'the CEO\'s own request: HR only');
+        assert_eq(['HR', 'CEO — Ceo CEO-1'], Workflow::route($lawyer));
+
+        $ceoUser = $userFor($ceo);
+        $id = LeaveService::create($lawyer, $annual, '2025-11-03', '2025-11-03', 'court');
+        assert_eq('pending', Workflow::act('leave', $id, $hrUser, true));
+        assert_throws(fn () => Workflow::act('leave', $id, $hrUser, true), DomainException::class, 'cannot approve'); // HR can't decide for the CEO
+        assert_eq(1, Workflow::inboxCount($ceoUser));
+        assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'approval_needed' AND request_id = ?", [$ceoUser['id'], $id]), 'the CEO is told');
+        DB::insert('users', ['username' => 'ceo.hr', 'password_hash' => password_hash('ceohr1234', PASSWORD_DEFAULT), 'role' => 'hr']);
+        [, $page] = http('GET', "$base/approvals", '', 'text/plain', [web_login($base, 'ceo.hr', 'ceohr1234')]);
+        assert_true(str_contains($page, 'Only the CEO (or the admin) decides this step.'), 'HR sees it waits at the CEO');
+        assert_eq('approved', Workflow::act('leave', $id, $ceoUser, true));
+
+        $id = LeaveService::create($head, $annual, '2025-11-04', '2025-11-04', 'family');
+        Workflow::act('leave', $id, $hrUser, true);
+        $adminUser = DB::one("SELECT * FROM users WHERE username = 'ceo.admin'");
+        assert_eq('rejected', Workflow::act('leave', $id, $adminUser, false, 'busy'), 'the admin can decide the CEO step');
+
+        DB::update('employees', ['status' => 'inactive'], 'id = ?', [$ceo]);
+        assert_eq(['hr'], $flat($lawyer), 'a CEO who left is skipped');
+    } finally {
+        Settings::set('ceo_id', $old);
+        DB::update('employees', ['status' => 'active'], 'id = ?', [$ceo]);
+    }
+});
+
+test('left the company: last working day, reason; not absent after it, paid only the days worked, login off, off the terminals; back to work undoes it', function () use ($base, $annual) {
+    $team = DB::insert('teams', ['name' => 'Leavers crew']);
+    $leaver = DB::insert('employees', ['code' => 'LV-1', 'first_name' => 'Laila', 'last_name' => 'Leaver', 'hire_date' => '2024-01-01', 'base_salary' => 31000, 'device_pin' => '7701']);
+    DB::update('teams', ['team_leader_id' => $leaver], 'id = ?', [$team]);
+    $member = DB::insert('employees', ['code' => 'LV-2', 'first_name' => 'Crew', 'last_name' => 'Member', 'hire_date' => '2024-01-01', 'team_id' => $team]);
+    DB::insert('users', ['username' => 'lv.emp', 'password_hash' => password_hash('lvpass123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $leaver]);
+    DB::insert('users', ['username' => 'lv.hr', 'password_hash' => password_hash('lvpass123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $front = DB::insert('devices', ['serial_number' => 'LV-FRONT', 'name' => 'Leavers front', 'approved' => 1]);
+    $bank = DB::insert('devices', ['serial_number' => 'LV-BANK', 'name' => 'Leavers bank', 'approved' => 1]);
+    DB::insert('device_users', ['device_id' => $front, 'pin' => '7701', 'name' => 'Laila Leaver', 'updated_at' => now()]);
+    DB::insert('device_users', ['device_id' => $bank, 'pin' => '7701', 'name' => 'Mostafa Gamal', 'updated_at' => now()]); // someone else there
+    $before = LeaveService::create($leaver, $annual, '2025-10-06', '2025-10-06', 'before');
+    $after = LeaveService::create($leaver, $annual, '2025-10-20', '2025-10-21', 'after');
+    DB::run('DELETE FROM device_commands WHERE device_id IN (?, ?)', [$front, $bank]);
+
+    $hr = web_login($base, 'lv.hr', 'lvpass123');
+    [, $page] = http('GET', "$base/employees/$leaver", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'id="left-dialog"'), 'the page offers "Left the company"');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    [$code] = http('POST', "$base/employees/$leaver/left", http_build_query(['_csrf' => $m[1], 'left_on' => '2023-12-31']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq('active', DB::val('SELECT status FROM employees WHERE id = ?', [$leaver]), 'not before the hire date');
+    [$code] = http('POST', "$base/employees/$leaver/left", http_build_query(['_csrf' => $m[1], 'left_on' => '2025-10-15', 'left_reason' => 'resigned', 'left_note' => 'Moved to Alex']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $e = DB::one('SELECT * FROM employees WHERE id = ?', [$leaver]);
+    assert_eq(['inactive', '2025-10-15', 'resigned', 'Moved to Alex'], [$e['status'], $e['left_on'], $e['left_reason'], $e['left_note']]);
+    assert_eq(0, (int) DB::val('SELECT active FROM users WHERE employee_id = ?', [$leaver]), 'the login is off');
+    assert_eq(['pending', 'cancelled'], [DB::val('SELECT status FROM leave_requests WHERE id = ?', [$before]), DB::val('SELECT status FROM leave_requests WHERE id = ?', [$after])], 'only requests after they left are cancelled');
+    assert_eq(['DATA DELETE USERINFO PIN=7701'], array_column(DB::all('SELECT command FROM device_commands WHERE device_id = ?', [$front]), 'command'));
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM device_commands WHERE device_id = ?', [$bank]), 'a terminal where the number is someone else\'s is left alone');
+    [, $page] = http('GET', "$base/employees/$leaver", '', 'text/plain', [$hr]);
+    foreach (['Left the company on', 'Resigned', 'Moved to Alex', 'team leader of Leavers crew', 'Their login is turned off.', 'Back to work'] as $text) {
+        assert_true(str_contains($page, $text), $text);
+    }
+    assert_true(!array_filter(Workflow::chain($member), static fn ($c) => $c[1] === $leaver), 'the approval chain skips them');
+
+    // attendance and payroll: on staff until the last working day
+    $days = AttendanceEngine::compute('2025-10-01', '2025-10-31')[$leaver]['days'] ?? null;
+    assert_true($days !== null, 'still in the reports for the month they left');
+    assert_eq(['absent', 'not_hired'], [$days['2025-10-15']['status'], $days['2025-10-16']['status']]);
+    assert_eq(null, AttendanceEngine::compute('2025-11-01', '2025-11-30')[$leaver] ?? null, 'gone from the next month');
+    $runId = PayrollService::generate('2025-10', null);
+    assert_eq('15000.00', DB::val('SELECT earned_base FROM payslips WHERE run_id = ? AND employee_id = ?', [$runId, $leaver]), '15 of 31 days');
+    $runId = PayrollService::generate('2025-11', null);
+    assert_eq(null, DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$runId, $leaver]));
+
+    [, $page] = http('GET', "$base/employees?status=inactive&q=LV-1", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '<small>LV-1</small>') && str_contains($page, 'Resigned'), 'the "Left the company" list');
+    [, $page] = http('GET', "$base/employees?q=LV-1", '', 'text/plain', [$hr]);
+    assert_true(!str_contains($page, '<small>LV-1</small>'), 'not among the active employees');
+
+    preg_match('/name="_csrf" value="([^"]+)"/', http('GET', "$base/employees/$leaver", '', 'text/plain', [$hr])[1], $m);
+    http('POST', "$base/employees/$leaver/rejoin", http_build_query(['_csrf' => $m[1]]), 'application/x-www-form-urlencoded', [$hr]);
+    $e = DB::one('SELECT * FROM employees WHERE id = ?', [$leaver]);
+    assert_eq(['active', null, null], [$e['status'], $e['left_on'], $e['left_reason']]);
+    assert_eq(1, (int) DB::val('SELECT active FROM users WHERE employee_id = ?', [$leaver]), 'the login works again');
+    assert_true(str_contains((string) DB::val('SELECT command FROM device_commands WHERE device_id = ? ORDER BY id DESC LIMIT 1', [$front]), 'DATA UPDATE USERINFO PIN=7701'), 'back on the terminals');
+
+    // the edit form does the same: "Left the company" with an empty date means today
+    $fields = form_fields(http('GET', "$base/employees/$leaver/edit", '', 'text/plain', [$hr])[1], "/employees/$leaver");
+    $fields['status'] = 'inactive';
+    $fields['left_on'] = '';
+    http('POST', "$base/employees/$leaver", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(['inactive', today()], [DB::val('SELECT status FROM employees WHERE id = ?', [$leaver]), DB::val('SELECT left_on FROM employees WHERE id = ?', [$leaver])]);
+    DB::run('DELETE FROM payslips WHERE employee_id = ?', [$leaver]);
 });
 
 test('HR opens every office page by default; only the admin opens Users and permissions', function () use ($base) {
@@ -2705,6 +2876,8 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     assert_eq('5', Settings::get('absence_streak_days'));
     $after = Settings::all();
     unset($before['absence_streak_days'], $after['absence_streak_days']);
+    ksort($before);
+    ksort($after);
     assert_eq($before, $after, 'nothing else changed');
     [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'absent 5 working days in a row or more') && !str_contains($card($page), 'ST-4<') && str_contains($card($page), 'ST-GONE<'), 'fewer at 5 days');

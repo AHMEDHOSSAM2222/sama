@@ -52,8 +52,16 @@ $isNew = !isset($emp['id']);
         <div class="<?= $cls('base_salary') ?>"><label><?= e(__('Monthly base salary')) ?></label><input type="number" name="base_salary" step="0.01" min="0" value="<?= $v('base_salary') ?>"><?= $err('base_salary') ?></div>
         <div class="<?= $cls('allowances') ?>"><label><?= e(__('Monthly allowances')) ?></label><input type="number" name="allowances" step="0.01" min="0" value="<?= $v('allowances') ?>"><?= $err('allowances') ?></div>
         <div class="field"><label><?= e(__('Status')) ?></label>
-          <select name="status"><option value="active"<?= selected($emp['status'] ?? 'active', 'active') ?>><?= e(__('Active')) ?></option><option value="inactive"<?= selected($emp['status'] ?? '', 'inactive') ?>><?= e(__('Inactive')) ?></option></select></div>
+          <select name="status" data-switch="status"><option value="active"<?= selected($emp['status'] ?? 'active', 'active') ?>><?= e(__('Active')) ?></option><option value="inactive"<?= selected($emp['status'] ?? '', 'inactive') ?>><?= e(__('Left the company')) ?></option></select></div>
+        <div class="<?= $cls('left_on') ?>" data-case="status:inactive"><label><?= e(__('Last working day')) ?></label>
+          <input type="date" name="left_on" value="<?= e(($emp['left_on'] ?? '') ?: (($emp['status'] ?? 'active') === 'active' ? today() : '')) ?>"><?= $err('left_on') ?></div>
+        <div class="field" data-case="status:inactive"><label><?= e(__('Reason for leaving')) ?></label>
+          <select name="left_reason"><option value="">—</option>
+            <?php foreach (App\Controllers\EmployeeController::LEFT_REASONS as $k => $label): ?><option value="<?= e($k) ?>"<?= selected($emp['left_reason'] ?? '', $k) ?>><?= e(__($label)) ?></option><?php endforeach; ?>
+          </select></div>
+        <div class="field" data-case="status:inactive"><label><?= e(__('Note')) ?></label><input type="text" name="left_note" value="<?= $v('left_note') ?>" maxlength="255"></div>
       </div>
+      <p class="hint" data-case="status:inactive"><?= e(__('From the day after the last working day they are not counted absent, payroll pays only the days they worked, their login stops working and their number is removed from the terminals. They still show in reports for the months they worked.')) ?></p>
     </fieldset>
 
     <fieldset>

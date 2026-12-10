@@ -19,11 +19,18 @@ final class ScheduleController
         Auth::requirePermission('attendance', 'organization');
         $date = valid_date((string) input('date', '')) ? (string) input('date') : today();
         $company = input('company_id') === 'none' ? 'none' : input_int('company_id');
-        $teams = self::teams($company);
+        // one branch (from the Branches page): its teams, counting only the people who work there
+        $branch = input_int('branch_id');
+        $branchRow = $branch ? DB::one('SELECT b.id, b.name, b.company_id, c.name AS company FROM branches b LEFT JOIN companies c ON c.id = b.company_id WHERE b.id = ?', [$branch]) : null;
+        $branch = $branchRow ? (int) $branchRow['id'] : null;
+        if ($branch) {
+            $company = null;
+        }
+        $teams = self::teams($company, $branch);
 
         // everyone's hours that day: one day for everyone is what the dashboard computes too
         $byTeam = [];
-        foreach (AttendanceEngine::compute($date, $date) as $row) {
+        foreach (AttendanceEngine::compute($date, $date, $branch ? ['branch_id' => $branch] : []) as $row) {
             $emp = $row['employee'];
             $inCompany = match (true) {
                 $company === 'none' => $emp['company_id'] === null,
@@ -47,9 +54,11 @@ final class ScheduleController
         unset($t);
 
         view('schedules/index', [
-            'title' => __('Team hours'),
+            'title' => $branchRow ? __('Teams of :branch', [':branch' => $branchRow['name']]) : __('Team hours'),
             'date' => $date,
             'company' => $company,
+            'branch' => $branchRow,
+            'branches' => branch_list(),
             'companies' => company_list(),
             'teams' => $teams,
             'day' => $day,
@@ -169,15 +178,26 @@ final class ScheduleController
         redirect('/schedules', self::back());
     }
 
-    /** Teams in display order (a team, then the teams inside it), with their hours and active members. */
-    private static function teams(int|string|null $company): array
+    /**
+     * Teams in display order (a team, then the teams inside it), with their hours and active members.
+     * For one branch: the teams with people there (and the teams those sit in); members = the people there,
+     * elsewhere = the team's people in other branches (the team's hours apply to them too).
+     */
+    private static function teams(int|string|null $company, ?int $branch = null): array
     {
+        $here = "SELECT team_id FROM employees WHERE status = 'active' AND team_id IS NOT NULL AND branch_id = " . (int) $branch;
         return DB::all(
             "SELECT t.id, t.name, t.company_id, t.parent_id, t.schedule, t.schedule_grace, c.name AS company, c.kind,
                     p.name AS parent, p.schedule AS parent_schedule, p.schedule_grace AS parent_grace,
-                    (SELECT COUNT(*) FROM employees e WHERE e.team_id = t.id AND e.status = 'active') AS members
-               FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN teams p ON p.id = t.parent_id"
-            . match (true) { $company === 'none' => ' WHERE t.company_id IS NULL', is_int($company) => ' WHERE t.company_id = ' . $company, default => '' }
+                    (SELECT COUNT(*) FROM employees e WHERE e.team_id = t.id AND e.status = 'active'" . ($branch ? " AND e.branch_id = $branch" : '') . ') AS members,
+                    ' . ($branch ? "(SELECT COUNT(*) FROM employees e WHERE e.team_id = t.id AND e.status = 'active' AND (e.branch_id IS NULL OR e.branch_id <> $branch))" : '0') . ' AS elsewhere
+               FROM teams t LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN teams p ON p.id = t.parent_id'
+            . match (true) {
+                $branch !== null => " WHERE (t.id IN ($here) OR t.id IN (SELECT parent_id FROM teams WHERE parent_id IS NOT NULL AND id IN ($here)))",
+                $company === 'none' => ' WHERE t.company_id IS NULL',
+                is_int($company) => ' WHERE t.company_id = ' . $company,
+                default => '',
+            }
             . ' ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name'
         );
     }
@@ -253,6 +273,7 @@ final class ScheduleController
         return array_filter([
             'date' => valid_date((string) input('back_date', '')) ? (string) input('back_date') : null,
             'company_id' => input('back_company', '') !== '' ? (string) input('back_company') : null,
+            'branch_id' => input_int('back_branch') ?: null,
         ]);
     }
 }

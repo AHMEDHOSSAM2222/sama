@@ -29,6 +29,10 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
     <?php $reason = $type === 'mission' ? $r['purpose'] : $r['reason']; if ($reason): ?><div style="margin-top:6px">“<?= e($reason) ?>”</div><?php endif; ?>
     <?= approval_steps($steps[$type][(int) $item['request_id']] ?? []) ?>
   </div>
+  <?php if (!App\Services\Workflow::canAct($item, App\Core\Auth::user())): ?>
+  <div class="decide"><small class="muted"><?= e(__('Waiting for')) ?>: <b><?= e(App\Services\Workflow::stepLabel($item)) ?></b></small>
+    <small class="muted"><?= e(__('Only the CEO (or the admin) decides this step.')) ?></small></div>
+  <?php else: ?>
   <form class="decide" method="post" action="<?= e(url("/approvals/$type/{$item['request_id']}/approve")) ?>">
     <?= csrf_field() ?>
     <input type="text" name="note" maxlength="255" placeholder="<?= e(__('Note (optional)')) ?>">
@@ -38,4 +42,5 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
     </div>
     <?php if (!empty($onBehalf)): ?><small class="muted"><?= e(__('Waiting for')) ?>: <?= e(App\Services\Workflow::stepLabel($item)) ?> — <?= e(__('you can decide on their behalf')) ?></small><?php endif; ?>
   </form>
+  <?php endif; ?>
 </div>

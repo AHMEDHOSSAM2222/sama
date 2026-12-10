@@ -154,10 +154,15 @@ final class AttendanceEngine
             $params[] = $filter['branch_id'];
         }
         if (empty($filter['include_inactive']) && empty($filter['employee_id'])) {
-            $where[] = "e.status = 'active'";
+            if (!empty($filter['from'])) { // people who left still show for the days they worked
+                $where[] = "(e.status = 'active' OR e.left_on >= ?)";
+                $params[] = $filter['from'];
+            } else {
+                $where[] = "e.status = 'active'";
+            }
         }
         $rows = DB::all(
-            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.department_id, e.company_id, e.team_id, t.parent_id AS team_parent_id, e.branch_id, e.base_salary,
+            'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.left_on, e.department_id, e.company_id, e.team_id, t.parent_id AS team_parent_id, e.branch_id, e.base_salary,
                     e.allowances, e.status, d.name AS department, c.name AS company, t.name AS team, b.name AS branch,
                     s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days,
                     t.schedule AS team_schedule, t.schedule_grace AS team_grace, p.name AS parent_team, p.schedule AS parent_schedule, p.schedule_grace AS parent_grace
@@ -211,7 +216,7 @@ final class AttendanceEngine
      */
     public static function computeChunked(string $from, string $to, array $filter = [], int $size = 250): \Generator
     {
-        foreach (array_chunk(array_keys(self::employees($filter)), $size) as $ids) {
+        foreach (array_chunk(array_keys(self::employees($filter + ['from' => $from])), $size) as $ids) {
             yield from self::compute($from, $to, ['employee_ids' => $ids] + $filter);
         }
     }
@@ -221,7 +226,7 @@ final class AttendanceEngine
      */
     public static function compute(string $from, string $to, array $filter = []): array
     {
-        $employees = self::employees($filter);
+        $employees = self::employees($filter + ['from' => $from]);
         if (!$employees) {
             return [];
         }
@@ -340,7 +345,7 @@ final class AttendanceEngine
             'special' => $plan['special'], // the team's hours were changed for this date
         ];
 
-        if ($emp['hire_date'] && $date < $emp['hire_date']) {
+        if (($emp['hire_date'] && $date < $emp['hire_date']) || (!empty($emp['left_on']) && $date > $emp['left_on'])) { // not on staff that day
             $r['status'] = 'not_hired';
             return $r;
         }

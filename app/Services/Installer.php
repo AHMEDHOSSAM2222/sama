@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 16;
+    public const SCHEMA_VERSION = 17;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -197,6 +197,12 @@ final class Installer
         }
         if ($version < 16) { // the people on each terminal, to link terminal numbers to employees; device_users comes from createSchema()
             self::addColumn('devices', 'users_read_at', 'DATETIME NULL AFTER operlog_stamp');
+        }
+        if ($version < 17) { // the CEO approves core staff's requests after HR; employees who left the company
+            DB::pdo()->exec("ALTER TABLE approval_steps MODIFY role ENUM('team_leader','head','manager','hr','ceo') NOT NULL");
+            self::addColumn('employees', 'left_on', 'DATE NULL AFTER status');
+            self::addColumn('employees', 'left_reason', "VARCHAR(20) NULL AFTER left_on");
+            self::addColumn('employees', 'left_note', 'VARCHAR(255) NULL AFTER left_reason');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

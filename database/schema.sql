@@ -93,7 +93,10 @@ CREATE TABLE IF NOT EXISTS employees (
   device_pin       VARCHAR(24)  NULL UNIQUE,        -- user ID on the fingerprint terminals
   card_number      VARCHAR(40)  NULL,
   webauthn_user_id VARCHAR(64)  NULL UNIQUE,        -- random WebAuthn user handle (base64url)
-  status           ENUM('active','inactive') NOT NULL DEFAULT 'active',
+  status           ENUM('active','inactive') NOT NULL DEFAULT 'active',   -- inactive = left the company
+  left_on          DATE NULL,                       -- last day at work (inactive employees); attendance and pay stop after it
+  left_reason      VARCHAR(20) NULL,                -- resigned | terminated | contract_ended | other
+  left_note        VARCHAR(255) NULL,
   created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_emp_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
@@ -400,7 +403,7 @@ CREATE TABLE IF NOT EXISTS approval_steps (
   request_id   INT UNSIGNED NOT NULL,
   employee_id  INT UNSIGNED NOT NULL,               -- who made the request
   step_order   TINYINT UNSIGNED NOT NULL,
-  role         ENUM('team_leader','head','manager','hr') NOT NULL,
+  role         ENUM('team_leader','head','manager','hr','ceo') NOT NULL,
   approver_id  INT UNSIGNED NULL,                   -- employee who must approve (team leader / head of collection / manager)
   status       ENUM('waiting','pending','approved','rejected','skipped') NOT NULL DEFAULT 'waiting',
   acted_by     INT UNSIGNED NULL,

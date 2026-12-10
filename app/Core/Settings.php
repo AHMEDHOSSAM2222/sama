@@ -38,6 +38,7 @@ final class Settings
         'approval_manager'       => '1',
         'approval_hr'            => '1',
         'admin_manager_id'       => '',     // company-wide administrative manager (employee id) when a department has none
+        'ceo_id'                 => '',     // approves core staff's requests (no team) after HR; empty = HR is the last step
         // Permissions (إذن)
         'permission_max_per_month'   => '0', // 0 = no limit
         'permission_max_hours_month' => '0', // 0 = no limit

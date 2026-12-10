@@ -8,21 +8,23 @@ use App\Core\DB;
 use App\Core\Settings;
 
 /**
- * Approval chain for leaves, permissions and missions:
+ * Approval chain for leaves, permissions and missions.
+ * Collectors (employees in a team, and team leaders):
  *   1. the employee's team leader
- *   2. the head of collection of the employee's team; for employees whose team has none (or who are that head),
- *      the administrative manager (department manager, or the company-wide one from Settings)
+ *   2. the head of collection of the employee's team; for a team with none, the administrative manager
+ *      (department manager, or the company-wide one from Settings)
  *   3. HR
- * Steps that don't apply (no team leader, approver is the requester, step disabled in Settings) are left out,
- * and nobody approves the same request twice.
- * A head of collection's own requests go straight to HR. When the administrative manager in Settings is
- * "heads of collection", the manager step can be approved by any of them (whoever acts first).
+ * Core staff (no team: Legal, Accounts, HR, Head Collection, IT…) and heads of collection: HR, then the CEO
+ * (Settings → Approval chain). A team leader set on the employee themself still comes first.
+ * Steps that don't apply (nobody set, the person left the company, approver is the requester, step disabled in
+ * Settings) are left out, and nobody approves the same request twice. When the administrative manager in Settings
+ * is "heads of collection", the manager step can be approved by any of them (whoever acts first).
  * Each request keeps its own steps, so everyone can see exactly where it is waiting.
  */
 final class Workflow
 {
     public const TABLES = ['leave' => 'leave_requests', 'permission' => 'permission_requests', 'mission' => 'missions'];
-    public const ROLES = ['team_leader' => 'Team leader', 'head' => 'Head of collection', 'manager' => 'Administrative manager', 'hr' => 'HR'];
+    public const ROLES = ['team_leader' => 'Team leader', 'head' => 'Head of collection', 'manager' => 'Administrative manager', 'hr' => 'HR', 'ceo' => 'CEO'];
     /** Value of the admin_manager_id setting meaning "any head of collection"; such a step is role head without an approver. */
     public const ANY_HEAD = 'heads';
 
@@ -51,30 +53,51 @@ final class Workflow
     public static function chain(int $employeeId): array
     {
         $emp = DB::one(
-            'SELECT e.id, ' . Team::LEADER . ' AS team_leader_id, ' . Team::HEAD . ' AS head_id, d.manager_id FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
+            'SELECT e.id, e.team_id, e.team_leader_id AS own_leader, ' . Team::LEADER . ' AS team_leader_id, ' . Team::HEAD . ' AS head_id, d.manager_id,
+                    EXISTS(SELECT 1 FROM teams lt WHERE lt.team_leader_id = e.id) AS leads
+               FROM employees e ' . Team::JOINS . ' WHERE e.id = ?',
             [$employeeId]
         ); // the employee's own team leader, otherwise their team's (e.g. CIB "Active" or a team inside it), otherwise the department's
+        // Only people still at the company approve: a team leader or head who left is skipped until a new one is chosen.
+        $active = self::active([$emp['team_leader_id'] ?? 0, $emp['head_id'] ?? 0, $emp['manager_id'] ?? 0, $emp['own_leader'] ?? 0,
+            Settings::get('admin_manager_id'), Settings::get('ceo_id')]);
+        $id = static fn ($v) => in_array((int) $v, $active, true) ? (int) $v : 0;
         $heads = Team::headIds();
+        $ceo = $id(Settings::get('ceo_id'));
+        $ceo = $ceo !== $employeeId ? $ceo : 0;
+        $top = static function (array $chain) use ($ceo): array { // HR, then the CEO (core staff and heads of collection)
+            if (Settings::bool('approval_hr') || (!$chain && !$ceo)) {
+                $chain[] = ['hr', null];
+            }
+            if ($ceo) {
+                $chain[] = ['ceo', $ceo];
+            }
+            return $chain;
+        };
         if (in_array($employeeId, $heads, true)) {
-            return [['hr', null]]; // a head of collection's own requests: HR only, never through the other head
+            return $top([]); // a head of collection's own requests: HR then the CEO, never through the other head
+        }
+        if (!$emp['team_id'] && !$emp['leads']) { // core staff: straight to HR, then the CEO
+            $own = $id($emp['own_leader']);
+            return $top(Settings::bool('approval_team_leader') && $own && $own !== $employeeId ? [['team_leader', $own]] : []);
         }
         $chain = [];
-        $teamLeader = (int) ($emp['team_leader_id'] ?? 0);
+        $teamLeader = $id($emp['team_leader_id']);
         if (Settings::bool('approval_team_leader') && $teamLeader && $teamLeader !== $employeeId) {
             $chain[] = ['team_leader', $teamLeader];
         }
-        $head = (int) ($emp['head_id'] ?? 0);
+        $head = $id($emp['head_id']);
         if (Settings::bool('approval_head') && $head && $head !== $employeeId) { // the team's head of collection takes the administrative manager's place
             if ($head !== $teamLeader) {
                 $chain[] = ['head', $head];
             }
-        } elseif (empty($emp['manager_id']) && Settings::get('admin_manager_id') === self::ANY_HEAD) {
+        } elseif (!$id($emp['manager_id']) && Settings::get('admin_manager_id') === self::ANY_HEAD) {
             // any head of collection approves (unless the team leader already is one: nobody approves twice)
             if (Settings::bool('approval_manager') && $heads && !in_array($teamLeader, $heads, true)) {
                 $chain[] = ['head', null];
             }
         } else {
-            $manager = (int) ($emp['manager_id'] ?: Settings::get('admin_manager_id'));
+            $manager = $id($emp['manager_id']) ?: $id(Settings::get('admin_manager_id'));
             if (Settings::bool('approval_manager') && $manager && $manager !== $employeeId && $manager !== $teamLeader) {
                 $chain[] = ['manager', $manager];
             }
@@ -83,6 +106,21 @@ final class Workflow
             $chain[] = ['hr', null];
         }
         return $chain;
+    }
+
+    /** @return list<int> which of these employees are still at the company */
+    private static function active(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        return $ids ? array_map('intval', array_column(DB::all(
+            "SELECT id FROM employees WHERE status = 'active' AND id IN (" . DB::in($ids) . ')', $ids
+        ), 'id')) : [];
+    }
+
+    /** The CEO (Settings → Approval chain) when still at the company, else 0. */
+    public static function ceo(): int
+    {
+        return self::active([Settings::get('ceo_id')])[0] ?? 0;
     }
 
     /**
@@ -187,10 +225,13 @@ final class Workflow
         if ($step['status'] !== 'pending') {
             return false;
         }
+        $me = (int) ($user['employee_id'] ?? 0);
+        if ($step['role'] === 'ceo') { // the CEO's decision is theirs (or the admin's), not HR's: HR approved just before
+            return ($me && $me === (int) $step['approver_id']) || Auth::isAdmin($user);
+        }
         if (Auth::can('requests', $user)) {
             return true;
         }
-        $me = (int) ($user['employee_id'] ?? 0);
         if (self::anyHead($step)) {
             return $me && $me !== (int) $step['employee_id'] && Team::isHead($me);
         }

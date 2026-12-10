@@ -6,8 +6,9 @@ $dow = (int) gmdate('w', wall_ts($date . ' 00:00:00'));
 $past = $date <= today();
 $isToday = $date === today();
 $now = now();
-$filter = $company === null ? [] : ['company_id' => (string) $company];
-$back = '<input type="hidden" name="back_date" value="' . e($date) . '"><input type="hidden" name="back_company" value="' . e((string) ($company ?? '')) . '">';
+$filter = $branch ? ['branch_id' => (string) $branch['id']] : ($company === null ? [] : ['company_id' => (string) $company]);
+$back = '<input type="hidden" name="back_date" value="' . e($date) . '"><input type="hidden" name="back_company" value="' . e((string) ($company ?? '')) . '">'
+    . ($branch ? '<input type="hidden" name="back_branch" value="' . (int) $branch['id'] . '">' : '');
 $name = static fn (array $t) => ($t['parent'] ? $t['parent'] . ' / ' : '') . $t['name'];
 $fullName = static fn (array $t) => ($t['company'] ? $t['company'] . ' · ' : '') . $name($t);
 $working = array_values(array_filter($teams, static fn ($t) => $day[(int) $t['id']]['working'] > 0));
@@ -17,7 +18,7 @@ foreach ($teams as $t) {
     $totals['working'] += $day[(int) $t['id']]['working'];
     $totals['in'] += $day[(int) $t['id']]['in'];
 }
-$attendance = static fn (array $t) => url('/attendance', ['date' => $date, 'team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : []));
+$attendance = static fn (array $t) => url('/attendance', ['date' => $date, 'team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : []) + ($branch ? ['branch_id' => $branch['id']] : []));
 // "Working now", "Starts 10:00" or "Finished" for today's teams
 $now_badge = static function (array $d) use ($isToday, $now): string {
     if (!$isToday || !$d['start']) {
@@ -68,7 +69,12 @@ $dialogValues = static function (array $t): array {
   <input type="date" name="date" value="<?= e($date) ?>" data-autosubmit aria-label="<?= e(__('Date')) ?>">
   <a class="btn btn-sm" href="<?= e(url('/schedules', ['date' => add_days($date, 1)] + $filter)) ?>" aria-label="<?= e(__('Next day')) ?>">›</a>
   <?php if (!$isToday): ?><a class="btn btn-sm btn-ghost" href="<?= e(url('/schedules', $filter)) ?>"><?= e(__('Today')) ?></a><?php endif; ?>
-  <?php if ($companies): ?>
+  <?php if ($branches): ?>
+  <select name="branch_id" data-autosubmit aria-label="<?= e(__('Branch')) ?>">
+    <option value=""><?= e(__('All branches')) ?></option><?= branch_options($branches, $branch['id'] ?? '') ?>
+  </select>
+  <?php endif; ?>
+  <?php if ($companies && !$branch): ?>
   <select name="company_id" data-autosubmit aria-label="<?= e(__('Company / bank')) ?>">
     <option value=""><?= e(__('All companies and banks')) ?></option><?= company_options($companies, $company) ?>
     <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no company)')) ?></option>
@@ -80,6 +86,10 @@ $dialogValues = static function (array $t): array {
   <?php endif; ?>
 </form>
 
+<?php if ($branch): ?>
+<div class="alert alert-info"><?= e(__('Branch :branch: the teams with people working there, and only those people in the counts. Hours you change apply to the whole team.', [':branch' => ($branch['company'] ? $branch['company'] . ' · ' : '') . $branch['name']])) ?>
+  <a href="<?= e(url('/branches')) ?>"><?= e(__('All branches')) ?></a></div>
+<?php endif; ?>
 <div class="stats">
   <div class="stat"><div class="stat-label"><?= e(__('Teams working')) ?></div><div class="stat-value"><?= count($working) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Teams off')) ?></div><div class="stat-value"><?= count($off) ?></div></div>
@@ -120,7 +130,7 @@ $dialogValues = static function (array $t): array {
 
 <div class="card" style="margin-bottom:16px" id="week">
   <div class="card-header"><h2 class="nowrap"><?= e(__('Weekly hours')) ?></h2><span class="hint"><?= e(__('Each team\'s days and hours. A team with its own hours overrides its members\' shifts; a team inside a team follows the outer team unless it has its own.')) ?></span></div>
-  <?php if (!$teams): ?><div class="empty-state"><?= e(__('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
+  <?php if (!$teams): ?><div class="empty-state"><?= e($branch ? __('No team has people in this branch. Choose the branch and team on each employee\'s page.') : __('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
   <div class="table-wrap"><table class="week-table table-compact">
     <thead><tr><th><?= e(__('Team')) ?></th>
       <?php foreach ($week as $wd): ?><th class="<?= $wd === $dow ? 'col-today' : '' ?>"><?= e(day_name($wd)) ?></th><?php endforeach; ?>
@@ -135,7 +145,7 @@ $dialogValues = static function (array $t): array {
               'outer' => __('Same as :team', [':team' => $t['parent']]),
               'shift' => __('Members\' shift: :name', [':name' => $w['shift']]),
               default => __('Members have different shifts'),
-          }) ?> · <?= e(__(':n employees', [':n' => (int) $t['members']])) ?></small></td>
+          }) ?> · <?= e(__(':n employees', [':n' => (int) $t['members']])) ?><?php if ($t['elsewhere'] > 0): ?> · <span class="text-warn"><?= e(__('+:n in other branches', [':n' => (int) $t['elsewhere']])) ?></span><?php endif; ?></small></td>
         <?php if ($w['source'] === 'mixed'): ?>
           <td colspan="7" class="muted"><?= e(__(':n different shifts: see each employee\'s shift, or give the team its own hours.', [':n' => $w['shifts']])) ?></td>
         <?php else: foreach ($week as $wd): $h = $w['days'][$wd] ?? null; ?>

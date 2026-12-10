@@ -179,7 +179,7 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .badge-late, .badge-pending, .badge-draft, .badge-sent { background: var(--warn-soft); color: var(--warn); }
 .badge-absent, .badge-rejected, .badge-failed, .badge-offline { background: var(--danger-soft); color: var(--danger); }
 .badge-leave, .badge-holiday, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
-.badge-neutral { background: var(--neutral-soft); color: var(--muted); }
+.badge-neutral, .badge-left { background: var(--neutral-soft); color: var(--muted); }
 .badge-submitted { background: var(--info-soft); color: var(--info); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 
@@ -437,6 +437,7 @@ body.print-page { background: var(--bg); padding: 24px; }
 .steps li.skipped { opacity: .55; text-decoration: line-through; }
 .waiting-at { font-size: 12px; color: var(--muted); margin-top: 3px; }
 .waiting-at b { color: var(--warn); font-weight: 650; }
+.text-warn { color: var(--warn); }
 .nav-badge { margin-inline-start: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: 11px; font-weight: 700; text-align: center; line-height: 18px; }
 .approval-card { padding: 14px 16px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 10px 16px; align-items: start; }
 .approval-card:last-child { border-bottom: 0; }

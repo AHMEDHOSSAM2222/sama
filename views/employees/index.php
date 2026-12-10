@@ -9,7 +9,7 @@
   <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'teams' => $teams, 'filter' => $filters, 'none' => true]) ?>
   <select name="status" data-autosubmit>
     <option value="active"<?= selected($filters['status'], 'active') ?>><?= e(__('Active')) ?></option>
-    <option value="inactive"<?= selected($filters['status'], 'inactive') ?>><?= e(__('Inactive')) ?></option>
+    <option value="inactive"<?= selected($filters['status'], 'inactive') ?>><?= e(__('Left the company')) ?></option>
     <option value="all"<?= selected($filters['status'], 'all') ?>><?= e(__('All')) ?></option>
   </select>
   <button class="btn" type="submit"><?= e(__('Search')) ?></button>
@@ -43,7 +43,8 @@
           <?php if (!$e['templates'] && !$e['passkeys']): ?><span class="muted">—</span><?php endif; ?>
         </td>
         <td><?= $e['username'] ? e($e['username']) . ' <small class="muted">' . e(role_label($e['role'])) . '</small>' : '<span class="muted">—</span>' ?></td>
-        <td><?= status_badge($e['status']) ?></td>
+        <td><?= status_badge($e['status'] === 'active' ? 'active' : 'left') ?><?php if ($e['status'] !== 'active' && ($e['left_on'] || $e['left_reason'])): ?>
+          <br><small class="muted nowrap"><?= e(trim(($e['left_on'] ? fmt_date($e['left_on']) : '') . ' ' . ($e['left_reason'] ? __(App\Controllers\EmployeeController::LEFT_REASONS[$e['left_reason']] ?? '') : ''))) ?></small><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>

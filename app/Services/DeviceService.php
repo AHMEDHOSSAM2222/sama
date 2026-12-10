@@ -171,8 +171,15 @@ final class DeviceService
         }
         if (($emp['status'] ?? 'active') === 'active') {
             self::queueAll(self::userCommand($emp));
-        } else {
-            self::queueAll(self::deleteUserCommand($emp['device_pin']));
+            return;
+        }
+        // Someone who left comes off the terminals, except one where the number is clearly another
+        // person's (a different name): that person and their fingerprints stay.
+        $keep = PinLink::otherPerson((string) $emp['device_pin'], $emp);
+        foreach (DB::all('SELECT id FROM devices WHERE approved = 1') as $d) {
+            if (!in_array((int) $d['id'], $keep, true)) {
+                self::queue((int) $d['id'], self::deleteUserCommand($emp['device_pin']));
+            }
         }
     }
 

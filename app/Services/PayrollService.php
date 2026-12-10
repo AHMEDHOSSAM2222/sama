@@ -63,8 +63,10 @@ final class PayrollService
             $emp = $row['employee'];
             $t = AttendanceEngine::summarize($row['days']);
             $employedDays = count(array_filter($row['days'], static fn ($d) => $d['status'] !== 'not_hired'));
-            if ($employedDays === 0 || ($emp['status'] !== 'active' && $t['present'] + $t['offday_worked'] === 0 && !isset($adjust[$empId]))) {
-                continue; // not employed this month, or inactive with no activity
+            // not employed this month (before the hire date / after the last working day), or marked
+            // inactive with no last working day and no activity
+            if ($employedDays === 0 || ($emp['status'] !== 'active' && !$emp['left_on'] && $t['present'] + $t['offday_worked'] === 0 && !isset($adjust[$empId]))) {
+                continue;
             }
             $keep[] = $empId;
 

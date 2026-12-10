@@ -59,6 +59,8 @@ final class SettingsController
         $manager = input_int('admin_manager_id');
         Settings::set('admin_manager_id', input('admin_manager_id') === \App\Services\Workflow::ANY_HEAD ? \App\Services\Workflow::ANY_HEAD
             : ($manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : ''));
+        $ceo = input_int('ceo_id');
+        Settings::set('ceo_id', $ceo && DB::val("SELECT id FROM employees WHERE id = ? AND status = 'active'", [$ceo]) ? (string) $ceo : '');
         flash('success', __('Settings saved.'));
         redirect('/settings');
     }

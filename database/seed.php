@@ -141,6 +141,8 @@ DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB 
 // Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader
 DB::update('teams', ['head_id' => $emps[2]['id']], 'id IN (?, ?)', [$team['CIB Active'], $team['CIB Inactive']]); // Omar is head of collection for CIB: team leader → Omar → HR
 Settings::set('admin_manager_id', (string) $emps[10]['id']); // Mahmoud Saeed
+// Core staff (no team: Engineering, HR, Finance…) and heads of collection: HR, then the CEO
+Settings::set('ceo_id', (string) $emps[10]['id']); // Mahmoud Saeed is also the CEO in the demo
 
 // Holidays (sample — adjust to the official calendar)
 $year = (int) date('Y');
@@ -230,10 +232,16 @@ RequestService::createPermission($emps[3]['id'], add_days(today(), 2), '11:00', 
 RequestService::createMission($emps[4]['id'], add_days(today(), -3), add_days(today(), -3), null, null, 'Alexandria port', 'Receive shipment', true);
 RequestService::createMission($emps[0]['id'], add_days(today(), 5), add_days(today(), 5), '10:00', '14:00', 'Client office — Nasr City', 'System installation');
 RequestService::createMission($emps[7]['id'], add_days(today(), 7), add_days(today(), 8), null, null, 'Cairo ICT exhibition', 'Sales booth');
-// Ahmed's annual leave: the team leader already approved, now waiting for the administrative manager
+// Ahmed's annual leave (core staff): HR already approved, now waiting for the CEO
 $ahmedLeave = (int) DB::val("SELECT id FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$emps[0]['id']]);
-$omarUser = (int) DB::val("SELECT id FROM users WHERE username = 'omar'");
-Workflow::act('leave', $ahmedLeave, ['id' => $omarUser, 'role' => 'employee', 'employee_id' => $emps[2]['id']], true, 'OK from my side');
+Workflow::act('leave', $ahmedLeave, DB::one("SELECT * FROM users WHERE username = 'hr'"), true, 'OK from HR');
+
+// Someone who left the company two weeks ago: off the terminals and payroll after their last working day
+DB::insert('employees', [
+    'code' => 'E013', 'first_name' => 'Hesham', 'last_name' => 'Nabil', 'job_title' => 'Storekeeper', 'department_id' => $dept['Operations'],
+    'branch_id' => $branch['Cairo'], 'hire_date' => add_days(today(), -700), 'base_salary' => 9500, 'allowances' => 500, 'device_pin' => '13',
+    'status' => 'inactive', 'left_on' => add_days(today(), -14), 'left_reason' => 'resigned', 'left_note' => 'Moved to another city',
+]);
 
 // Payroll for last month (finalized) so employees can see a payslip
 $lastMonth = gmdate('Y-m', strtotime('first day of last month'));
@@ -243,4 +251,4 @@ DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now, 'ap
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
 echo "Logins: hr / hr123456 (HR pages), nour / nour1234 (Finance), rana / rana1234 (only Employees and Attendance), ahmed / ahmed123 (employee),\n"
     . "        omar / omar1234 (Engineering team leader, head of collection for CIB), laila / laila123 (CIB Active team leader), youssef / youssef123 (CIB Inactive team leader),\n"
-    . "        mahmoud / mahmoud123 (administrative manager)\n";
+    . "        mahmoud / mahmoud123 (administrative manager and CEO)\n";
