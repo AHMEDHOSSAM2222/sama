@@ -1810,8 +1810,10 @@ test('web: a branch\'s teams and their days, from the Branches page; counts only
     $mk($inner, $cairo);
     $hr = web_login($base, 'wc.hr', 'wcpass123');
 
+    DB::insert('employees', ['code' => 'BRT-GONE', 'first_name' => 'Br', 'last_name' => 'Gone', 'hire_date' => '2024-01-01', 'branch_id' => $cairo, 'status' => 'inactive', 'left_on' => '2025-06-30']);
     [, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'href="/schedules?branch_id=' . $cairo . '"'), 'each branch links to its teams and days');
+    assert_true(str_contains($page, 'Inactive employees') && str_contains($page, 'href="/employees?branch_id=' . $cairo . '&amp;status=inactive">1</a>'), 'and counts the people who left it');
     [$code, $page] = http('GET', "$base/schedules?branch_id=$cairo&date=2026-01-05", '', 'text/plain', [$hr]);
     assert_eq(200, $code);
     assert_true(str_contains($page, 'Teams of BrT Cairo'), 'the branch is in the title');

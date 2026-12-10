@@ -14,13 +14,14 @@
 <div class="card">
   <?php if (!$branches): ?><div class="empty-state"><?= e(__('No branches yet. Add your first branch, e.g. "Head office".')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Name')) ?></th><?php if ($companies): ?><th><?= e(__('Company / bank')) ?></th><?php endif; ?><th class="right"><?= e(__('Active employees')) ?></th><th class="right"><?= e(__('Terminals')) ?></th><th></th></tr></thead>
+    <thead><tr><th><?= e(__('Name')) ?></th><?php if ($companies): ?><th><?= e(__('Company / bank')) ?></th><?php endif; ?><th class="right"><?= e(__('Active employees')) ?></th><th class="right"><?= e(__('Inactive employees')) ?> <span class="hint"><?= e(__('left the company')) ?></span></th><th class="right"><?= e(__('Terminals')) ?></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($branches as $b): ?>
       <tr><td><a href="<?= e(url('/employees', ['branch_id' => $b['id']] + ($b['company_id'] ? ['company_id' => $b['company_id']] : []))) ?>"><b><?= e($b['name']) ?></b></a>
           <br><small><a class="nowrap" href="<?= e(url('/schedules', ['branch_id' => $b['id']])) ?>"><?= icon('calendar') ?> <?= e(__('Teams and days')) ?></a> <span class="muted">· <?= e(__(':n teams', [':n' => (int) $b['teams']])) ?></span></small></td>
         <?php if ($companies): ?><td><?= $b['company'] ? e($b['company']) : '<span class="muted">' . e(__('Our offices')) . '</span>' ?></td><?php endif; ?>
         <td class="right num"><?= (int) $b['employees'] ?></td>
+        <td class="right num"><?= $b['inactive'] ? '<a href="' . e(url('/employees', ['branch_id' => $b['id'], 'status' => 'inactive'] + ($b['company_id'] ? ['company_id' => $b['company_id']] : []))) . '">' . (int) $b['inactive'] . '</a>' : '<span class="muted">0</span>' ?></td>
         <td class="right num"><?= (int) $b['devices'] ?></td>
         <td class="actions">
           <a class="link-btn" href="<?= e(url('/attendance', ['branch_id' => $b['id']] + ($b['company_id'] ? ['company_id' => $b['company_id']] : []))) ?>"><?= e(__('Attendance')) ?></a>

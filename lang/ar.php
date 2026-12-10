@@ -1365,4 +1365,6 @@ return [
     'End of contract' => 'انتهاء العقد',
     'Left' => 'ساب الشركة',
     ':n teams' => ':n تيم',
+    'Inactive employees' => 'الموظفون غير النشطين',
+    'left the company' => 'اللي سابوا الشركة',
 ];

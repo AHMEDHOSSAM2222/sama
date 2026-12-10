@@ -112,6 +112,7 @@ final class SetupController
             'branches' => DB::all(
                 "SELECT b.id, b.name, b.company_id, c.name AS company,
                         (SELECT COUNT(*) FROM employees e WHERE e.branch_id = b.id AND e.status = 'active') AS employees,
+                        (SELECT COUNT(*) FROM employees e WHERE e.branch_id = b.id AND e.status = 'inactive') AS inactive,
                         (SELECT COUNT(*) FROM devices d WHERE d.branch_id = b.id) AS devices,
                         (SELECT COUNT(DISTINCT e.team_id) FROM employees e WHERE e.branch_id = b.id AND e.status = 'active' AND e.team_id IS NOT NULL) AS teams
                    FROM branches b LEFT JOIN companies c ON c.id = b.company_id"
