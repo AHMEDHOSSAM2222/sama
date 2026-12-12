@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS departments (
   name       VARCHAR(120) NOT NULL UNIQUE,
   team_leader_id INT UNSIGNED NULL,                 -- team leader of everyone in the department (unless set on the employee)
   manager_id INT UNSIGNED NULL,                     -- administrative manager (approves requests)
+  login_role VARCHAR(10) NULL,                      -- the role its staff's logins get: employee | finance | hr (empty = chosen per user)
+  login_permissions VARCHAR(255) NULL,              -- and the pages they open (comma list, as users.permissions)
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_dept_team_leader FOREIGN KEY (team_leader_id) REFERENCES employees(id) ON DELETE SET NULL,
   CONSTRAINT fk_dept_manager FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL

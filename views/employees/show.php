@@ -2,6 +2,7 @@
 use App\Core\Auth;
 use App\Core\Settings;
 use App\Services\DeviceService;
+use App\Services\LoginRole;
 
 $eid = (int) $emp['id'];
 $tabUrl = static fn (string $t, array $q = []) => url('/employees/' . $eid, ['tab' => $t === 'overview' ? null : $t] + $q);
@@ -321,16 +322,28 @@ if ($tab === 'access') {
       <?php if (Auth::isAdmin()): ?>
       <div class="field"><label><?= e(__('Role')) ?></label>
         <select name="role">
-          <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($user['role'] ?? 'employee', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+          <option value="dept"<?= $user ? '' : ' selected' ?>><?= e(__('From their department')) ?><?= $deptLogin ? ' — ' . e(LoginRole::label($deptLogin)) : '' ?></option>
+          <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= $user ? selected($user['role'], $r) : '' ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
         </select>
         <?php if ($user && $user['role'] !== 'admin'): ?><span class="hint"><a href="<?= e(url('/users')) ?>"><?= e(__('Choose the pages this user can open on the Users page.')) ?></a></span><?php endif; ?></div>
       <?php elseif ($user): ?>
-      <p class="hint" style="margin:0"><?= e(__('Role')) ?>: <b><?= e(role_label($user['role'])) ?></b> · <?= e(__('The admin chooses roles and pages on the Users page.')) ?></p>
+      <p class="hint" style="margin:0"><?= e(__('This login opens')) ?>: <b><?= e(LoginRole::label($user)) ?></b> · <?= e(__('The admin chooses roles and pages on the Users page.')) ?></p>
+      <?php else: ?>
+      <p class="hint" style="margin:0"><?= $deptLogin
+          ? e(__('From their department, the login opens: :pages', [':pages' => LoginRole::label($deptLogin)]))
+          : e(__('Their department gives no pages: an employee login (the admin can add pages on the Users page).')) ?></p>
       <?php endif; ?>
       <?php if ($user): ?><label class="check"><input type="checkbox" name="active" value="1"<?= checked($user['active']) ?>> <?= e(__('Account active')) ?></label><?php endif; ?>
       <button class="btn btn-primary"><?= e($user ? __('Update login') : __('Create login')) ?></button>
       <p class="hint" style="margin:0"><?= e(__('Team leaders and managers need a login to approve requests.')) ?></p>
     </form>
+    <?php if ($user && $deptLogin && $user['role'] !== 'admin' && !LoginRole::matches($user, $deptLogin)): ?>
+    <form class="card-body stack" method="post" action="<?= e(url('/employees/' . $eid . '/login-from-department')) ?>" style="gap:8px;border-top:1px solid var(--border)">
+      <?= csrf_field() ?>
+      <p style="margin:0"><?= e(__('The :dept department gives its logins: :pages', [':dept' => $emp['department'], ':pages' => LoginRole::label($deptLogin)])) ?></p>
+      <button class="btn"><?= e(__('Give this login the pages of its department')) ?></button>
+    </form>
+    <?php endif; ?>
   </div>
 </div>
 <?php endif; ?>

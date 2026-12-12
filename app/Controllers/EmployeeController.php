@@ -10,6 +10,7 @@ use App\Services\AttendanceEngine;
 use App\Services\DeviceService;
 use App\Services\DocumentService;
 use App\Services\LeaveService;
+use App\Services\LoginRole;
 use App\Services\RequestService;
 use App\Services\Team;
 use App\Services\Workflow;
@@ -166,7 +167,7 @@ final class EmployeeController
     {
         Auth::requirePermission('employees');
         [$data, $errors] = $this->validate(null);
-        $login = $this->loginInput($errors, null);
+        $login = $this->loginInput($errors, null, false, $fromDept);
         if ($errors) {
             $this->form($_POST, $errors);
         }
@@ -184,6 +185,9 @@ final class EmployeeController
         $this->linkLogs($emp);
         DeviceService::syncEmployee($emp);
         flash('success', __('Employee :name added.', [':name' => full_name($emp)]));
+        if ($login && $fromDept) {
+            $this->loginFollows($id, null); // a login takes the role and pages of their department
+        }
         redirect('/employees/' . $id);
     }
 
@@ -239,6 +243,7 @@ final class EmployeeController
                 break;
             case 'access':
                 $data['user'] = DB::one('SELECT * FROM users WHERE employee_id = ?', [$eid]);
+                $data['deptLogin'] = LoginRole::ofDepartment($emp['department_id']);
                 $data['passkeys'] = DB::all('SELECT * FROM webauthn_credentials WHERE employee_id = ? ORDER BY created_at', [$eid]);
                 $data['templates'] = DB::all('SELECT t.*, d.name AS device_name FROM fingerprint_templates t LEFT JOIN devices d ON d.id = t.source_device_id WHERE t.employee_id = ? ORDER BY finger_index', [$eid]);
                 $data['devices'] = DB::all('SELECT * FROM devices WHERE approved = 1 ORDER BY name');
@@ -361,6 +366,9 @@ final class EmployeeController
         $this->linkLogs($emp);
         DeviceService::syncEmployee($emp, $old['device_pin']);
         flash('success', __('Employee updated.'));
+        if ((int) $old['department_id'] !== (int) $emp['department_id']) {
+            $this->loginFollows((int) $emp['id'], $old['department_id']); // their login moves with them
+        }
         $this->statusChanged($old, $emp);
         redirect('/employees/' . $id);
     }
@@ -524,7 +532,7 @@ final class EmployeeController
         $emp = $this->find((int) $id);
         $user = DB::one('SELECT * FROM users WHERE employee_id = ?', [$emp['id']]);
         $errors = [];
-        $login = $this->loginInput($errors, $user, true);
+        $login = $this->loginInput($errors, $user, true, $fromDept);
         if ($errors) {
             flash('error', implode(' ', $errors));
             redirect('/employees/' . $id, ['tab' => 'access']);
@@ -534,13 +542,46 @@ final class EmployeeController
             if ((int) $user['id'] === (int) $me['id']) {
                 $login['active'] = 1;
                 $login['role'] = $user['role'];
+                unset($login['permissions']);
             }
             DB::update('users', $login, 'id = ?', [$user['id']]);
         } else {
             DB::insert('users', $login + ['employee_id' => $emp['id']]);
         }
         flash('success', __('Login account saved.'));
+        if ($fromDept) {
+            $this->loginFollows((int) $emp['id'], null);
+        }
         redirect('/employees/' . $id, ['tab' => 'access']);
+    }
+
+    /** Access tab: give the login the role and pages of the employee's department. */
+    public function loginFromDepartment(string $id): void
+    {
+        Auth::requirePermission('employees');
+        $emp = $this->find((int) $id);
+        if (!LoginRole::ofDepartment($emp['department_id'])) {
+            flash('error', __('Their department gives no role or pages; the admin sets them on the Departments page.'));
+        } elseif (!$this->loginFollows((int) $emp['id'], null)) {
+            flash('info', __('This login already has the pages of their department.'));
+        }
+        redirect('/employees/' . $id, ['tab' => 'access']);
+    }
+
+    /**
+     * Gives the employee's login the role and pages of their department and says so. @return bool whether it changed
+     * @see LoginRole::follow()
+     */
+    private function loginFollows(int $employeeId, int|string|null $oldDepartment): bool
+    {
+        $result = LoginRole::follow($employeeId, $oldDepartment, Auth::user());
+        if ($result === 'changed') {
+            $user = DB::one('SELECT role, permissions FROM users WHERE employee_id = ?', [$employeeId]);
+            flash('info', __('Their login now opens: :pages', [':pages' => LoginRole::label($user)]));
+        } elseif ($result === 'refused') {
+            flash('warn', __('Your own login keeps its pages: only the admin changes them.'));
+        }
+        return $result === 'changed';
     }
 
     public function enrollOnDevice(string $id): void
@@ -706,9 +747,14 @@ final class EmployeeController
         return [$d, $e];
     }
 
-    /** Reads optional login fields. Returns user row data, or null when no login requested. */
-    private function loginInput(array &$errors, ?array $existing, bool $required = false): ?array
+    /**
+     * Username, password and role from a login form. $fromDept comes back true when the login should take the role and
+     * pages of the employee's department: always for a login someone other than the admin makes, and when the admin
+     * picks "From the department". Returns user row data, or null when no login was asked for.
+     */
+    private function loginInput(array &$errors, ?array $existing, bool $required = false, ?bool &$fromDept = null): ?array
     {
+        $fromDept = false;
         $username = (string) input('username', '');
         $password = (string) ($_POST['password'] ?? '');
         if ($username === '' && !$required) {
@@ -727,13 +773,20 @@ final class EmployeeController
         if ($existing && Auth::isStaff($existing) && !Auth::isAdmin()) {
             $errors['username'] = __('Only the admin can change a login that opens office pages.');
         }
-        $role = (string) input('role', 'employee');
+        $role = (string) input('role', 'dept');
         if (!Auth::isAdmin()) {
             $role = $existing['role'] ?? 'employee';
+            $fromDept = $existing === null;
+        } elseif ($role === 'dept') {
+            $role = $existing['role'] ?? 'employee';
+            $fromDept = true;
         } elseif (!in_array($role, ['employee', 'finance', 'hr', 'admin'], true)) {
             $role = 'employee';
         }
         $data = ['username' => $username, 'role' => $role];
+        if ($existing && $role !== $existing['role']) {
+            $data['permissions'] = null; // a new role opens its usual pages
+        }
         if ($password !== '') {
             $data['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
         }

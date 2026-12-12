@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\LoginRole;
 
 /** Departments, shifts and public holidays. */
 final class SetupController
@@ -39,11 +40,28 @@ final class SetupController
         $leader = input_int('team_leader_id');
         $exists = static fn (?int $id) => $id && DB::val('SELECT id FROM employees WHERE id = ?', [$id]) ? $id : null;
         $data = ['name' => $name, 'manager_id' => $exists($manager), 'team_leader_id' => $exists($leader)];
+        if (Auth::isAdmin()) { // the role and pages its staff's logins get: only the admin gives pages
+            $role = (string) input('login_role', '');
+            $chosen = array_map('strval', (array) ($_POST['permissions'] ?? []));
+            $data['login_role'] = in_array($role, LoginRole::ROLES, true) ? $role : null;
+            $data['login_permissions'] = $data['login_role'] ? implode(',', array_intersect(array_keys(Auth::PERMISSIONS), $chosen)) : null;
+        }
         try {
-            $id ? DB::update('departments', $data, 'id = ?', [(int) $id]) : DB::insert('departments', $data);
+            if ($id) {
+                DB::update('departments', $data, 'id = ?', [(int) $id]);
+            } else {
+                $id = DB::insert('departments', $data);
+            }
             flash('success', __('Department saved.'));
         } catch (\PDOException) {
             flash('error', __('A department with this name already exists.'));
+            redirect('/departments');
+        }
+        if (Auth::isAdmin() && !empty($data['login_role']) && input('apply_logins')) {
+            $n = LoginRole::applyToDepartment((int) $id);
+            if ($n) {
+                flash('info', __(':n login(s) of this department now open: :pages', [':n' => $n, ':pages' => LoginRole::label(LoginRole::ofDepartment((int) $id))]));
+            }
         }
         redirect('/departments');
     }

@@ -1,5 +1,6 @@
 <?php
 use App\Core\Auth;
+use App\Services\LoginRole;
 
 $v = static fn (string $k) => e($emp[$k] ?? '');
 $err = static fn (string $k) => isset($errors[$k]) ? '<span class="error-text">' . e($errors[$k]) . '</span>' : '';
@@ -29,7 +30,7 @@ $isNew = !isset($emp['id']);
         <div class="field"><label><?= e(__('Job title')) ?></label><input type="text" name="job_title" value="<?= $v('job_title') ?>" maxlength="120"></div>
         <div class="<?= $cls('department_id') ?>"><label><?= e(__('Department')) ?></label>
           <select name="department_id"><option value="">—</option>
-            <?php foreach ($departments as $d): ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?>><?= e($d['name']) ?></option><?php endforeach; ?>
+            <?php foreach ($departments as $d): $set = LoginRole::fromRow($d); ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?><?= $set ? ' data-login="' . e(LoginRole::label($set)) . '"' : '' ?>><?= e($d['name']) ?></option><?php endforeach; ?>
           </select><?= $err('department_id') ?></div>
         <div class="<?= $cls('company_id') ?>"><label><?= e(__('Company / bank')) ?> <span class="hint"><?= e(__('empty = our own staff')) ?></span></label>
           <select name="company_id" data-company-select><option value="">—</option><?= company_options($companies, $emp['company_id'] ?? '') ?></select><?= $err('company_id') ?>
@@ -82,11 +83,13 @@ $isNew = !isset($emp['id']);
         <?php if (Auth::isAdmin()): ?>
         <div class="field"><label><?= e(__('Role')) ?></label>
           <select name="role">
-            <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'employee', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+            <option value="dept"<?= selected($emp['role'] ?? 'dept', 'dept') ?>><?= e(__('From their department')) ?></option>
+            <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'dept', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
           </select></div>
         <?php endif; ?>
       </div>
       <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?></p>
+      <p class="hint" data-dept-login data-none="<?= e(__('Their department gives no pages: an employee login (the admin can add pages on the Users page).')) ?>" data-some="<?= e(__('From their department, the login opens: :pages')) ?>"></p>
     </fieldset>
     <?php endif; ?>
 

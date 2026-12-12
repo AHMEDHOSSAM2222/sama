@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 17;
+    public const SCHEMA_VERSION = 18;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -203,6 +203,10 @@ final class Installer
             self::addColumn('employees', 'left_on', 'DATE NULL AFTER status');
             self::addColumn('employees', 'left_reason', "VARCHAR(20) NULL AFTER left_on");
             self::addColumn('employees', 'left_note', 'VARCHAR(255) NULL AFTER left_reason');
+        }
+        if ($version < 18) { // the role and pages the logins of a department's staff get
+            self::addColumn('departments', 'login_role', 'VARCHAR(10) NULL AFTER manager_id');
+            self::addColumn('departments', 'login_permissions', 'VARCHAR(255) NULL AFTER login_role');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

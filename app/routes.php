@@ -43,6 +43,7 @@ $r->post('/employees/{id}/delete', [C\EmployeeController::class, 'destroy']);
 $r->post('/employees/{id}/left', [C\EmployeeController::class, 'markLeft']);
 $r->post('/employees/{id}/rejoin', [C\EmployeeController::class, 'rejoin']);
 $r->post('/employees/{id}/account', [C\EmployeeController::class, 'account']);
+$r->post('/employees/{id}/login-from-department', [C\EmployeeController::class, 'loginFromDepartment']);
 $r->post('/employees/{id}/enroll', [C\EmployeeController::class, 'enrollOnDevice']);
 $r->post('/employees/{id}/sync', [C\EmployeeController::class, 'syncToDevices']);
 $r->post('/employees/{id}/templates/{tid}/delete', [C\EmployeeController::class, 'deleteTemplate']);

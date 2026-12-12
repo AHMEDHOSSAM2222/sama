@@ -136,6 +136,9 @@ foreach (['Engineering' => 2, 'Sales' => 7, 'Operations' => 4, 'Human Resources'
     DB::update('departments', ['team_leader_id' => $emps[$leader]['id']], 'id = ?', [$dept[$deptName]]);
 }
 DB::update('departments', ['manager_id' => $emps[10]['id']], 'id = ?', [$dept['Finance']]);
+// A login made for someone in Finance or HR gets that department's role and pages at once (Departments page)
+DB::update('departments', ['login_role' => 'finance', 'login_permissions' => 'payroll_approve'], 'id = ?', [$dept['Finance']]);
+DB::update('departments', ['login_role' => 'hr', 'login_permissions' => implode(',', \App\Core\Auth::ROLE_DEFAULTS['hr'])], 'id = ?', [$dept['Human Resources']]);
 DB::update('teams', ['team_leader_id' => $emps[7]['id']], 'id = ?', [$team['CIB Active']]);   // Laila leads CIB "Active" (and so "PIL Active" inside it, which has no leader of its own)
 DB::update('teams', ['team_leader_id' => $emps[4]['id']], 'id = ?', [$team['CIB Inactive']]); // Youssef leads CIB "Inactive"
 // Banque Misr "Cards" has no team leader yet, so its requests go to the department's team leader

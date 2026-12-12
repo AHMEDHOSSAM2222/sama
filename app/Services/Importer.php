@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Auth;
 use App\Core\DB;
 
 /**
@@ -214,7 +215,7 @@ final class Importer
                     $data['status'] = in_array(self::norm($get('status')), ['inactive', 'غير نشط', 'موقوف', 'مستقيل', '0', 'no'], true) ? 'inactive' : 'active';
                 }
 
-                $existing = DB::one('SELECT id, device_pin FROM employees WHERE code = ?', [$code]);
+                $existing = DB::one('SELECT id, device_pin, department_id FROM employees WHERE code = ?', [$code]);
                 if (isset($data['device_pin']) && DB::val('SELECT id FROM employees WHERE device_pin = ? AND code <> ?', [$data['device_pin'], $code])) {
                     $result['errors'][] = ['row' => $line, 'message' => __('This device PIN is already used by another employee.') . ' (' . $data['device_pin'] . ')'];
                     unset($data['device_pin']);
@@ -227,6 +228,9 @@ final class Importer
                         DB::update('employees', $data, 'id = ?', [$existing['id']]);
                     }
                     $id = (int) $existing['id'];
+                    if (isset($data['department_id']) && (int) $data['department_id'] !== (int) $existing['department_id']) {
+                        LoginRole::follow($id, $existing['department_id'], Auth::user()); // their login moves with them
+                    }
                     $result['updated']++;
                 } else {
                     if (empty($data['first_name'])) {

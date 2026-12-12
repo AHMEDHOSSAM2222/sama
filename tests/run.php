@@ -31,6 +31,7 @@ register_shutdown_function(static function () use ($testStorage): void {
 require dirname(__DIR__) . '/app/bootstrap.php';
 require __DIR__ . '/support.php';
 
+use App\Core\Auth;
 use App\Core\DB;
 use App\Controllers\DashboardController;
 use App\Core\Settings;
@@ -2926,6 +2927,115 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     Settings::flush();
     assert_eq('5', Settings::get('absence_streak_days'), 'below 2 is refused');
     Settings::set('absence_streak_days', '3');
+});
+
+test('web: a department gives its staff\'s logins their role and pages (Finance approves payroll, HR opens the HR pages)', function () use ($base) {
+    $fin = DB::insert('departments', ['name' => 'Finance LR']);
+    $hrd = DB::insert('departments', ['name' => 'HR LR']);
+    $legal = DB::insert('departments', ['name' => 'Legal LR']);
+    $mk = static fn (string $code, ?int $dept) => DB::insert('employees', ['code' => $code, 'first_name' => 'Lr', 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $dept]);
+    $login = static fn (int $emp) => DB::one('SELECT role, permissions FROM users WHERE employee_id = ?', [$emp]);
+    $pages = static function (int $emp): array {
+        $p = Auth::permissions(DB::one('SELECT * FROM users WHERE employee_id = ?', [$emp]));
+        sort($p);
+        return $p;
+    };
+    $hrDefaults = Auth::ROLE_DEFAULTS['hr'];
+    sort($hrDefaults);
+    DB::insert('users', ['username' => 'lr.admin', 'password_hash' => password_hash('lradmin12', PASSWORD_DEFAULT), 'role' => 'admin']);
+    $admin = web_login($base, 'lr.admin', 'lradmin12');
+    $hrEmp = $mk('LR-HR', $hrd);
+    DB::insert('users', ['username' => 'lr.hr', 'password_hash' => password_hash('lrhrpass1', PASSWORD_DEFAULT), 'role' => 'hr', 'permissions' => 'employees,organization', 'employee_id' => $hrEmp]);
+    $hr = web_login($base, 'lr.hr', 'lrhrpass1');
+    $oldTimer = $mk('LR-OLD', $fin); // already in Finance, with an employee login
+    DB::insert('users', ['username' => 'lr.old', 'password_hash' => password_hash('lroldpass', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $oldTimer]);
+    $boss = $mk('LR-BOSS', $fin); // an admin who works in Finance
+    DB::insert('users', ['username' => 'lr.boss', 'password_hash' => password_hash('lrbosspass', PASSWORD_DEFAULT), 'role' => 'admin', 'employee_id' => $boss]);
+
+    [, $page] = http('GET', "$base/departments", '', 'text/plain', [$admin]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $csrf = $m[1];
+    assert_true(str_contains($page, 'name="login_role"') && str_contains($page, 'name="apply_logins"'), 'the admin sets it on the Departments page');
+    // the admin: Finance logins approve payroll; HR logins open the usual HR pages; the people already there follow
+    [$code] = http('POST', "$base/departments/$fin", http_build_query(['_csrf' => $csrf, 'name' => 'Finance LR', 'login_role' => 'finance', 'permissions' => ['payroll_approve', 'nonsense'], 'apply_logins' => '1']), 'application/x-www-form-urlencoded', [$admin]);
+    assert_eq(302, $code);
+    assert_eq(['finance', 'payroll_approve'], array_values(DB::one('SELECT login_role, login_permissions FROM departments WHERE id = ?', [$fin])));
+    assert_eq(['role' => 'finance', 'permissions' => 'payroll_approve'], $login($oldTimer), 'the login of someone already in Finance follows');
+    assert_eq('admin', $login($boss)['role'], 'an admin login never changes');
+    http('POST', "$base/departments/$hrd", http_build_query(['_csrf' => $csrf, 'name' => 'HR LR', 'login_role' => 'hr', 'permissions' => Auth::ROLE_DEFAULTS['hr']]), 'application/x-www-form-urlencoded', [$admin]);
+    assert_eq(['role' => 'hr', 'permissions' => 'employees,organization'], $login($hrEmp), 'without "apply" the logins already there stay as they are');
+    [, $page] = http('GET', "$base/departments", '', 'text/plain', [$admin]);
+    assert_true(str_contains($page, 'Finance — reviews and approves payroll'), 'the table says what each department gives');
+
+    // HR (not the admin) cannot change what a department gives
+    [, $page] = http('GET', "$base/departments", '', 'text/plain', [$hr]);
+    assert_true(!str_contains($page, 'name="login_role"'), 'not on their form');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $hrCsrf = $m[1];
+    http('POST', "$base/departments/$legal", http_build_query(['_csrf' => $hrCsrf, 'name' => 'Legal LR', 'login_role' => 'hr', 'permissions' => ['settings'], 'apply_logins' => '1']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(null, DB::val('SELECT login_role FROM departments WHERE id = ?', [$legal]));
+    http('POST', "$base/departments/$fin", http_build_query(['_csrf' => $hrCsrf, 'name' => 'Finance LR']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(['finance', 'payroll_approve'], array_values(DB::one('SELECT login_role, login_permissions FROM departments WHERE id = ?', [$fin])), 'saving the name keeps it');
+
+    // HR adds a Finance employee with a login: it approves payroll at once
+    [$code] = http('POST', "$base/employees", http_build_query(['_csrf' => $hrCsrf, 'code' => 'LR-NEW', 'first_name' => 'New', 'last_name' => 'Accountant', 'status' => 'active', 'department_id' => $fin, 'username' => 'lr.new', 'password' => 'lrnewpass1', 'role' => 'admin']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $new = (int) DB::val("SELECT id FROM employees WHERE code = 'LR-NEW'");
+    assert_eq(['role' => 'finance', 'permissions' => 'payroll_approve'], $login($new));
+    assert_true(Auth::can('payroll_approve', DB::one('SELECT * FROM users WHERE employee_id = ?', [$new])));
+    $newLogin = web_login($base, 'lr.new', 'lrnewpass1');
+    assert_eq(200, http('GET', "$base/payroll", '', 'text/plain', [$newLogin])[0], 'they open Payroll to approve it');
+    // the admin adds an HR employee: "From their department" is the default
+    [, $page] = http('GET', "$base/employees/create", '', 'text/plain', [$admin]);
+    assert_true((bool) preg_match('/<option value="dept" selected/', $page), 'from the department by default');
+    assert_true(str_contains($page, 'data-login="HR — '), 'the form says what each department gives');
+    http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => 'LR-HR2', 'first_name' => 'New', 'last_name' => 'Recruiter', 'status' => 'active', 'department_id' => $hrd, 'username' => 'lr.hr2', 'password' => 'lrhr2pass', 'role' => 'dept']), 'application/x-www-form-urlencoded', [$admin]);
+    $hr2 = (int) DB::val("SELECT id FROM employees WHERE code = 'LR-HR2'");
+    assert_eq('hr', $login($hr2)['role']);
+    assert_eq($hrDefaults, $pages($hr2), 'HR logins open the HR pages');
+    // …and the admin can still choose another role for one person
+    http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => 'LR-HR3', 'first_name' => 'Hr', 'last_name' => 'Trainee', 'status' => 'active', 'department_id' => $hrd, 'username' => 'lr.hr3', 'password' => 'lrhr3pass', 'role' => 'employee']), 'application/x-www-form-urlencoded', [$admin]);
+    assert_eq(['role' => 'employee', 'permissions' => null], $login((int) DB::val("SELECT id FROM employees WHERE code = 'LR-HR3'")));
+
+    // a login made later from the Access tab gets the department's pages too
+    $later = $mk('LR-LATER', $fin);
+    http('POST', "$base/employees/$later/account", http_build_query(['_csrf' => $hrCsrf, 'username' => 'lr.later', 'password' => 'lrlater12']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(['role' => 'finance', 'permissions' => 'payroll_approve'], $login($later));
+
+    // moving to another department moves the pages: into HR, then to Legal (which gives none: back to an employee login)
+    $move = static function (int $emp, ?int $dept, string $as) use ($base, $hrCsrf) {
+        $e = DB::one('SELECT * FROM employees WHERE id = ?', [$emp]);
+        $form = ['_csrf' => $hrCsrf, 'code' => $e['code'], 'first_name' => $e['first_name'], 'last_name' => $e['last_name'], 'status' => 'active', 'hire_date' => $e['hire_date'], 'department_id' => $dept];
+        return http('POST', "$base/employees/$emp", http_build_query($form), 'application/x-www-form-urlencoded', [$as]);
+    };
+    $move($new, $hrd, $hr);
+    assert_eq($hrDefaults, $pages($new));
+    assert_eq('hr', $login($new)['role']);
+    $move($new, $legal, $hr);
+    assert_eq(['role' => 'employee', 'permissions' => ''], $login($new));
+    assert_eq([], $pages($new), 'only their own pages');
+    // HR cannot give their own login pages by moving themselves
+    $move($hrEmp, $fin, $hr);
+    assert_eq(['role' => 'hr', 'permissions' => 'employees,organization'], $login($hrEmp), 'their own login is unchanged');
+    $move($hrEmp, $hrd, $hr);
+
+    // Access tab: a login that differs from its department gets a button to match it
+    [, $page] = http('GET', "$base/employees/$hrEmp?tab=access", '', 'text/plain', [$admin]);
+    assert_true(str_contains($page, "/employees/$hrEmp/login-from-department"), 'the button is there');
+    http('POST', "$base/employees/$hrEmp/login-from-department", http_build_query(['_csrf' => $hrCsrf]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(['role' => 'hr', 'permissions' => 'employees,organization'], $login($hrEmp), 'not for their own login');
+    http('POST', "$base/employees/$hrEmp/login-from-department", http_build_query(['_csrf' => $csrf]), 'application/x-www-form-urlencoded', [$admin]);
+    assert_eq($hrDefaults, $pages($hrEmp), 'the admin can');
+    [, $page] = http('GET', "$base/employees/$hrEmp?tab=access", '', 'text/plain', [$admin]);
+    assert_true(!str_contains($page, "/employees/$hrEmp/login-from-department"), 'gone once it matches');
+
+    // signing up stays an employee login whatever the department
+    $signUp = DB::insert('employees', ['code' => 'LR-REG', 'first_name' => 'Reg', 'last_name' => 'Fin', 'hire_date' => '2024-01-01', 'department_id' => $fin, 'national_id' => '29101010101011']);
+    $was = Settings::get('allow_registration');
+    Settings::set('allow_registration', '1');
+    assert_true(Registration::register('LR-REG', '29101010101011', 'lr.reg', 'lrregpass', 'lrregpass')['ok']);
+    Settings::set('allow_registration', (string) $was);
+    assert_eq('employee', $login($signUp)['role']);
 });
 
 stop_server($server);

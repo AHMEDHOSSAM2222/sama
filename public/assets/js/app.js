@@ -103,16 +103,18 @@
   );
   $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
 
-  // Users page: picking a role fills in its usual pages; an admin opens every page, so the boxes are locked
+  // Users and Departments pages: picking a role fills in its usual pages; an admin opens every page, so the boxes are locked
   $$('select[data-role-select]').forEach((select) => {
     const form = select.form;
     const presets = JSON.parse(select.dataset.presets || '{}');
     const boxes = $$('input[name="permissions[]"]', form);
     const note = $('[data-admin-note]', form);
+    const pagesField = $('[data-pages-field]', form); // Departments page: no role chosen = no pages to pick
     const sync = () => {
       const admin = select.value === 'admin';
       boxes.forEach((b) => { b.disabled = admin; if (admin) b.checked = true; });
       if (note) note.hidden = !admin;
+      if (pagesField) pagesField.hidden = select.value === '';
     };
     select.addEventListener('change', () => {
       const pages = presets[select.value] || [];
@@ -120,6 +122,22 @@
       sync();
     });
     form.addEventListener('values-applied', sync);
+    sync();
+  });
+
+  // New employee: say which role and pages the login gets from the chosen department
+  $$('[data-dept-login]').forEach((hint) => {
+    const form = hint.closest('form');
+    const select = $('select[name="department_id"]', form);
+    const role = $('select[name="role"]', form);
+    if (!select) return;
+    const sync = () => {
+      const pages = select.selectedOptions[0]?.dataset.login;
+      hint.textContent = pages ? hint.dataset.some.replace(':pages', pages) : hint.dataset.none;
+      hint.hidden = !!role && role.value !== 'dept';
+    };
+    select.addEventListener('change', sync);
+    if (role) role.addEventListener('change', sync);
     sync();
   });
 
