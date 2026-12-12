@@ -1,8 +1,9 @@
 <?php
 declare(strict_types=1);
 
-// Sends queued email notifications and retries failed ones, and the attendance emails when due
-// (yesterday's lateness and absence from 08:00; last month's summary on the 1st).
+// Sends queued email notifications (those waiting for their time of day once it comes) and retries failed ones,
+// and the attendance emails when due (yesterday's lateness and absence, last month's summary on the 1st, each at the
+// time set in Settings → Emails: when and to whom).
 // Schedule it every few minutes:
 //   Linux cron:        */5 * * * *  php /var/www/sama/scripts/send-emails.php
 //   Windows (XAMPP):   Task Scheduler → C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\send-emails.php

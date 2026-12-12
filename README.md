@@ -324,20 +324,28 @@ Messages are shown in the reader's language. Approvers need a **login** linked t
 * Gmail: `smtp.gmail.com`, port 587, STARTTLS, the Gmail address as user name and an **App Password** (Google account → Security → 2-Step Verification → App passwords), not the normal password. A normal Gmail account sends about 500 emails a day; Google Workspace about 2,000.
 * Microsoft 365: `smtp.office365.com`, port 587, STARTTLS.
 
-With **Send emails** on, approvers get an email when a request reaches them. Under **Emails to employees** HR chooses what employees get by email (each one can be turned off):
+With **Send emails** on, open **Settings → Emails: when and to whom**. Every kind of email has a row where HR chooses:
 
-| Email | When |
-|---|---|
-| Request approved or rejected | when their leave, permission or mission is decided |
-| Payslip ready | when the month's payroll is final (after Finance approves). Days worked and days deducted, like the payslip they see in the system; no amounts |
-| Late | every morning from 08:00, about the day before (late minutes and shift start) |
-| Absent | every morning from 08:00, about the day before (no punch and no leave or mission) |
-| Monthly attendance | on the 1st (until the 3rd if nobody opened the system): present, late, absent, leave, missions and worked hours for last month |
-| Messages to employees | always, when HR writes one (see Features) |
+* **How it goes out**: *Automatically*, *After HR approves it*, or *Don't send*.
+* **When**: a time of day, or empty for as soon as it happens. A payslip email at 16:00 waits until 16:00 (tomorrow if 16:00 has passed). Lateness, absence and the monthly summary are worked out and sent at their time (default 08:00), each at its own.
+* **To whom**: the employee, their team leader (one list with their team), and HR (one list with everyone, sent to the HR notification emails).
+
+| Email | What it says | Can go to |
+|---|---|---|
+| Payslip ready | days worked and days deducted, like the payslip in the system; no amounts. HR's list has everyone's days | employee, HR |
+| Absence | absent the day before (no punch and no leave or mission) | employee, team leader, HR |
+| Lateness | late the day before: shift start, check-in, minutes late | employee, team leader, HR |
+| Monthly attendance | on the 1st (until the 3rd if nobody opened the system): present, late, absent, leave, missions, worked hours for last month | employee, team leader, HR |
+| Request decided | their leave, permission or mission was approved or rejected | employee |
+| Team hours changed | their team works or is off on a special day | employee |
+| Request waiting for approval | a request reached its approver (team leader, head of collection, manager, HR, CEO); never waits for HR | the approver |
+| Messages to employees | always, when HR writes one (see Features) | the people HR picks |
+
+**After HR approves it**: the emails wait on the same page under *Emails waiting for your approval*, grouped by type and day, and everyone with the Settings page gets a notice in the bell. HR opens the list, can look at each email, unticks anyone who should not get it, and clicks **Send the ticked** (they go out at the type's time, or right away) or **Don't send the ticked**. The *Sent emails* log on the Email notifications tab shows waiting, scheduled and dropped emails too. Upgrading keeps what was switched off before.
 
 Employees see every one of these in the system too (the bell, My messages), so employees without an email address miss nothing. The settings page lists them so HR can add their emails.
 
-Emails are queued and sent right after the page that created them finishes loading (messages to many employees: for up to a minute), so it works on XAMPP with nothing else to set up. To send the rest, retry failures and send the morning attendance emails on time even when nobody opens the system, run `php scripts/send-emails.php` every 5 minutes:
+Emails are queued and sent right after the page that created them finishes loading (messages to many employees: for up to a minute), so it works on XAMPP with nothing else to set up. To send the rest, retry failures and send emails at their time even when nobody opens the system, run `php scripts/send-emails.php` every 5 minutes:
 
 * Linux: the one-command installer adds the cron job. By hand: `*/5 * * * * www-data php /var/www/sama/scripts/send-emails.php`
 * Windows (XAMPP): Task Scheduler → Create Basic Task → Daily → Start a program: `C:\xampp\php\php.exe`, arguments `C:\xampp\htdocs\sama\scripts\send-emails.php`; then in the task's Triggers tab, repeat every 5 minutes for 1 day.
@@ -412,7 +420,7 @@ DB_NAME=sama_hr_test php tests/run.php
 ```
 
 It covers CBOR and WebAuthn verification, using a software authenticator for ES256 and RS256 plus attack cases (wrong challenge, wrong origin, wrong RP ID, missing user verification, forged signature, cloned authenticator).
-It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain (collectors, core staff and the CEO), employees who left the company (last working day, payroll, login, terminals, back to work), each branch's teams and days, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins, pages that come with a department and move with the employee), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, the ZKTeco port 4370 protocol against a fake terminal (TCP and UDP, every record format, Comm Key, old firmware, uploading users, downloading punches once, clock fix, unreachable terminal, the bridge script), the list of people on terminals, linking terminal numbers to employees (suggestions, moving punches, never renaming or deleting someone else on a terminal), free numbers for new employees and the automatic download, and login/CSRF protection.
+It also covers every attendance rule, absence streaks and the dashboard's employees per branch, leave balances and the 3-month waiting period, holidays per department and per team, the approval chain (collectors, core staff and the CEO), employees who left the company (last working day, payroll, login, terminals, back to work), each branch's teams and days, permissions and missions, companies, teams and branches (placing employees, team leaders approving first, filters, import), per-user permissions (role defaults, pages chosen by the admin, 403 on other pages, no takeover of admin logins, pages that come with a department and move with the employee), Finance approval of payroll, sick-leave photos (who may open them, fake files refused), Excel reading/writing and imports, document uploads (HR only), email notifications (each type automatic, after HR approval or off, at its time, to the employee, team leader lists and HR lists; with a fake SMTP server: AUTH PLAIN/LOGIN, dot-stuffing, refused recipients, unreachable server), payroll arithmetic, the ZKTeco push protocol over HTTP, the ZKTeco port 4370 protocol against a fake terminal (TCP and UDP, every record format, Comm Key, old firmware, uploading users, downloading punches once, clock fix, unreachable terminal, the bridge script), the list of people on terminals, linking terminal numbers to employees (suggestions, moving punches, never renaming or deleting someone else on a terminal), free numbers for new employees and the automatic download, and login/CSRF protection.
 
 ## Security notes
 

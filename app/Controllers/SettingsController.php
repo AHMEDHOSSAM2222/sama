@@ -7,6 +7,7 @@ use App\Core\App;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
+use App\Services\EmailTypes;
 
 final class SettingsController
 {
@@ -71,7 +72,7 @@ final class SettingsController
         view('settings/email', [
             'title' => __('Email notifications'),
             's' => Settings::all(),
-            'queue' => DB::all('SELECT id, to_email, to_name, subject, status, attempts, last_error, created_at, sent_at FROM email_queue ORDER BY id DESC LIMIT 30'),
+            'queue' => DB::all('SELECT id, to_email, to_name, subject, status, send_after, attempts, last_error, created_at, sent_at FROM email_queue ORDER BY id DESC LIMIT 30'),
             'counts' => array_column(DB::all('SELECT status, COUNT(*) AS n FROM email_queue GROUP BY status'), 'n', 'status'),
             'enabled' => \App\Services\Mailer::enabled(),
             'missing' => DB::all(
@@ -94,9 +95,6 @@ final class SettingsController
     {
         Auth::requirePermission('settings');
         Settings::set('mail_enabled', input('mail_enabled') ? '1' : '0');
-        foreach (['notify_employee_decisions', 'email_payslips', 'email_late', 'email_absent', 'email_monthly'] as $key) {
-            Settings::set($key, input($key) ? '1' : '0');
-        }
         Settings::set('mail_driver', in_array(input('mail_driver'), ['smtp', 'mail', 'log'], true) ? (string) input('mail_driver') : 'smtp');
         Settings::set('smtp_encryption', in_array(input('smtp_encryption'), ['tls', 'ssl', 'none'], true) ? (string) input('smtp_encryption') : 'tls');
         Settings::set('mail_language', input('mail_language') === 'en' ? 'en' : 'ar');
@@ -142,6 +140,54 @@ final class SettingsController
             flash('error', __('Sending failed: :error', [':error' => $e->getMessage()]));
         }
         redirect('/settings/email');
+    }
+
+    /** Settings → Emails: when and to whom, and the emails waiting for HR's approval. */
+    public function emails(): void
+    {
+        Auth::requirePermission('settings');
+        view('settings/emails', [
+            'title' => __('Emails: when and to whom'),
+            'enabled' => \App\Services\Mailer::enabled(),
+            'held' => EmailTypes::held(),
+            'hrEmails' => EmailTypes::hrEmails(),
+            'scheduled' => DB::all("SELECT kind, send_after, COUNT(*) AS n FROM email_queue WHERE status = 'pending' AND send_after > ? GROUP BY kind, send_after ORDER BY send_after", [now()]),
+        ]);
+    }
+
+    public function saveEmailTypes(): void
+    {
+        Auth::requirePermission('settings');
+        EmailTypes::save($_POST);
+        flash('success', __('Settings saved.'));
+        redirect('/settings/emails');
+    }
+
+    /** HR sends or drops the ticked emails that wait for approval. */
+    public function decideEmails(): void
+    {
+        $user = Auth::requirePermission('settings');
+        $ids = array_map('intval', (array) ($_POST['ids'] ?? []));
+        $send = input('action') === 'send';
+        $n = $ids ? EmailTypes::decide($ids, $send, (int) $user['id']) : 0;
+        flash($n ? 'success' : 'error', $n
+            ? ($send ? __(':n email(s) will be sent.', [':n' => $n]) : __(':n email(s) will not be sent.', [':n' => $n]))
+            : __('Tick the emails first.'));
+        redirect('/settings/emails');
+    }
+
+    /** One queued email as it will look (to check before sending it). */
+    public function previewEmail(string $id): void
+    {
+        Auth::requirePermission('settings');
+        $html = DB::val('SELECT body_html FROM email_queue WHERE id = ?', [(int) $id]);
+        if ($html === null) {
+            abort(404);
+        }
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
+        header('Content-Type: text/html; charset=utf-8');
+        echo $html;
+        exit;
     }
 
     public function processEmails(): void

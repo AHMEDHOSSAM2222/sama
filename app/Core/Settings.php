@@ -54,12 +54,11 @@ final class Settings
         'mail_from_name'             => '',
         'mail_language'              => 'ar',
         'hr_notify_emails'           => '',     // comma separated; empty = emails of HR users' employee records
-        'notify_employee_decisions'  => '1',
-        'email_payslips'             => '1',    // email each employee when their payslip is ready
-        'email_late'                 => '1',    // email yesterday's lateness every morning
-        'email_absent'               => '1',    // email yesterday's absence every morning
-        'email_monthly'              => '1',    // email last month's attendance summary on the 1st
-        'attendance_mail_day'        => '',     // last day whose lateness / absence emails went out
+        // each type of email (EmailTypes::TYPES): mail_<type>_mode (auto | approve | off), mail_<type>_time (HH:MM or empty),
+        // mail_<type>_to (employee,team_leader,hr) — Settings → Emails: when and to whom
+        'mail_day_late'              => '',     // last day whose lateness emails went out
+        'mail_day_absent'            => '',     // last day whose absence emails went out
+        'mail_next_due'              => '',     // when the next email waiting for its time of day is due
         'attendance_mail_month'      => '',     // last month whose summary went out
     ];
 

@@ -445,7 +445,11 @@ CREATE TABLE IF NOT EXISTS email_queue (
   body_html       MEDIUMTEXT NOT NULL,
   body_text       MEDIUMTEXT NOT NULL,
   attachments     TEXT NULL,                         -- JSON [{path (under storage), name, type}]
-  status          ENUM('pending','sending','sent','failed') NOT NULL DEFAULT 'pending',
+  kind            VARCHAR(20) NULL,                  -- the email's type (EmailTypes::TYPES): payslip, absent, late…
+  status          ENUM('pending','sending','sent','failed','held','discarded') NOT NULL DEFAULT 'pending', -- held = waits for HR's approval
+  send_after      DATETIME NULL,                     -- waits for its type's time of day
+  decided_by      INT UNSIGNED NULL,                 -- who sent or dropped a held email
+  decided_at      DATETIME NULL,
   attempts        TINYINT UNSIGNED NOT NULL DEFAULT 0,
   last_error      VARCHAR(500) NULL,
   created_at      DATETIME NOT NULL,

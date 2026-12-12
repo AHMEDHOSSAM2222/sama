@@ -54,6 +54,7 @@ use App\Services\Notifier;
 use App\Services\Team;
 use App\Services\SmtpClient;
 use App\Services\AttendanceMail;
+use App\Services\EmailTypes;
 use App\Services\DevicePull;
 use App\Services\HrMessage;
 use App\Services\DeviceService;
@@ -803,7 +804,7 @@ $smtp = start_fake_smtp($smtpOut, 'PLAIN LOGIN');
 foreach ([
     'mail_enabled' => '1', 'mail_driver' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => (string) $smtp['port'],
     'smtp_encryption' => 'none', 'smtp_username' => 'hr@test.co', 'smtp_password' => 'secret', 'mail_from_address' => 'hr@test.co',
-    'mail_from_name' => 'Test HR', 'mail_language' => 'en', 'hr_notify_emails' => 'hr1@test.co, hr2@test.co', 'notify_employee_decisions' => '1',
+    'mail_from_name' => 'Test HR', 'mail_language' => 'en', 'hr_notify_emails' => 'hr1@test.co, hr2@test.co', 'mail_decision_mode' => 'auto',
 ] as $k => $v) {
     Settings::set($k, $v);
 }
@@ -969,19 +970,19 @@ test('payslips: once payroll is final each employee is told once, by email with 
     assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payslip_ready'", [$u['id']]));
     Notifier::payslips($run);
     assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM email_queue'), 'only once');
-    Settings::set('email_payslips', '0');
+    Settings::set('mail_payslip_mode', 'off');
     DB::update('payslips', ['emailed_at' => null], 'id = ?', [$slip]);
     Notifier::payslips($run);
     assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM email_queue'), 'switched off: the bell only');
     assert_eq(2, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'payslip_ready'", [$u['id']]));
-    Settings::set('email_payslips', '1');
+    Settings::set('mail_payslip_mode', 'auto');
     DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
     Settings::set('mail_enabled', '0');
 });
 
 test('attendance emails: yesterday\'s lateness and absence every morning from 08:00, last month\'s summary on the 1st, each once', function () use ($userFor) {
     Settings::set('mail_enabled', '1');
-    foreach (['attendance_mail_day' => '', 'attendance_mail_month' => '', 'email_late' => '1', 'email_absent' => '1', 'email_monthly' => '1'] as $k => $v) {
+    foreach (['mail_day_late' => '', 'mail_day_absent' => '', 'attendance_mail_month' => '', 'mail_late_mode' => 'auto', 'mail_absent_mode' => 'auto', 'mail_monthly_mode' => 'auto'] as $k => $v) {
         Settings::set($k, $v);
     }
     DB::run('DELETE FROM email_queue');
@@ -1011,11 +1012,11 @@ test('attendance emails: yesterday\'s lateness and absence every morning from 08
     assert_eq(2, count($mine()));
 
     // absence emails switched off: the next day only lateness
-    Settings::set('email_absent', '0');
+    Settings::set('mail_absent_mode', 'off');
     DB::run('DELETE FROM email_queue');
     AttendanceMail::runDue(strtotime('2026-02-12 08:05'));
     assert_true(!isset($mine()['att.absent@test.co']));
-    Settings::set('email_absent', '1');
+    Settings::set('mail_absent_mode', 'auto');
 
     // the month's summary on the 1st (with the last day's daily emails), not later in the month
     DB::run('DELETE FROM email_queue');
@@ -1031,8 +1032,164 @@ test('attendance emails: yesterday\'s lateness and absence every morning from 08
     assert_eq(false, AttendanceMail::isDue(strtotime('2031-06-10 10:00')), 'email off: nothing is due');
     DB::run("DELETE FROM attendance_logs WHERE employee_id IN (?, ?, ?)", [$late, $absent, $ok]);
     DB::run("UPDATE employees SET status = 'inactive' WHERE id IN (?, ?, ?)", [$late, $absent, $ok]);
-    Settings::set('attendance_mail_day', '2099-01-01'); // web pages in the next tests must not send attendance emails
+    Settings::set('mail_day_late', '2099-01-01'); // web pages in the next tests must not send attendance emails
+    Settings::set('mail_day_absent', '2099-01-01');
     Settings::set('attendance_mail_month', '2099-01');
+});
+
+test('email types: automatically, after HR approves them, or not at all; at their time of day; nobody ticked = off', function () {
+    Settings::set('mail_enabled', '1');
+    DB::run('DELETE FROM email_queue');
+    assert_eq(['auto', '', ['employee']], [EmailTypes::mode('payslip'), EmailTypes::time('payslip'), EmailTypes::to('payslip')], 'payslip defaults');
+    assert_eq(['auto', '08:00', ['employee']], [EmailTypes::mode('absent'), EmailTypes::time('absent'), EmailTypes::to('absent')], 'absence defaults');
+    assert_eq(['approver'], EmailTypes::to('approval'));
+    Settings::set('mail_approval_mode', 'approve');
+    assert_eq('auto', EmailTypes::mode('approval'), 'approval emails cannot wait for HR');
+    Settings::set('mail_approval_mode', 'auto');
+    Settings::set('mail_team_day_to', '');
+    assert_eq('off', EmailTypes::mode('team_day'), 'nobody ticked');
+    Settings::set('mail_team_day_to', 'employee,hacker');
+    assert_eq(['employee'], EmailTypes::to('team_day'));
+    Settings::set('mail_absent_time', '');
+    assert_eq('08:00', EmailTypes::time('absent'), 'attendance always has a time');
+    Settings::set('mail_absent_time', '08:00');
+
+    // a time of day: today if it is still ahead, else tomorrow; attendance is worked out at its time and leaves at once
+    Settings::set('mail_decision_time', '16:00');
+    assert_eq('2026-03-02 16:00:00', EmailTypes::sendAfter('decision', strtotime('2026-03-02 09:00')));
+    assert_eq('2026-03-03 16:00:00', EmailTypes::sendAfter('decision', strtotime('2026-03-02 17:00')));
+    assert_eq(null, EmailTypes::sendAfter('absent', strtotime('2026-03-02 09:00')));
+
+    // off: nothing is queued
+    Settings::set('mail_decision_mode', 'off');
+    assert_eq(false, Mailer::queue('off@test.co', 'Off', 'Off', '<p>x</p>', type: 'decision'));
+    Settings::set('mail_decision_mode', 'auto');
+
+    // a time: it waits for it, then the first page (or the script) sends it
+    Settings::set('mail_decision_time', '06:30');
+    Settings::set('mail_next_due', '');
+    assert_true(Mailer::queue('timed@test.co', 'Timed', 'Timed', '<p>x</p>', type: 'decision'));
+    $row = DB::one("SELECT * FROM email_queue WHERE to_email = 'timed@test.co'");
+    assert_eq(['pending', 'decision', '06:30'], [$row['status'], $row['kind'], substr((string) $row['send_after'], 11, 5)]);
+    assert_true($row['send_after'] > now(), 'later');
+    assert_eq($row['send_after'], Settings::get('mail_next_due'), 'pages know when the next one is due');
+    assert_eq(false, Mailer::isDue());
+    Mailer::processQueue();
+    assert_eq('pending', DB::val("SELECT status FROM email_queue WHERE to_email = 'timed@test.co'"), 'not before its time');
+    $past = date('Y-m-d H:i:s', time() - 60);
+    DB::update('email_queue', ['send_after' => $past], 'id = ?', [$row['id']]);
+    Settings::set('mail_next_due', $past);
+    assert_true(Mailer::isDue());
+    Mailer::processQueue();
+    assert_eq('sent', DB::val("SELECT status FROM email_queue WHERE to_email = 'timed@test.co'"));
+    assert_eq('', Settings::get('mail_next_due'), 'nothing else waits');
+    Settings::set('mail_decision_time', '');
+
+    // after HR approves them: held, HR is told once in the bell, nothing leaves until someone sends them
+    Settings::set('mail_payslip_mode', 'approve');
+    $hr = DB::insert('users', ['username' => 'held.hr', 'password_hash' => 'x', 'role' => 'hr']);
+    $plain = DB::insert('users', ['username' => 'held.plain', 'password_hash' => 'x', 'role' => 'employee']);
+    Mailer::queue('held1@test.co', 'Held One', 'Payslip 1', '<p>1</p>', type: 'payslip');
+    Mailer::queue('held2@test.co', 'Held Two', 'Payslip 2', '<p>2</p>', type: 'payslip');
+    $ids = array_map('intval', array_column(DB::all("SELECT id FROM email_queue WHERE to_email LIKE 'held%' ORDER BY id"), 'id'));
+    assert_eq(['held', 'held'], array_column(DB::all("SELECT status FROM email_queue WHERE to_email LIKE 'held%' ORDER BY id"), 'status'));
+    $n = DB::all("SELECT * FROM notifications WHERE user_id = ? AND kind = 'emails_held'", [$hr]);
+    assert_eq(1, count($n), 'once, not per email');
+    assert_eq('Emails wait for your approval: Payslip ready', Notifier::text($n[0])['title']);
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'emails_held'", [$plain]), 'only people with the Settings page');
+    Mailer::processQueue();
+    assert_eq('held', DB::val('SELECT status FROM email_queue WHERE id = ?', [$ids[0]]));
+    $groups = EmailTypes::held();
+    assert_eq(1, count($groups));
+    assert_eq(['payslip', 2], [$groups[0]['type'], count($groups[0]['emails'])]);
+    assert_eq(1, EmailTypes::decide([$ids[0]], true, $hr));
+    assert_eq(1, EmailTypes::decide([$ids[1]], false, $hr));
+    assert_eq(0, EmailTypes::decide([$ids[1]], true, $hr), 'already decided');
+    Mailer::processQueue();
+    assert_eq(['sent', 'discarded'], [DB::val('SELECT status FROM email_queue WHERE id = ?', [$ids[0]]), DB::val('SELECT status FROM email_queue WHERE id = ?', [$ids[1]])]);
+    assert_eq($hr, (int) DB::val('SELECT decided_by FROM email_queue WHERE id = ?', [$ids[0]]));
+    // sent later in the day when the type has a time
+    Settings::set('mail_payslip_time', '06:30');
+    Mailer::queue('held3@test.co', 'Held Three', 'Payslip 3', '<p>3</p>', type: 'payslip');
+    $three = (int) DB::val("SELECT id FROM email_queue WHERE to_email = 'held3@test.co'");
+    EmailTypes::decide([$three], true, $hr);
+    assert_eq('06:30', substr((string) DB::val('SELECT send_after FROM email_queue WHERE id = ?', [$three]), 11, 5));
+    DB::run('DELETE FROM email_queue WHERE id = ?', [$three]);
+    Settings::set('mail_next_due', '');
+    foreach (['mail_payslip_mode' => 'auto', 'mail_payslip_time' => '', 'mail_team_day_to' => 'employee'] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    DB::run('DELETE FROM users WHERE id IN (?, ?)', [$hr, $plain]);
+});
+
+test('attendance emails at their own time: the employee, one list for each team leader and one for HR, as ticked', function () {
+    Settings::set('mail_enabled', '1');
+    foreach (['mail_day_late' => '', 'mail_day_absent' => '', 'attendance_mail_month' => '2099-01', 'mail_late_mode' => 'auto', 'mail_absent_mode' => 'auto',
+        'mail_late_time' => '10:30', 'mail_absent_time' => '08:00', 'mail_late_to' => 'team_leader,hr', 'mail_absent_to' => 'employee,hr'] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    DB::run('DELETE FROM email_queue');
+    $shiftId = DB::insert('shifts', ['name' => 'List Shift', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
+    $mk = static fn (string $code, ?int $team, ?string $email) => DB::insert('employees', ['code' => $code, 'first_name' => 'List', 'last_name' => $code, 'hire_date' => '2026-01-01', 'email' => $email, 'shift_id' => $shiftId, 'team_id' => $team]);
+    $leader = $mk('LST-TL', null, 'list.leader@test.co');
+    $team = DB::insert('teams', ['name' => 'List crew', 'team_leader_id' => $leader]);
+    $a = $mk('LST-A', $team, 'list.a@test.co');
+    $b = $mk('LST-B', $team, 'list.b@test.co');
+    $outsider = $mk('LST-OUT', null, 'list.out@test.co');
+    $gone = $mk('LST-ABS', $team, 'list.abs@test.co');
+    $userA = DB::insert('users', ['username' => 'list.a', 'password_hash' => 'x', 'role' => 'employee', 'employee_id' => $a]);
+    $day = '2026-02-17'; // a Tuesday
+    foreach ([[$a, '09:40'], [$a, '17:05'], [$b, '09:25'], [$b, '17:05'], [$outsider, '09:50'], [$outsider, '17:05'], [$leader, '08:55'], [$leader, '17:05']] as [$who, $t]) {
+        DB::insert('attendance_logs', ['employee_id' => $who, 'punch_time' => "$day $t:00", 'source' => 'manual']);
+    }
+    $to = static fn (string $email) => DB::all('SELECT subject, body_text FROM email_queue WHERE to_email = ?', [$email]);
+
+    // 09:00: absence is due (08:00), lateness is not yet (10:30)
+    $r = AttendanceMail::runDue(strtotime('2026-02-18 09:00'));
+    assert_eq($day, $r['day']);
+    assert_true($r['absent'] >= 1 && $r['late'] === 0);
+    assert_true(str_contains($to('list.abs@test.co')[0]['subject'] ?? '', 'You were absent on'), 'the employee is ticked for absence');
+    $hrAbsent = $to('hr1@test.co');
+    assert_eq(1, count($hrAbsent), 'one list for HR');
+    assert_true(str_contains($hrAbsent[0]['subject'], 'Absent on') && str_contains($hrAbsent[0]['body_text'], 'LST-ABS') && !str_contains($hrAbsent[0]['body_text'], 'LST-A)'));
+    assert_eq([], $to('list.leader@test.co'), 'the team leader is not ticked for absence');
+    assert_eq([], $to('list.a@test.co'), 'lateness waits for 10:30');
+
+    // 10:45: lateness — the team leader gets their team only, HR everyone, the employees nothing (not ticked)
+    $r = AttendanceMail::runDue(strtotime('2026-02-18 10:45'));
+    assert_true($r['late'] >= 3);
+    $lead = $to('list.leader@test.co');
+    assert_eq(1, count($lead), 'one list for the team');
+    assert_true(str_contains($lead[0]['subject'], 'Late on') && str_contains($lead[0]['body_text'], 'LST-A') && str_contains($lead[0]['body_text'], 'LST-B'));
+    assert_true(!str_contains($lead[0]['body_text'], 'LST-OUT'), 'not someone else\'s team');
+    assert_true(str_contains($lead[0]['body_text'], '0:40') && str_contains($lead[0]['body_text'], '09:40'));
+    $hrLate = array_values(array_filter($to('hr2@test.co'), static fn ($m) => str_contains($m['subject'], 'Late on')));
+    assert_eq(1, count($hrLate));
+    assert_true(str_contains($hrLate[0]['body_text'], 'LST-OUT') && str_contains($hrLate[0]['body_text'], 'LST-A'));
+    assert_eq([], $to('list.a@test.co'), 'the employee is not ticked for lateness');
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'attendance_late'", [$userA]), 'nor in the bell');
+    assert_eq(null, AttendanceMail::runDue(strtotime('2026-02-18 15:00'))['day'], 'once a day');
+
+    DB::run('DELETE FROM attendance_logs WHERE employee_id IN (?, ?, ?, ?, ?)', [$leader, $a, $b, $outsider, $gone]);
+    DB::run("UPDATE employees SET status = 'inactive' WHERE id IN (?, ?, ?, ?, ?)", [$leader, $a, $b, $outsider, $gone]);
+    foreach (['mail_day_late' => '2099-01-01', 'mail_day_absent' => '2099-01-01', 'mail_late_time' => '08:00', 'mail_late_to' => 'employee', 'mail_absent_to' => 'employee'] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    Settings::set('mail_enabled', '0');
+});
+
+test('upgrading: the old on / off email switches become the types\' modes', function () {
+    Settings::set('schema_version', '18');
+    DB::run("INSERT INTO settings (`key`, `value`) VALUES ('email_late', '0'), ('email_payslips', '1'), ('attendance_mail_day', '2031-05-05')
+             ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
+    Installer::migrate();
+    Settings::flush();
+    assert_eq(['off', 'auto', '2031-05-05', '2031-05-05'], [EmailTypes::mode('late'), EmailTypes::mode('payslip'), Settings::get('mail_day_late'), Settings::get('mail_day_absent')]);
+    assert_eq('19', Settings::get('schema_version'));
+    DB::run("DELETE FROM settings WHERE `key` IN ('email_late', 'email_payslips', 'attendance_mail_day', 'mail_late_mode')");
+    Settings::set('mail_day_late', '2099-01-01');
+    Settings::set('mail_day_absent', '2099-01-01');
+    Settings::flush();
 });
 
 stop_server($smtp);
@@ -3039,6 +3196,58 @@ test('web: a department gives its staff\'s logins their role and pages (Finance 
     assert_true(Registration::register('LR-REG', '29101010101011', 'lr.reg', 'lrregpass', 'lrregpass')['ok']);
     Settings::set('allow_registration', (string) $was);
     assert_eq('employee', $login($signUp)['role']);
+});
+
+test('web: HR sets each email\'s mode, time and recipients, then sends or drops the ones waiting for approval', function () use ($base) {
+    DB::insert('users', ['username' => 'mail.hr', 'password_hash' => password_hash('mailhr123', PASSWORD_DEFAULT), 'role' => 'hr']);
+    DB::insert('users', ['username' => 'mail.emp', 'password_hash' => password_hash('mailemp12', PASSWORD_DEFAULT), 'role' => 'employee']);
+    $hr = web_login($base, 'mail.hr', 'mailhr123');
+    [$code, $page] = http('GET', "$base/settings/emails", '', 'text/plain', [$hr]);
+    assert_eq(200, $code);
+    $fields = form_fields($page, '/settings/emails');
+    assert_true(array_key_exists('mode[payslip]', $fields) && array_key_exists('time[absent]', $fields), 'every type is on the form');
+    assert_true(!str_contains($page, 'name="mode[approval]"') || !preg_match('/name="mode\[approval\]".*?value="approve"/s', substr($page, strpos($page, 'name="mode[approval]"'), 400)), 'approval emails: no HR approval');
+    $form = ['_csrf' => $fields['_csrf'],
+        'mode' => ['payslip' => 'approve', 'absent' => 'auto', 'late' => 'off', 'monthly' => 'auto', 'decision' => 'auto', 'team_day' => 'auto', 'approval' => 'approve'],
+        'time' => ['payslip' => '16:00', 'absent' => '09:30', 'late' => 'nonsense', 'monthly' => '', 'decision' => '', 'team_day' => '', 'approval' => ''],
+        'to' => ['payslip' => ['employee', 'hr'], 'absent' => ['team_leader', 'hr', 'boss'], 'late' => ['employee'], 'monthly' => ['employee'], 'decision' => ['employee'], 'team_day' => ['employee']]];
+    assert_eq(302, http('POST', "$base/settings/emails", http_build_query($form), 'application/x-www-form-urlencoded', [$hr])[0]);
+    Settings::flush();
+    assert_eq(['approve', '16:00', ['employee', 'hr']], [EmailTypes::mode('payslip'), EmailTypes::time('payslip'), EmailTypes::to('payslip')]);
+    assert_eq(['auto', '09:30', ['team_leader', 'hr']], [EmailTypes::mode('absent'), EmailTypes::time('absent'), EmailTypes::to('absent')]);
+    assert_eq(['off', '08:00'], [EmailTypes::mode('late'), EmailTypes::time('late')], 'a wrong time falls back to the default');
+    assert_eq('08:00', EmailTypes::time('monthly'));
+    assert_eq('auto', EmailTypes::mode('approval'));
+
+    // two payslip emails wait for approval: HR unticks one and sends the other
+    $mk = static fn (string $to) => DB::insert('email_queue', ['to_email' => $to, 'to_name' => $to, 'subject' => "Payslip for $to", 'body_html' => "<p>Hello <b>$to</b></p>",
+        'body_text' => 'Hello', 'kind' => 'payslip', 'status' => 'held', 'created_at' => now()]);
+    $one = $mk('web.one@test.co');
+    $two = $mk('web.two@test.co');
+    [, $page] = http('GET', "$base/settings/emails", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'Emails waiting for your approval') && str_contains($page, 'web.one@test.co') && str_contains($page, 'go out at 16:00'));
+    [, $email] = http('GET', "$base/settings/email", '', 'text/plain', [$hr]);
+    assert_true(str_contains($email, 'Waiting for approval'), 'the log says so');
+    [$code, $preview, $headers] = http('GET', "$base/settings/emails/$one", '', 'text/plain', [$hr]);
+    assert_true($code === 200 && str_contains($preview, '<b>web.one@test.co</b>'), 'HR can look at it first');
+    assert_true((bool) preg_grep('/^Content-Security-Policy:.*sandbox/i', $headers), 'shown sandboxed');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    assert_eq(302, http('POST', "$base/settings/emails/held", http_build_query(['_csrf' => $m[1], 'action' => 'send', 'ids' => [$one]]), 'application/x-www-form-urlencoded', [$hr])[0]);
+    assert_eq(['pending', 'held'], [DB::val('SELECT status FROM email_queue WHERE id = ?', [$one]), DB::val('SELECT status FROM email_queue WHERE id = ?', [$two])]);
+    assert_eq('16:00', substr((string) DB::val('SELECT send_after FROM email_queue WHERE id = ?', [$one]), 11, 5), 'it goes out at the payslip time');
+    http('POST', "$base/settings/emails/held", http_build_query(['_csrf' => $m[1], 'action' => 'discard', 'ids' => [$two]]), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq('discarded', DB::val('SELECT status FROM email_queue WHERE id = ?', [$two]));
+
+    // an employee login can't see, approve or read them
+    $emp = web_login($base, 'mail.emp', 'mailemp12');
+    assert_eq(403, http('GET', "$base/settings/emails", '', 'text/plain', [$emp])[0]);
+    assert_eq(403, http('GET', "$base/settings/emails/$one", '', 'text/plain', [$emp])[0]);
+    DB::run('DELETE FROM email_queue WHERE id IN (?, ?)', [$one, $two]);
+    Settings::set('mail_next_due', '');
+    foreach (['payslip', 'absent', 'late', 'monthly'] as $type) {
+        DB::run('DELETE FROM settings WHERE `key` IN (?, ?, ?)', ["mail_{$type}_mode", "mail_{$type}_time", "mail_{$type}_to"]);
+    }
+    Settings::flush();
 });
 
 stop_server($server);

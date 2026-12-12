@@ -30,7 +30,7 @@ final class Notifier
         foreach (self::approverUsers($step, (int) $info['request']['employee_id']) as $userId) {
             self::notify($userId, 'approval_needed', $type, $requestId, $data, '/approvals');
         }
-        if (Mailer::enabled()) {
+        if (EmailTypes::sends('approval', 'approver')) {
             self::emailApprovers($type, $requestId, $step, $info);
         }
     }
@@ -51,7 +51,7 @@ final class Notifier
         if ($userId) {
             self::notify((int) $userId, 'request_decided', $type, $requestId, self::data($type, $info) + ['status' => $status, 'note' => $note], $myPage);
         }
-        if (Mailer::enabled() && Settings::bool('notify_employee_decisions') && $info['employee']['email']) {
+        if (EmailTypes::sends('decision', 'employee') && $info['employee']['email']) {
             self::emailDecision($type, $requestId, $status, $info, $myPage);
         }
     }
@@ -108,7 +108,7 @@ final class Notifier
             return;
         }
         self::employees($employeeIds, 'team_day', $data, '/me');
-        if (!Mailer::enabled()) {
+        if (!EmailTypes::sends('team_day', 'employee')) {
             return;
         }
         foreach (array_chunk($employeeIds, 500) as $chunk) {
@@ -124,7 +124,7 @@ final class Notifier
                         $rows[__('Note')] = $data['note'];
                     }
                     Mailer::queue((string) $emp['email'], full_name($emp), self::prefix() . $text['title'],
-                        Mailer::page($text['title'], Mailer::rows($rows), '/me', __('My day')));
+                        Mailer::page($text['title'], Mailer::rows($rows), '/me', __('My day')), type: 'team_day');
                 });
             }
         }
@@ -154,7 +154,7 @@ final class Notifier
         }
         $period = (string) $slips[0]['period'];
         self::employees(array_column($slips, 'employee_id'), 'payslip_ready', ['period' => $period], '/me/payslips');
-        $email = Mailer::enabled() && Settings::bool('email_payslips');
+        $email = EmailTypes::sends('payslip', 'employee');
         foreach ($slips as $s) {
             if ($email && filter_var((string) $s['email'], FILTER_VALIDATE_EMAIL)) {
                 Lang::using(self::language(), static function () use ($s): void {
@@ -175,11 +175,26 @@ final class Notifier
                         $rows[__('Note')] = $s['note'];
                     }
                     Mailer::queue((string) $s['email'], full_name($s), self::prefix() . $title,
-                        Mailer::page($title, Mailer::rows($rows), '/payslips/' . (int) $s['id'], __('View payslip')));
+                        Mailer::page($title, Mailer::rows($rows), '/payslips/' . (int) $s['id'], __('View payslip')), type: 'payslip');
                 });
             }
         }
         DB::run('UPDATE payslips SET emailed_at = ? WHERE run_id = ? AND emailed_at IS NULL', [now(), $runId]);
+        if (EmailTypes::sends('payslip', 'hr')) { // one list for HR: everyone's days, like the payslips
+            Lang::using(self::language(), static function () use ($slips, $period, $runId): void {
+                $title = __('Payslips for :p', [':p' => $period]);
+                $rows = array_map(static fn ($s) => [
+                    full_name($s) . ' (' . $s['code'] . ')', (int) $s['working_days'], (int) $s['present_days'], (int) $s['absent_days'],
+                    (float) $s['paid_leave_days'] . ' / ' . (float) $s['unpaid_leave_days'], fmt_days(deduction_days($s, 'total_deductions')),
+                ], $slips);
+                $html = Mailer::page($title, Mailer::paragraph(__(':n employees got their payslip.', [':n' => count($slips)]))
+                    . Mailer::table([__('Employee'), __('Working days'), __('Present'), __('Absent'), __('Leave') . ' (' . __('Paid') . ' / ' . __('Unpaid') . ')', __('Total deductions')], $rows),
+                    '/payroll/' . $runId, __('Open payroll'));
+                foreach (EmailTypes::hrEmails() as $email => $name) {
+                    Mailer::queue($email, $name, self::prefix() . $title, $html, type: 'payslip');
+                }
+            });
+        }
     }
 
     // ------------------------------------------------------------------ in-app notifications
@@ -246,6 +261,8 @@ final class Notifier
             ];
         }
         $other = match ($n['kind']) {
+            'emails_held' => ['title' => __('Emails wait for your approval: :type', [':type' => __(EmailTypes::TYPES[$d['type'] ?? ''][0] ?? '')]),
+                'body' => __('Open Settings → Emails to send them or not.')],
             'hr_message' => ['title' => __('Message from HR: :subject', [':subject' => $d['subject'] ?? '']),
                 'body' => __('From :name', [':name' => $d['by'] ?? 'HR']) . (!empty($d['attachment']) ? ' · ' . __('with an attachment') : '')],
             'team_day' => !empty($d['off'])
@@ -323,7 +340,7 @@ final class Notifier
                 $intro = __(':name sent a :type request. It is waiting for your approval as :role.', [
                     ':name' => $who, ':type' => $typeName, ':role' => __(Workflow::ROLES[$step['role']]),
                 ]);
-                Mailer::queue($email, $name, self::prefix() . $subject, self::layout($subject, $intro, $info, $type, $requestId, url('/approvals'), __('Open approvals')));
+                Mailer::queue($email, $name, self::prefix() . $subject, self::layout($subject, $intro, $info, $type, $requestId, url('/approvals'), __('Open approvals')), type: 'approval');
             });
         }
     }
@@ -336,7 +353,7 @@ final class Notifier
                 ? __('Your :type request was approved', [':type' => $typeName])
                 : __('Your :type request was rejected', [':type' => $typeName]);
             Mailer::queue($info['employee']['email'], full_name($info['employee']), self::prefix() . $subject,
-                self::layout($subject, '', $info, $type, $requestId, url($myPage), __('View my requests')));
+                self::layout($subject, '', $info, $type, $requestId, url($myPage), __('View my requests')), type: 'decision');
         });
     }
 
@@ -355,22 +372,7 @@ final class Notifier
             }
             return $out;
         }
-        foreach (preg_split('/[\s,;]+/', (string) Settings::get('hr_notify_emails')) as $email) {
-            if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $out[strtolower($email)] = 'HR';
-            }
-        }
-        if (!$out) {
-            // Fallback: users with the requests page (HR) who are linked to an employee with an email.
-            $ids = array_filter(array_column(Auth::usersWith('requests'), 'employee_id'));
-            $rows = $ids ? DB::all("SELECT first_name, last_name, email FROM employees WHERE id IN (" . DB::in($ids) . ") AND email IS NOT NULL AND email <> ''", array_values($ids)) : [];
-            foreach ($rows as $r) {
-                if (filter_var($r['email'], FILTER_VALIDATE_EMAIL)) {
-                    $out[strtolower($r['email'])] = full_name($r);
-                }
-            }
-        }
-        return $out;
+        return EmailTypes::hrEmails();
     }
 
     // ------------------------------------------------------------------ content

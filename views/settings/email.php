@@ -13,22 +13,8 @@
       <label class="check"><input type="checkbox" name="mail_enabled" value="1"<?= $chk('mail_enabled') ?>>
         <span><b><?= e(__('Send emails')) ?></b><br>
         <small class="muted"><?= e(__('Approvers get an email when a request reaches them (team leader, head of collection, HR). Everything below needs this switch.')) ?></small></span></label>
-      <fieldset style="margin:0">
-        <legend><?= e(__('Emails to employees')) ?></legend>
-        <div class="stack" style="gap:8px">
-          <label class="check"><input type="checkbox" name="notify_employee_decisions" value="1"<?= $chk('notify_employee_decisions') ?>>
-            <span><?= e(__('When their leave, permission or mission is approved or rejected')) ?></span></label>
-          <label class="check"><input type="checkbox" name="email_payslips" value="1"<?= $chk('email_payslips') ?>>
-            <span><?= e(__('When their payslip is ready')) ?><br><small class="muted"><?= e(__('Days worked and days deducted, like the payslip they see in the system (no amounts).')) ?></small></span></label>
-          <label class="check"><input type="checkbox" name="email_late" value="1"<?= $chk('email_late') ?>>
-            <span><?= e(__('When they were late: every morning, about the day before')) ?></span></label>
-          <label class="check"><input type="checkbox" name="email_absent" value="1"<?= $chk('email_absent') ?>>
-            <span><?= e(__('When they were absent: every morning, about the day before')) ?></span></label>
-          <label class="check"><input type="checkbox" name="email_monthly" value="1"<?= $chk('email_monthly') ?>>
-            <span><?= e(__('Their attendance summary for last month, on the 1st')) ?></span></label>
-          <p class="hint" style="margin:0"><?= e(__('Messages that HR writes (Messages to employees) are always emailed too. Employees also see all of these in the system (the bell).')) ?></p>
-        </div>
-      </fieldset>
+      <p class="hint" style="margin:0"><?= e(__('Which emails go out (payslips, absence, lateness…), at what time, to whom, and whether HR approves them first:')) ?>
+        <a href="<?= e(url('/settings/emails')) ?>"><?= e(__('Emails: when and to whom')) ?></a>. <?= e(__('Messages that HR writes (Messages to employees) are always emailed.')) ?></p>
       <div class="field"><label><?= e(__('HR notification emails')) ?> <span class="hint"><?= e(__('comma separated — empty = the emails of HR users\' employee records')) ?></span></label>
         <input type="text" name="hr_notify_emails" value="<?= e($s['hr_notify_emails']) ?>" placeholder="hr@company.com, manager@company.com"></div>
       <div class="field"><label><?= e(__('Email language')) ?></label>
@@ -108,12 +94,18 @@
           <tr><td class="nowrap"><small><?= e(substr($q['sent_at'] ?? $q['created_at'], 5, 11)) ?></small></td>
             <td><small><?= e($q['to_name'] ? $q['to_name'] . ' · ' : '') ?><?= e($q['to_email']) ?></small></td>
             <td><small><?= e($q['subject']) ?></small></td>
-            <td><?= $q['status'] === 'sent' ? '<span class="badge badge-done">' . e(__('Sent')) . '</span>' : status_badge($q['status'] === 'sending' ? 'pending' : $q['status']) ?><?= $q['last_error'] && $q['status'] !== 'sent' ? '<br><small style="color:var(--danger)">' . e(mb_substr($q['last_error'], 0, 160)) . '</small>' : '' ?></td></tr>
+            <td><?= match (true) {
+                $q['status'] === 'sent' => '<span class="badge badge-done">' . e(__('Sent')) . '</span>',
+                $q['status'] === 'held' => '<a class="badge badge-late" href="' . e(url('/settings/emails')) . '#held">' . e(__('Waiting for approval')) . '</a>',
+                $q['status'] === 'discarded' => '<span class="badge">' . e(__('Not sent')) . '</span>',
+                $q['status'] === 'pending' && $q['send_after'] && $q['send_after'] > now() => '<span class="badge">' . e(__('At :time', [':time' => substr($q['send_after'], 11, 5)])) . '</span>',
+                default => status_badge($q['status'] === 'sending' ? 'pending' : $q['status']),
+            } ?><?= $q['last_error'] && $q['status'] !== 'sent' ? '<br><small style="color:var(--danger)">' . e(mb_substr($q['last_error'], 0, 160)) . '</small>' : '' ?></td></tr>
         <?php endforeach; ?>
         </tbody>
       </table></div>
       <?php endif; ?>
-      <div class="card-footer hint"><?= e(__('Emails are sent right after they are created (messages to many employees: for up to a minute). Schedule "php scripts/send-emails.php" every 5 minutes (cron or Windows Task Scheduler) to send the rest, retry failures and send the morning attendance emails on time.')) ?></div>
+      <div class="card-footer hint"><?= e(__('Emails are sent right after they are created (messages to many employees: for up to a minute). Schedule "php scripts/send-emails.php" every 5 minutes (cron or Windows Task Scheduler) to send the rest, retry failures and send emails at their time.')) ?></div>
     </div>
   </div>
 </div>

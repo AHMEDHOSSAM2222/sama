@@ -161,6 +161,10 @@ $r->get('/settings/email', [C\SettingsController::class, 'email']);
 $r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);
 $r->post('/settings/email/test', [C\SettingsController::class, 'testEmail']);
 $r->post('/settings/email/send', [C\SettingsController::class, 'processEmails']);
+$r->get('/settings/emails', [C\SettingsController::class, 'emails']);
+$r->post('/settings/emails', [C\SettingsController::class, 'saveEmailTypes']);
+$r->post('/settings/emails/held', [C\SettingsController::class, 'decideEmails']);
+$r->get('/settings/emails/{id}', [C\SettingsController::class, 'previewEmail']);
 
 // Notifications (the bell)
 $r->get('/notifications', [C\NotificationController::class, 'index']);

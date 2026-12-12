@@ -141,6 +141,13 @@
     sync();
   });
 
+  // A box that ticks or unticks every box of its table (emails waiting for HR's approval)
+  $$('[data-tick-all]').forEach((all) => {
+    const boxes = $$('tbody input[type=checkbox]', all.closest('table'));
+    all.addEventListener('change', () => boxes.forEach((b) => { b.checked = all.checked; }));
+    boxes.forEach((b) => b.addEventListener('change', () => { all.checked = boxes.every((x) => x.checked); }));
+  });
+
   // Leave forms: show the attachment field (and require it) when the chosen leave type needs one
   $$('[data-attachment-select]').forEach((select) => {
     const field = $('[data-attachment-field][data-required]', select.form);

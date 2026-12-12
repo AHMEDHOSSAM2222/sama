@@ -558,3 +558,19 @@ select[multiple] { min-height: 180px; }
   .link-table .pick-cell input[type="text"] { max-width: none; }
   .link-table tr.row-changed { background: var(--warn-soft); }
 }
+
+/* Settings → Emails: when and to whom */
+.mail-type { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 10px 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); align-items: start; }
+.mail-type-head { padding-block: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.mail-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mail-field select, .mail-field input[type=time] { width: 100%; }
+.mail-label { display: none; font-size: 12px; font-weight: 600; color: var(--muted); }
+@media (max-width: 860px) {
+  .mail-type { grid-template-columns: 1fr; }
+  .mail-type-head { display: none; }
+  .mail-label { display: block; }
+}
+.held-group { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.held-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
+.held-group details { margin-top: 10px; }
+.held-group summary { cursor: pointer; color: var(--muted); font-size: 13px; }

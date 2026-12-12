@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 18;
+    public const SCHEMA_VERSION = 19;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -207,6 +207,24 @@ final class Installer
         if ($version < 18) { // the role and pages the logins of a department's staff get
             self::addColumn('departments', 'login_role', 'VARCHAR(10) NULL AFTER manager_id');
             self::addColumn('departments', 'login_permissions', 'VARCHAR(255) NULL AFTER login_role');
+        }
+        if ($version < 19) { // each type of email: automatic / after HR approves / off, its time of day, who gets it
+            DB::pdo()->exec("ALTER TABLE email_queue MODIFY status ENUM('pending','sending','sent','failed','held','discarded') NOT NULL DEFAULT 'pending'");
+            self::addColumn('email_queue', 'kind', 'VARCHAR(20) NULL AFTER attachments');
+            self::addColumn('email_queue', 'send_after', 'DATETIME NULL AFTER status');
+            self::addColumn('email_queue', 'decided_by', 'INT UNSIGNED NULL AFTER send_after');
+            self::addColumn('email_queue', 'decided_at', 'DATETIME NULL AFTER decided_by');
+            // the old on / off switches become the new types' modes
+            foreach (['notify_employee_decisions' => 'decision', 'email_payslips' => 'payslip', 'email_late' => 'late', 'email_absent' => 'absent', 'email_monthly' => 'monthly'] as $old => $type) {
+                if (DB::val('SELECT `value` FROM settings WHERE `key` = ?', [$old]) === '0') {
+                    Settings::set("mail_{$type}_mode", 'off');
+                }
+            }
+            $day = (string) DB::val("SELECT `value` FROM settings WHERE `key` = 'attendance_mail_day'");
+            if ($day !== '') { // lateness and absence now each have their own time, so each remembers its last day
+                Settings::set('mail_day_late', $day);
+                Settings::set('mail_day_absent', $day);
+            }
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

@@ -10,6 +10,8 @@ use App\Core\Settings;
  * Email queue. Messages are stored in email_queue and sent:
  *   - right after the web page has been sent to the browser (so saving a request stays fast), and
  *   - by `php scripts/send-emails.php` (cron / Windows Task Scheduler), which also retries failures.
+ * An email of a type (see EmailTypes) can wait for HR's approval ("held") or for its time of day (send_after);
+ * those waiting for a time go out with the first page opened after it, or with the script.
  * Drivers: smtp (built-in client), mail (PHP mail()), log (writes to storage/logs/mail.log — for testing).
  */
 final class Mailer
@@ -36,15 +38,22 @@ final class Mailer
     }
 
     /**
-     * Adds a message to the queue (does nothing when email is not set up).
+     * Adds a message to the queue (does nothing when email is not set up, or when its type is switched off).
+     * $type (EmailTypes::TYPES): it waits for HR's approval and / or for its time of day as that type is set.
      * @param list<array{path:string,name:string,type:string}> $attachments files to attach (path relative to the storage folder)
      */
-    public static function queue(string $toEmail, ?string $toName, string $subject, string $html, ?string $text = null, bool $force = false, array $attachments = []): bool
+    public static function queue(string $toEmail, ?string $toName, string $subject, string $html, ?string $text = null, bool $force = false, array $attachments = [], ?string $type = null): bool
     {
         $toEmail = trim($toEmail);
         if ((!$force && !self::enabled()) || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
             return false;
         }
+        $type = $type !== null && isset(EmailTypes::TYPES[$type]) ? $type : null;
+        $mode = $type ? EmailTypes::mode($type) : 'auto';
+        if ($mode === 'off') {
+            return false;
+        }
+        $sendAfter = $type && $mode === 'auto' ? EmailTypes::sendAfter($type) : null;
         DB::insert('email_queue', [
             'to_email' => mb_substr($toEmail, 0, 190),
             'to_name' => $toName !== null && $toName !== '' ? mb_substr($toName, 0, 160) : null,
@@ -52,10 +61,38 @@ final class Mailer
             'body_html' => $html,
             'body_text' => $text ?? self::htmlToText($html),
             'attachments' => $attachments ? json_encode(array_values($attachments), JSON_UNESCAPED_UNICODE) : null,
+            'kind' => $type,
+            'status' => $mode === 'approve' ? 'held' : 'pending',
+            'send_after' => $sendAfter,
             'created_at' => now(),
         ]);
-        self::scheduleFlush();
+        if ($mode === 'approve') {
+            EmailTypes::announceHeld($type);
+        } elseif ($sendAfter !== null) {
+            $next = (string) Settings::get('mail_next_due', '');
+            if ($next === '' || $sendAfter < $next) {
+                Settings::set('mail_next_due', $sendAfter); // pages check this to send it on time
+            }
+        } else {
+            self::scheduleFlush();
+        }
         return true;
+    }
+
+    /** An email waiting for its time of day is due (cheap: one cached setting). */
+    public static function isDue(): bool
+    {
+        $next = (string) Settings::get('mail_next_due', '');
+        return $next !== '' && $next <= now();
+    }
+
+    /** Remembers when the next email waiting for its time is due, and sends what can go now. */
+    public static function scheduled(): void
+    {
+        Settings::set('mail_next_due', (string) (DB::val("SELECT MIN(send_after) FROM email_queue WHERE status = 'pending' AND send_after IS NOT NULL") ?? ''));
+        if (DB::val("SELECT 1 FROM email_queue WHERE status = 'pending' AND (send_after IS NULL OR send_after <= ?) LIMIT 1", [now()])) {
+            self::scheduleFlush();
+        }
     }
 
     /**
@@ -66,13 +103,16 @@ final class Mailer
     public static function processQueue(int $limit = 20): array
     {
         $result = ['sent' => 0, 'failed' => 0];
+        if (self::isDue()) { // the ones due now are sent below; remember the next time
+            Settings::set('mail_next_due', (string) (DB::val("SELECT MIN(send_after) FROM email_queue WHERE status = 'pending' AND send_after > ?", [now()]) ?? ''));
+        }
         // Messages left in "sending" by a crashed run become pending again after 10 minutes.
         DB::run("UPDATE email_queue SET status = 'pending' WHERE status = 'sending' AND last_attempt_at < ?", [date('Y-m-d H:i:s', time() - 600)]);
         $rows = DB::all(
             "SELECT * FROM email_queue
-              WHERE status = 'pending' OR (status = 'failed' AND attempts < ? AND last_attempt_at < ?)
+              WHERE (status = 'pending' AND (send_after IS NULL OR send_after <= ?)) OR (status = 'failed' AND attempts < ? AND last_attempt_at < ?)
               ORDER BY id LIMIT " . max(1, $limit),
-            [self::MAX_ATTEMPTS, date('Y-m-d H:i:s', time() - 300)]
+            [now(), self::MAX_ATTEMPTS, date('Y-m-d H:i:s', time() - 300)]
         );
         $claimed = [];
         foreach ($rows as $row) {
@@ -255,6 +295,17 @@ final class Mailer
                 . '</td><td style="padding:8px 12px;color:#17212b;border-bottom:1px solid #eef1f4">' . e((string) $value) . '</td></tr>';
         }
         return '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:18px">' . $html . '</table>';
+    }
+
+    /** A list with column titles for page() (the lists sent to team leaders and HR). @param list<list<string|int>> $rows */
+    public static function table(array $headers, array $rows): string
+    {
+        $cell = 'padding:7px 10px;border-bottom:1px solid #eef1f4;vertical-align:top';
+        $html = '<tr>' . implode('', array_map(static fn ($h) => '<th style="' . $cell . ';color:#5f6b7a;font-weight:bold;text-align:inherit;white-space:nowrap">' . e((string) $h) . '</th>', $headers)) . '</tr>';
+        foreach ($rows as $row) {
+            $html .= '<tr>' . implode('', array_map(static fn ($v) => '<td style="' . $cell . ';color:#17212b">' . e((string) $v) . '</td>', $row)) . '</tr>';
+        }
+        return '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px">' . $html . '</table>';
     }
 
     public static function encodeHeader(string $value): string
