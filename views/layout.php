@@ -18,7 +18,8 @@ $payrollWaiting = $u && Auth::can('payroll_approve')
 $teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
-    || \App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
+    || (string) $u['employee_id'] === (string) Settings::get('ceo_id')
+    ||\App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
     || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? OR team_leader_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
     || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? OR head_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
 );

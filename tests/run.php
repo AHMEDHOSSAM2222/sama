@@ -1971,6 +1971,9 @@ test('core staff (no team) and heads of collection: HR, then the CEO; only the C
         assert_eq(['HR', 'CEO — Ceo CEO-1'], Workflow::route($lawyer));
 
         $ceoUser = $userFor($ceo);
+        DB::update('users', ['password_hash' => password_hash('ceoboss12', PASSWORD_DEFAULT)], 'id = ?', [$ceoUser['id']]);
+        [, $page] = http('GET', "$base/me", '', 'text/plain', [web_login($base, 'u' . $ceo . 'employee', 'ceoboss12')]);
+        assert_true(str_contains($page, 'href="/approvals"'), 'the CEO has Approvals in the menu, even with nothing waiting');
         $id = LeaveService::create($lawyer, $annual, '2025-11-03', '2025-11-03', 'court');
         assert_eq('pending', Workflow::act('leave', $id, $hrUser, true));
         assert_throws(fn () => Workflow::act('leave', $id, $hrUser, true), DomainException::class, 'cannot approve'); // HR can't decide for the CEO
