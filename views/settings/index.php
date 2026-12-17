@@ -57,6 +57,7 @@
             <div class="field"><label><?= e(__('Max permissions per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_per_month" value="<?= e($s['permission_max_per_month']) ?>" min="0" max="31"></div>
             <div class="field"><label><?= e(__('Max permission hours per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_hours_month" value="<?= e($s['permission_max_hours_month']) ?>" min="0" max="200" step="0.5"></div>
           </div>
+          <label class="check"><input type="checkbox" name="mission_requires_attachment" value="1"<?= $chk('mission_requires_attachment') ?>> <span><?= e(__('Missions need an attachment: the employee sends a photo of the mission with the request')) ?></span></label>
         </div></div>
 
       <div class="card"><div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprint')) ?></h2></div>

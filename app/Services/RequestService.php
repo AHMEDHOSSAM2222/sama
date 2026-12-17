@@ -74,10 +74,13 @@ final class RequestService
 
     /**
      * Whole-day missions leave the times empty; a mission with times must be on one day.
+     * $attachment is the photo / PDF of the mission; the employee's own request passes $requireAttachment (Settings → missions need an attachment).
      *
+     * @param array{tmp:string,name:string,upload?:bool}|null $attachment
      * @throws \DomainException
      */
-    public static function createMission(int $employeeId, string $start, string $end, ?string $from, ?string $to, string $destination, ?string $purpose, bool $approved = false, ?int $userId = null): int
+    public static function createMission(int $employeeId, string $start, string $end, ?string $from, ?string $to, string $destination, ?string $purpose, bool $approved = false, ?int $userId = null,
+        ?array $attachment = null, bool $requireAttachment = false): int
     {
         if (!valid_date($start) || !valid_date($end) || $end < $start) {
             throw new \DomainException(__('Please enter valid dates (end on or after start).'));
@@ -105,19 +108,28 @@ final class RequestService
         if ($overlap) {
             throw new \DomainException(__('This period overlaps another mission.'));
         }
-        $id = DB::insert('missions', [
-            'employee_id' => $employeeId,
-            'start_date' => $start,
-            'end_date' => $end,
-            'from_time' => $from !== null ? "$from:00" : null,
-            'to_time' => $to !== null ? "$to:00" : null,
-            'destination' => mb_substr(trim($destination), 0, 160),
-            'purpose' => $purpose !== null && $purpose !== '' ? mb_substr($purpose, 0, 500) : null,
-            'status' => $approved ? 'approved' : 'pending',
-            'created_by' => $userId,
-        ]);
-        $approved ? Workflow::approveDirectly('mission', $id, $employeeId, $userId) : Workflow::start('mission', $id, $employeeId);
-        return $id;
+        $file = $attachment !== null ? LeaveService::checkAttachment($attachment['tmp']) : null;
+        if ($file === null && $requireAttachment && Settings::get('mission_requires_attachment') === '1') {
+            throw new \DomainException(__('A mission needs an attachment: a photo of the mission (JPG, PNG or PDF).'));
+        }
+        return DB::tx(static function () use ($employeeId, $start, $end, $from, $to, $destination, $purpose, $approved, $userId, $attachment, $file): int {
+            $id = DB::insert('missions', [
+                'employee_id' => $employeeId,
+                'start_date' => $start,
+                'end_date' => $end,
+                'from_time' => $from !== null ? "$from:00" : null,
+                'to_time' => $to !== null ? "$to:00" : null,
+                'destination' => mb_substr(trim($destination), 0, 160),
+                'purpose' => $purpose !== null && $purpose !== '' ? mb_substr($purpose, 0, 500) : null,
+                'status' => $approved ? 'approved' : 'pending',
+                'created_by' => $userId,
+            ]);
+            if ($file !== null) {
+                LeaveService::storeAttachment('mission', $id, $employeeId, $attachment, $file);
+            }
+            $approved ? Workflow::approveDirectly('mission', $id, $employeeId, $userId) : Workflow::start('mission', $id, $employeeId);
+            return $id;
+        });
     }
 
     /** Permission usage this month (for the request form). */

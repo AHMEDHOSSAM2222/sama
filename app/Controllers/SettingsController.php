@@ -51,7 +51,7 @@ final class SettingsController
             }
         }
         foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state', 'device_auto_pull',
-                  'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr', 'payroll_finance_approval'] as $key) {
+                  'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         Settings::set('webauthn_attachment', input('webauthn_attachment') === 'any' ? 'any' : 'platform');

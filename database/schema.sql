@@ -390,6 +390,9 @@ CREATE TABLE IF NOT EXISTS missions (
   to_time     TIME NULL,
   destination VARCHAR(160) NOT NULL,
   purpose     VARCHAR(500) NULL,
+  attachment      VARCHAR(80)  NULL,                -- photo / PDF of the mission, stored in storage/mission-attachments/{employee}
+  attachment_name VARCHAR(255) NULL,
+  attachment_mime VARCHAR(60)  NULL,
   status      ENUM('pending','approved','rejected','cancelled') NOT NULL DEFAULT 'pending',
   created_by  INT UNSIGNED NULL,
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

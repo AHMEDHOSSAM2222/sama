@@ -73,6 +73,7 @@ $r->get('/permissions', [C\RequestController::class, 'permissions']);
 $r->post('/permissions', [C\RequestController::class, 'storePermission']);
 $r->get('/missions', [C\RequestController::class, 'missions']);
 $r->post('/missions', [C\RequestController::class, 'storeMission']);
+$r->get('/missions/{id}/attachment', [C\RequestController::class, 'missionAttachment']);
 $r->get('/approvals', [C\ApprovalController::class, 'index']);
 $r->post('/approvals/{type}/{id}/approve', [C\ApprovalController::class, 'approve']);
 $r->post('/approvals/{type}/{id}/reject', [C\ApprovalController::class, 'reject']);

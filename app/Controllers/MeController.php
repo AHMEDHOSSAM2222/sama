@@ -207,7 +207,8 @@ final class MeController
             RequestService::createMission(
                 (int) $user['employee_id'], (string) input('start_date'), (string) input('end_date'),
                 (string) input('from_time', ''), (string) input('to_time', ''), (string) input('destination', ''),
-                (string) input('purpose', ''), false, (int) $user['id']
+                (string) input('purpose', ''), false, (int) $user['id'],
+                uploaded_file('attachment'), requireAttachment: true
             );
             flash('success', __('Mission request sent for approval.'));
         } catch (\DomainException $e) {

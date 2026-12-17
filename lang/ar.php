@@ -1508,4 +1508,10 @@ return [
     'Absent days' => 'أيام الغياب',
     'Working days with no punch, no leave and no mission, up to today' => 'أيام شغل من غير بصمة ولا إجازة ولا مأمورية، لحد النهارده',
     'Absent days: working days in :year with no punch, no leave and no mission, up to today. Days before the first punch in the system are not counted.' => 'أيام الغياب: أيام الشغل في :year اللي من غير بصمة ولا إجازة ولا مأمورية، لحد النهارده. الأيام اللي قبل أول بصمة في السيستم مش بتتحسب.',
+    // missions with a photo; complaints are sent only by employees
+    'HR, the admin and the CEO receive complaints and private requests; they do not send them.' => 'الـ HR ومدير النظام والمدير التنفيذي بيستقبلوا الشكاوى والطلبات الخاصة، مش بيبعتوها.',
+    'A mission needs an attachment: a photo of the mission (JPG, PNG or PDF).' => 'المأمورية محتاجة مرفق: صورة المأمورية (JPG أو PNG أو PDF).',
+    'Mission photo' => 'صورة المأمورية',
+    'required — JPG, PNG or PDF' => 'مطلوبة — JPG أو PNG أو PDF',
+    'Missions need an attachment: the employee sends a photo of the mission with the request' => 'المأموريات محتاجة مرفق: الموظف يبعت صورة المأمورية مع الطلب',
 ];

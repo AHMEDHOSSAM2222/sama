@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\LeaveService;
 use App\Services\RequestService;
 use App\Services\Workflow;
 
@@ -86,13 +87,29 @@ final class RequestController
             RequestService::createMission(
                 (int) input_int('employee_id'), (string) input('start_date'), (string) input('end_date'),
                 (string) input('from_time', ''), (string) input('to_time', ''), (string) input('destination', ''),
-                (string) input('purpose', ''), (bool) input('approve'), (int) $user['id']
+                (string) input('purpose', ''), (bool) input('approve'), (int) $user['id'],
+                uploaded_file('attachment') // optional here: HR may already have the paper
             );
             flash('success', __('Mission saved.'));
         } catch (\DomainException $e) {
             flash('error', $e->getMessage());
         }
         back('/missions');
+    }
+
+    /** The photo / PDF sent with a mission. */
+    public function missionAttachment(string $id): void
+    {
+        $user = Auth::requireLogin();
+        $m = DB::one('SELECT * FROM missions WHERE id = ?', [(int) $id]);
+        if (!$m || !$m['attachment'] || !LeaveService::canViewAttachment($user, $m, 'mission')) {
+            abort(404, __('Attachment not found.'));
+        }
+        $path = (string) LeaveService::attachmentPath($m, 'mission');
+        if (!is_file($path)) {
+            abort(404, __('The file is missing from the storage folder.'));
+        }
+        send_file($path, (string) $m['attachment_mime'], (string) $m['attachment_name'], (bool) input('download'));
     }
 
     /** @return array{0:string,1:string,2:string,3:array} */

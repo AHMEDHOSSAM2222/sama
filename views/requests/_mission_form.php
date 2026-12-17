@@ -11,5 +11,8 @@
   <div class="field"><label><?= e(__('To')) ?> <span class="hint"><?= e(__('optional')) ?></span></label><input type="time" name="to_time"></div>
   <p class="hint full" style="margin:0"><?= e(__('Leave the times empty for whole-day missions. With times, the mission is one day and covers lateness / early leave in that window.')) ?></p>
   <div class="field full"><label><?= e(__('Purpose')) ?></label><textarea name="purpose" maxlength="500"></textarea></div>
+  <?php $needsFile = !$staffForm && \App\Core\Settings::get('mission_requires_attachment') === '1'; ?>
+  <div class="field full"><label><?= e(__('Mission photo')) ?> <span class="hint"><?= e($needsFile ? __('required — JPG, PNG or PDF') : __('optional — JPG, PNG or PDF')) ?></span></label>
+    <input type="file" name="attachment" accept="image/*,application/pdf" data-shrink-images<?= $needsFile ? ' required' : '' ?>></div>
   <?php if ($staffForm): ?><label class="check full"><input type="checkbox" name="approve" value="1"> <?= e(__('Approve immediately (skip the approval chain)')) ?></label><?php endif; ?>
 </div>

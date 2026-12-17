@@ -69,13 +69,13 @@ function send_file(string $path, string $mime, string $name, bool $download = fa
     exit;
 }
 
-/** Link to the photo / PDF sent with a leave request ('' when there is none). */
-function leave_attachment(array $leave): string
+/** Link to the photo / PDF sent with a leave request or a mission ('' when there is none). */
+function leave_attachment(array $leave, string $type = 'leave'): string
 {
     if (empty($leave['attachment'])) {
         return '';
     }
-    return '<a class="attach-link" href="' . e(url('/leaves/' . (int) $leave['id'] . '/attachment')) . '" target="_blank" rel="noopener">'
+    return '<a class="attach-link" href="' . e(url(($type === 'mission' ? '/missions/' : '/leaves/') . (int) $leave['id'] . '/attachment')) . '" target="_blank" rel="noopener">'
         . icon('clip') . '<span>' . e(__('Attachment')) . '</span></a>';
 }
 

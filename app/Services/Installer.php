@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 20;
+    public const SCHEMA_VERSION = 21;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -239,6 +239,11 @@ final class Installer
                     DB::update('departments', ['login_permissions' => implode(',', [...$pages, 'complaints'])], 'id = ?', [$d['id']]);
                 }
             }
+        }
+        if ($version < 21) { // a photo of each mission
+            self::addColumn('missions', 'attachment', 'VARCHAR(80) NULL AFTER purpose');
+            self::addColumn('missions', 'attachment_name', 'VARCHAR(255) NULL AFTER attachment');
+            self::addColumn('missions', 'attachment_mime', 'VARCHAR(60) NULL AFTER attachment_name');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

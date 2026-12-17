@@ -42,6 +42,7 @@ final class Settings
         // Permissions (إذن)
         'permission_max_per_month'   => '0', // 0 = no limit
         'permission_max_hours_month' => '0', // 0 = no limit
+        'mission_requires_attachment' => '1', // employees send a photo of the mission with the request
         // Email notifications
         'mail_enabled'               => '0',
         'mail_driver'                => 'smtp', // smtp | mail | log

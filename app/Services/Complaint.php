@@ -76,6 +76,9 @@ final class Complaint
      */
     public static function open(array $user, string $kind, string $subject, string $body): int
     {
+        if (self::seesAll($user)) {
+            throw new \DomainException(__('HR, the admin and the CEO receive complaints and private requests; they do not send them.'));
+        }
         if (!isset(self::KINDS[$kind])) {
             throw new \DomainException(__('Choose complaint or private request.'));
         }

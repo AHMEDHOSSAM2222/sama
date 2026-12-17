@@ -2398,6 +2398,66 @@ test('web: an employee sends sick leave with a photo; the employee, their leader
     assert_true(str_contains($inbox, "/leaves/$id/attachment"));
 });
 
+test('web: an employee sends a mission with a photo of it; without one it is refused; HR may save one without', function () use ($base, $member, $jpgFile) {
+    $multipart = static function (array $fields, ?string $file, string $name = 'mission.jpg'): array {
+        $b = '----sama' . bin2hex(random_bytes(6));
+        $body = '';
+        foreach ($fields as $k => $v) {
+            $body .= "--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n";
+        }
+        $body .= "--$b\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"" . ($file === null ? '' : $name) . "\"\r\n"
+            . 'Content-Type: ' . ($file === null ? 'application/octet-stream' : 'image/jpeg') . "\r\n\r\n" . ($file === null ? '' : file_get_contents($file)) . "\r\n--$b--\r\n";
+        return [$body, "multipart/form-data; boundary=$b"];
+    };
+    $cookie = web_login($base, 'member.web', 'member123');
+    [, $page] = http('GET', "$base/me/missions", '', 'text/plain', [$cookie]);
+    assert_true(str_contains($page, 'enctype="multipart/form-data"') && (bool) preg_match('/name="attachment"[^>]*required/', $page), 'the form asks for the photo');
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $mine = static fn (string $date) => (int) DB::val('SELECT id FROM missions WHERE employee_id = ? AND start_date = ?', [$member, $date]);
+    $fields = static fn (string $date) => ['_csrf' => $m[1], 'destination' => 'Bank HQ — Smart Village', 'start_date' => $date, 'end_date' => $date, 'purpose' => 'Audit'];
+
+    assert_eq(302, http('POST', "$base/me/missions", ...$multipart($fields('2025-11-20'), null), ...[[$cookie]])[0]);
+    assert_eq(0, $mine('2025-11-20'), 'no photo: not sent');
+    assert_true(str_contains(http('GET', "$base/me/missions", '', 'text/plain', [$cookie])[1], 'A mission needs an attachment'));
+    $text = tempnam(sys_get_temp_dir(), 't');
+    file_put_contents($text, 'not a picture');
+    http('POST', "$base/me/missions", ...$multipart($fields('2025-11-20'), $text), ...[[$cookie]]);
+    @unlink($text);
+    assert_eq(0, $mine('2025-11-20'), 'a file that is not a picture or PDF: not sent');
+    http('POST', "$base/me/missions", ...$multipart($fields('2025-11-20'), $jpgFile), ...[[$cookie]]);
+    $id = $mine('2025-11-20');
+    assert_true($id > 0, 'sent with the photo');
+    assert_eq(['pending', 'mission.jpg', 'image/jpeg'], array_values(DB::one('SELECT status, attachment_name, attachment_mime FROM missions WHERE id = ?', [$id])));
+
+    // the employee, their team leader and HR open it; another employee cannot
+    [$code, $body, $headers] = http('GET', "$base/missions/$id/attachment", '', 'text/plain', [$cookie]);
+    assert_eq([200, file_get_contents($jpgFile)], [$code, $body]);
+    assert_true((bool) preg_grep('#^Content-Type: image/jpeg#i', $headers));
+    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['8803', 'joiner123', 404]] as [$user, $pass, $expected]) {
+        assert_eq($expected, http('GET', "$base/missions/$id/attachment", '', 'text/plain', [web_login($base, $user, $pass)])[0], $user);
+    }
+    assert_true(str_contains(http('GET', "$base/approvals", '', 'text/plain', [web_login($base, 'leader.web', 'leader123')])[1], "/missions/$id/attachment"), 'the team leader sees it before approving');
+    assert_true(str_contains(http('GET', "$base/me/missions", '', 'text/plain', [$cookie])[1], "/missions/$id/attachment"), 'under My missions');
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    assert_true(str_contains(http('GET', "$base/missions", '', 'text/plain', [$hr])[1], "/missions/$id/attachment"), 'on the Missions page');
+    assert_true(str_contains(http('GET', "$base/employees/$member?tab=missions", '', 'text/plain', [$hr])[1], "/missions/$id/attachment"), 'on the employee page');
+
+    // HR can save a mission without a photo (they may have the paper already)
+    [, $page] = http('GET', "$base/missions", '', 'text/plain', [$hr]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $h);
+    assert_true(!preg_match('/name="attachment"[^>]*required/', $page), 'optional on the HR form');
+    http('POST', "$base/missions", ...$multipart(['_csrf' => $h[1], 'employee_id' => $member, 'destination' => 'Branch visit', 'start_date' => '2025-11-24', 'end_date' => '2025-11-24'], null), ...[[$hr]]);
+    assert_true($mine('2025-11-24') > 0);
+
+    // Settings → off: employees send missions without a photo
+    Settings::set('mission_requires_attachment', '0');
+    assert_true(!preg_match('/name="attachment"[^>]*required/', http('GET', "$base/me/missions", '', 'text/plain', [$cookie])[1]));
+    http('POST', "$base/me/missions", ...$multipart($fields('2025-11-26'), null), ...[[$cookie]]);
+    assert_true($mine('2025-11-26') > 0);
+    Settings::set('mission_requires_attachment', '1');
+    assert_throws(static fn () => RequestService::createMission($member, '2025-11-27', '2025-11-27', null, null, 'Somewhere', null, requireAttachment: true), \DomainException::class, 'needs an attachment');
+});
+
 test('web: light and dark look, remembered in a cookie', function () use ($base) {
     $hr = web_login($base, 'hr.full', 'hrfull123');
     [$code, $page] = http('GET', "$base/branches", '', 'text/plain', [$hr]);
@@ -3334,7 +3394,8 @@ test('web: complaints and private requests are a chat between the employee and H
     DB::update('employees', ['team_id' => $team], 'id IN (?, ?)', [$emp, $lead]);
     $u = [
         'emp' => DB::insert('users', ['username' => 'cq.emp', 'password_hash' => $pw('cqemp1234'), 'role' => 'employee', 'employee_id' => $emp]),
-        'hr' => DB::insert('users', ['username' => 'cq.hr', 'password_hash' => $pw('cqhr12345'), 'role' => 'hr']),
+        'hr' => DB::insert('users', ['username' => 'cq.hr', 'password_hash' => $pw('cqhr12345'), 'role' => 'hr',
+            'employee_id' => DB::insert('employees', ['code' => 'CQ-HR', 'first_name' => 'Hana', 'last_name' => 'Hr', 'hire_date' => '2024-01-01'])]),
         'hr2' => DB::insert('users', ['username' => 'cq.hr2', 'password_hash' => $pw('cqhr21234'), 'role' => 'hr']),
         'hrx' => DB::insert('users', ['username' => 'cq.hrx', 'password_hash' => $pw('cqhrx1234'), 'role' => 'hr', 'permissions' => 'employees,requests']),
         'admin' => DB::insert('users', ['username' => 'cq.admin', 'password_hash' => $pw('cqadmin12'), 'role' => 'admin']),
@@ -3445,10 +3506,16 @@ test('web: complaints and private requests are a chat between the employee and H
         assert_eq(404, $get('emp', "/me/complaints/$mine")[0]);
         // the CEO's own complaint opens as theirs, not as the CEO's
         assert_eq(2, $notices('ceo', 'complaint_new'), 'the CEO hears of the other one too');
-        $own = Complaint::open(DB::one('SELECT * FROM users WHERE id = ?', [$u['ceo']]), 'request', 'My own', 'Hello HR');
-        assert_eq(2, $notices('ceo', 'complaint_new'), 'but not of their own');
-        [$code, , $headers] = $get('ceo', "/complaints/$own");
-        assert_true($code === 302 && (bool) preg_grep("#^Location: /me/complaints/$own#", $headers));
+        // HR and the CEO receive complaints: they have no My complaints page and cannot send one
+        $before = (int) DB::val('SELECT COUNT(*) FROM complaints');
+        foreach (['ceo', 'hr'] as $who) {
+            assert_true(!str_contains($get($who, '/notifications')[1], 'href="/me/complaints"'), "$who: not in the menu");
+            [$code, , $headers] = $get($who, '/me/complaints');
+            assert_true($code === 302 && (bool) preg_grep('#^Location: /complaints$#', $headers), "$who: sent to Complaints and requests");
+            $post($who, '/me/complaints', ['kind' => 'request', 'subject' => 'My own', 'body' => 'Hello HR']);
+        }
+        assert_eq($before, (int) DB::val('SELECT COUNT(*) FROM complaints'), 'nothing was sent');
+        assert_throws(static fn () => Complaint::open(DB::one('SELECT * FROM users WHERE id = ?', [$u['ceo']]), 'request', 'My own', 'Hello HR'), \DomainException::class);
     } finally {
         Settings::set('ceo_id', (string) $old);
     }

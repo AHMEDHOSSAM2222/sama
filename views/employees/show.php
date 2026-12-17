@@ -201,7 +201,7 @@ if ($tab === 'access') {
     <thead><tr><th><?= e(__('Destination')) ?></th><th><?= e(__('Dates')) ?></th><th><?= e(__('Time')) ?></th><th><?= e(__('Purpose')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
     <tbody>
     <?php foreach ($missions as $r): ?>
-      <tr><td><b><?= e($r['destination']) ?></b></td>
+      <tr><td><b><?= e($r['destination']) ?></b><?= leave_attachment($r, 'mission') ?></td>
         <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? ' → ' . e(fmt_date($r['end_date'])) : '' ?></td>
         <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
         <td><?= e($r['purpose'] ?? '') ?></td>
@@ -212,7 +212,7 @@ if ($tab === 'access') {
   <?php endif; ?>
 </div>
 <dialog id="mission-dialog">
-  <form method="post" action="<?= e(url('/missions')) ?>">
+  <form method="post" action="<?= e(url('/missions')) ?>" enctype="multipart/form-data">
     <?= csrf_field() ?>
     <div class="card-header"><h2><?= e(__('New mission')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body"><?= render('requests/_mission_form', ['employees' => $self, 'selected' => $eid]) ?></div>

@@ -7,7 +7,7 @@
       <tbody>
       <?php foreach ($rows as $r): ?>
         <tr>
-          <td><b><?= e($r['destination']) ?></b><?= $r['purpose'] ? '<br><small class="muted">' . e($r['purpose']) . '</small>' : '' ?></td>
+          <td><b><?= e($r['destination']) ?></b><?= leave_attachment($r, 'mission') ?><?= $r['purpose'] ? '<br><small class="muted">' . e($r['purpose']) . '</small>' : '' ?></td>
           <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(fmt_date($r['end_date'])) : '' ?></td>
           <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
           <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
@@ -18,7 +18,7 @@
     </table></div>
     <?php endif; ?>
   </div>
-  <form class="card" method="post" action="<?= e(url('/me/missions')) ?>">
+  <form class="card" method="post" action="<?= e(url('/me/missions')) ?>" enctype="multipart/form-data">
     <?= csrf_field() ?>
     <div class="card-header"><h2><?= e(__('Request mission')) ?></h2></div>
     <div class="card-body stack" style="gap:12px">

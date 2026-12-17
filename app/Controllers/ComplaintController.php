@@ -15,6 +15,9 @@ final class ComplaintController
     public function mine(): void
     {
         $user = Auth::requireEmployee();
+        if (Complaint::seesAll($user)) { // HR, the admin and the CEO receive them: their page is Complaints and requests
+            redirect('/complaints');
+        }
         $old = $_SESSION['old'] ?? []; // what they wrote, after an error
         unset($_SESSION['old']);
         view('me/complaints', ['title' => __('My complaints and requests'), 'rows' => Complaint::forEmployee((int) $user['employee_id']), 'old' => $old]);
@@ -23,6 +26,9 @@ final class ComplaintController
     public function create(): void
     {
         $user = Auth::requireEmployee();
+        if (Complaint::seesAll($user)) {
+            redirect('/complaints');
+        }
         try {
             $id = Complaint::open($user, (string) input('kind', ''), (string) input('subject', ''), (string) input('body', ''));
         } catch (\DomainException $e) {

@@ -95,7 +95,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/me/missions', 'My missions', 'globe') ?>
         <?= $nav('/me/payslips', 'My payslips', 'money') ?>
         <?= $nav('/me/messages', 'My messages', 'mail', false, \App\Services\HrMessage::unread((int) $u['employee_id'])) ?>
-        <?= $nav('/me/complaints', 'My complaints and requests', 'chat', false, \App\Services\Complaint::unreadForEmployee((int) $u['employee_id'])) ?>
+        <?php if (!$handlesComplaints && !$isCeo): // HR, the admin and the CEO receive complaints, they don't send them ?><?= $nav('/me/complaints', 'My complaints and requests', 'chat', false, \App\Services\Complaint::unreadForEmployee((int) $u['employee_id'])) ?><?php endif; ?>
         <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
       <?php endif; ?>
     </nav>

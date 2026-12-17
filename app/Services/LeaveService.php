@@ -181,7 +181,7 @@ final class LeaveService
                 'reviewed_at'   => $status === 'approved' ? now() : null,
             ]);
             if ($file !== null) {
-                self::storeAttachment($id, $employeeId, $attachment, $file);
+                self::storeAttachment('leave', $id, $employeeId, $attachment, $file);
             }
             $status === 'approved'
                 ? Workflow::approveDirectly('leave', $id, $employeeId, $reviewer)
@@ -190,40 +190,44 @@ final class LeaveService
         });
     }
 
-    // ------------------------------------------------------------------ attachments (medical reports …)
+    // ------------------------------------------------------------------ attachments of leaves (medical reports …) and missions
 
-    public static function attachmentDir(): string
+    /** @param string $type 'leave' or 'mission' */
+    public static function attachmentDir(string $type = 'leave'): string
     {
-        return rtrim((string) (App::config('storage_path') ?: BASE_PATH . '/storage'), '/\\') . '/leave-attachments';
+        return rtrim((string) (App::config('storage_path') ?: BASE_PATH . '/storage'), '/\\') . ($type === 'mission' ? '/mission-attachments' : '/leave-attachments');
     }
 
-    public static function attachmentPath(array $leave): ?string
+    /** @param array $row a leave request or a mission */
+    public static function attachmentPath(array $row, string $type = 'leave'): ?string
     {
-        return $leave['attachment'] ? self::attachmentDir() . '/' . (int) $leave['employee_id'] . '/' . basename($leave['attachment']) : null;
+        return $row['attachment'] ? self::attachmentDir($type) . '/' . (int) $row['employee_id'] . '/' . basename($row['attachment']) : null;
     }
 
-    /** Who may open a leave's attachment: HR (the requests page), the employee, the request's approvers and the employee's managers. */
-    public static function canViewAttachment(array $user, array $leave): bool
+    /** Who may open the attachment of a leave or mission: HR (the requests page), the employee, the request's approvers and the employee's managers. */
+    public static function canViewAttachment(array $user, array $row, string $type = 'leave'): bool
     {
         $me = (int) ($user['employee_id'] ?? 0);
         return \App\Core\Auth::can('requests', $user)
-            || ($me && $me === (int) $leave['employee_id'])
-            || ($me && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND approver_id = ?", [$leave['id'], $me]))
-            || ($me && Team::isHead($me) && DB::val("SELECT 1 FROM approval_steps WHERE request_type = 'leave' AND request_id = ? AND role = 'head' AND approver_id IS NULL", [$leave['id']]))
-            || Team::canView($user, (int) $leave['employee_id']);
+            || ($me && $me === (int) $row['employee_id'])
+            || ($me && DB::val('SELECT 1 FROM approval_steps WHERE request_type = ? AND request_id = ? AND approver_id = ?', [$type, $row['id'], $me]))
+            || ($me && Team::isHead($me) && DB::val("SELECT 1 FROM approval_steps WHERE request_type = ? AND request_id = ? AND role = 'head' AND approver_id IS NULL", [$type, $row['id']]))
+            || Team::canView($user, (int) $row['employee_id']);
     }
 
     public static function deleteAttachmentsFor(int $employeeId): void
     {
-        $dir = self::attachmentDir() . '/' . $employeeId;
-        foreach (glob($dir . '/*') ?: [] as $f) {
-            @unlink($f);
+        foreach (['leave', 'mission'] as $type) {
+            $dir = self::attachmentDir($type) . '/' . $employeeId;
+            foreach (glob($dir . '/*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($dir);
         }
-        @rmdir($dir);
     }
 
     /** @return array{0:string,1:string} extension and MIME type; throws when the file is empty, too large or not a PDF / JPG / PNG */
-    private static function checkAttachment(string $tmp): array
+    public static function checkAttachment(string $tmp): array
     {
         $size = (int) @filesize($tmp);
         if ($size <= 0) {
@@ -239,10 +243,11 @@ final class LeaveService
         return [$ext, $mime];
     }
 
-    private static function storeAttachment(int $leaveId, int $employeeId, array $attachment, array $file): void
+    /** Saves the checked file of a leave request or mission (inside the transaction that made it). */
+    public static function storeAttachment(string $type, int $id, int $employeeId, array $attachment, array $file): void
     {
         [$ext, $mime] = $file;
-        $dir = self::attachmentDir() . '/' . $employeeId;
+        $dir = self::attachmentDir($type) . '/' . $employeeId;
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
             throw new \DomainException(__('Cannot save the file: the storage folder is not writable.'));
         }
@@ -252,6 +257,6 @@ final class LeaveService
             throw new \DomainException(__('Cannot save the file: the storage folder is not writable.'));
         }
         $name = mb_substr(basename(str_replace('\\', '/', (string) $attachment['name'])), 0, 255) ?: "attachment.$ext";
-        DB::update('leave_requests', ['attachment' => $stored, 'attachment_name' => $name, 'attachment_mime' => $mime], 'id = ?', [$leaveId]);
+        DB::update($type === 'mission' ? 'missions' : 'leave_requests', ['attachment' => $stored, 'attachment_name' => $name, 'attachment_mime' => $mime], 'id = ?', [$id]);
     }
 }
