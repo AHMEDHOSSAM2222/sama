@@ -191,7 +191,7 @@ $r->get('/me/payslips', [C\MeController::class, 'payslips']);
 $r->get('/me/messages', [C\MeController::class, 'messages']);
 $r->get('/me/messages/{id}', [C\MeController::class, 'message']);
 $r->get('/me/messages/{id}/attachment', [C\MeController::class, 'messageAttachment']);
-// Complaints and private requests: the employee and HR (the CEO reads them too)
+// Complaints and private requests: the employee and HR (the admin and the CEO read them too)
 $r->get('/me/complaints', [C\ComplaintController::class, 'mine']);
 $r->post('/me/complaints', [C\ComplaintController::class, 'create']);
 $r->get('/me/complaints/{id}', [C\ComplaintController::class, 'showMine']);

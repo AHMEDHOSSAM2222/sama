@@ -276,7 +276,7 @@ final class Notifier
             'complaint_new' => ['title' => ($d['kind'] ?? '') === 'request'
                     ? __('New private request from :name', [':name' => $d['name'] ?? ''])
                     : __('New complaint from :name', [':name' => $d['name'] ?? '']),
-                'body' => '“' . ($d['subject'] ?? '') . '” · ' . __('Only HR and the CEO can see it.')],
+                'body' => '“' . ($d['subject'] ?? '') . '” · ' . __('Only HR, the admin and the CEO can see it.')],
             'complaint_message' => ['title' => __(':name wrote again about “:subject”', [':name' => $d['name'] ?? '', ':subject' => $d['subject'] ?? '']),
                 'body' => __('Open it to answer.')],
             'complaint_reply' => ['title' => __('Answer to “:subject”', [':subject' => $d['subject'] ?? '']),

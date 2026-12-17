@@ -9,7 +9,7 @@ use App\Core\Settings;
 
 /**
  * Complaints and private requests: a conversation between an employee and HR. Only the employee, the HR people with
- * the Complaints page and the CEO can open one. Team leaders, managers and the system admin cannot.
+ * the Complaints page, the system admin and the CEO can open one. Team leaders and managers cannot.
  */
 final class Complaint
 {
@@ -17,10 +17,10 @@ final class Complaint
     public const MAX_SUBJECT = 150;
     public const MAX_BODY = 5000;
 
-    /** HR people who answer: logins with the Complaints page. The system admin is left out on purpose. */
+    /** Who answers: HR logins with the Complaints page, and the system admin. */
     public static function handles(?array $user): bool
     {
-        return $user !== null && $user['role'] !== 'admin' && in_array('complaints', Auth::permissions($user), true);
+        return $user !== null && in_array('complaints', Auth::permissions($user), true);
     }
 
     public static function isCeo(?array $user): bool
@@ -71,7 +71,7 @@ final class Complaint
     }
 
     /**
-     * Starts a complaint or private request and tells HR and the CEO in the bell.
+     * Starts a complaint or private request and tells HR, the admin and the CEO in the bell.
      * @throws \DomainException with a message for the employee
      */
     public static function open(array $user, string $kind, string $subject, string $body): int
@@ -166,12 +166,12 @@ final class Complaint
         return (int) DB::val('SELECT COUNT(*) FROM complaints WHERE employee_id = ? AND employee_unread = 1', [$employeeId]);
     }
 
-    /** @return list<int> logins of the HR people who answer complaints (and the CEO's), never the employee's own */
+    /** @return list<int> logins of the HR people and admins who answer complaints (and the CEO's), never the employee's own */
     private static function staff(int $employeeId, bool $withCeo): array
     {
         $ids = [];
-        $rows = DB::all("SELECT * FROM users WHERE active = 1 AND role <> 'admin' AND (employee_id IS NULL OR employee_id <> ?)
-                          AND ((role = 'hr' AND permissions IS NULL) OR permissions LIKE '%complaints%' OR employee_id = ?)",
+        $rows = DB::all("SELECT * FROM users WHERE active = 1 AND (employee_id IS NULL OR employee_id <> ?)
+                          AND (role = 'admin' OR (role = 'hr' AND permissions IS NULL) OR permissions LIKE '%complaints%' OR employee_id = ?)",
             [$employeeId, (int) Settings::get('ceo_id')]);
         foreach ($rows as $u) {
             if (self::handles($u) || ($withCeo && self::isCeo($u))) {

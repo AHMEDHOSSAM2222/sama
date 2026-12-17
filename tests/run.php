@@ -3323,7 +3323,7 @@ test('web: a login made with only a password is named after the fingerprint numb
     assert_eq($before, (int) DB::val('SELECT COUNT(*) FROM users'));
 });
 
-test('web: complaints and private requests are a chat between the employee and HR that only the CEO can also read', function () use ($base) {
+test('web: complaints and private requests are a chat between the employee and HR that only the admin and the CEO can also read', function () use ($base) {
     $old = Settings::get('ceo_id');
     $pw = static fn (string $p) => password_hash($p, PASSWORD_DEFAULT);
     $emp = DB::insert('employees', ['code' => 'CQ-EMP', 'first_name' => 'Cara', 'last_name' => 'Quill', 'hire_date' => '2024-01-01']);
@@ -3359,31 +3359,31 @@ test('web: complaints and private requests are a chat between the employee and H
 
         // the employee writes a private request
         [$code, $page] = $get('emp', '/me/complaints');
-        assert_true($code === 200 && str_contains($page, 'name="subject"') && str_contains($page, 'Only HR and the CEO'), 'the form, and who reads it');
+        assert_true($code === 200 && str_contains($page, 'name="subject"') && str_contains($page, 'Only HR, the admin and the CEO'), 'the form, and who reads it');
         assert_true(str_contains($get('emp', '/notifications')[1], 'href="/me/complaints"'), 'in the menu');
         [$code, , $headers] = $post('emp', '/me/complaints', ['kind' => 'request', 'subject' => 'Change of shift', 'body' => "My mother is ill.\nCan I start at 10?"]);
         $id = (int) DB::val("SELECT id FROM complaints WHERE employee_id = ? AND subject = 'Change of shift'", [$emp]);
         assert_true($code === 302 && $id > 0 && (bool) preg_grep("#^Location: /me/complaints/$id#", $headers), 'sent, and they see the chat');
         assert_eq(['request', 'open', 1, 0], array_values(DB::one('SELECT kind, status, hr_unread, employee_unread FROM complaints WHERE id = ?', [$id])));
-        assert_eq([1, 1, 1], [$notices('hr', 'complaint_new'), $notices('ceo', 'complaint_new'), (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'complaint_new'", [$u['hr2']])], 'HR and the CEO hear of it');
-        assert_eq([0, 0, 0, 0, 0], [$notices('hrx', 'complaint_new'), $notices('admin', 'complaint_new'), $notices('lead', 'complaint_new'), $notices('other', 'complaint_new'), $notices('emp', 'complaint_new')], 'nobody else does');
+        assert_eq([1, 1, 1, 1], [$notices('hr', 'complaint_new'), $notices('ceo', 'complaint_new'), $notices('admin', 'complaint_new'), (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'complaint_new'", [$u['hr2']])], 'HR, the admin and the CEO hear of it');
+        assert_eq([0, 0, 0, 0], [$notices('hrx', 'complaint_new'), $notices('lead', 'complaint_new'), $notices('other', 'complaint_new'), $notices('emp', 'complaint_new')], 'nobody else does');
         $post('emp', '/me/complaints', ['kind' => 'complaint', 'subject' => '   ', 'body' => 'x']);
         $post('emp', '/me/complaints', ['kind' => 'gossip', 'subject' => 'Bad kind', 'body' => 'x']);
         assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM complaints WHERE employee_id = ?', [$emp]), 'no subject or a wrong kind: nothing is sent');
         assert_throws(static fn () => Complaint::open(DB::one('SELECT * FROM users WHERE id = ?', [$u['emp']]), 'complaint', 'Too long', str_repeat('a', Complaint::MAX_BODY + 1)), \DomainException::class);
 
         // who can read it
-        foreach (['admin', 'hrx', 'lead', 'other', 'emp'] as $who) {
+        foreach (['hrx', 'lead', 'other', 'emp'] as $who) {
             assert_eq(403, $get($who, '/complaints')[0], "$who: not the HR list");
             assert_eq(403, $get($who, "/complaints/$id")[0], "$who: not through HR");
         }
-        foreach (['admin', 'hrx', 'lead', 'other'] as $who) {
+        foreach (['hrx', 'lead', 'other'] as $who) {
             [$code, $page] = $get($who, "/me/complaints/$id");
             assert_true(in_array($code, [403, 404], true) && !str_contains($page, 'My mother is ill'), "$who: not as the employee");
             assert_true(!str_contains($get($who, '/notifications')[1], 'href="/complaints"'), "$who: no menu link");
         }
         assert_true(in_array($post('other', "/me/complaints/$id", ['body' => 'Sneaky'])[0], [403, 404], true));
-        assert_true(in_array($post('admin', "/complaints/$id", ['body' => 'Sneaky'])[0], [403, 404], true));
+        assert_true(in_array($post('lead', "/complaints/$id", ['body' => 'Sneaky'])[0], [403, 404], true));
         assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM complaint_messages WHERE complaint_id = ?', [$id]), 'they cannot write to it');
 
         // the CEO reads it first: it stays new for HR
@@ -3430,6 +3430,15 @@ test('web: complaints and private requests are a chat between the employee and H
         $post('hr', "/complaints/$id/reopen", []);
         assert_eq('open', DB::val('SELECT status FROM complaints WHERE id = ?', [$id]));
         assert_eq(4, (int) DB::val('SELECT COUNT(*) FROM complaint_messages WHERE complaint_id = ?', [$id]), 'the employee, HR, the CEO, the employee again');
+        // the system admin sees them all and can answer like HR
+        [$code, $page] = $get('admin', '/complaints');
+        assert_true($code === 200 && str_contains($main($page), 'Change of shift'), 'the admin sees the list');
+        assert_true(str_contains($page, 'href="/complaints"'), 'and the menu link');
+        [$code, $page] = $get('admin', "/complaints/$id");
+        assert_true($code === 200 && str_contains($page, 'My mother is ill.') && str_contains($page, 'Thank you. One more thing.'));
+        assert_eq(302, $post('admin', "/complaints/$id", ['body' => 'Noted by the admin.'])[0]);
+        assert_eq(['hr', $u['hr'], 5], [DB::val('SELECT side FROM complaint_messages WHERE complaint_id = ? ORDER BY id DESC LIMIT 1', [$id]), (int) DB::val('SELECT handler_id FROM complaints WHERE id = ?', [$id]), (int) DB::val('SELECT COUNT(*) FROM complaint_messages WHERE complaint_id = ?', [$id])], 'HR still handles it');
+        assert_true(str_contains($get('emp', "/me/complaints/$id")[1], 'Noted by the admin.'), 'the employee reads it');
         // the employee only ever sees their own
         $mine = Complaint::open(DB::one('SELECT * FROM users WHERE id = ?', [$u['other']]), 'complaint', 'Noise', 'The office is loud.');
         assert_true(!str_contains($get('emp', '/me/complaints')[1], 'Noise'));

@@ -42,5 +42,5 @@ $who = static function (array $m) use ($side): string {
 </div>
 <p class="hint">
   <?php if ($c['status'] === 'closed'): ?><?= e($staff ? __('Closed. The employee can write again to reopen it.') : __('HR closed this. Writing again reopens it.')) ?> <?php endif; ?>
-  <?= e(__('Only the employee, HR and the CEO can read this conversation.')) ?>
+  <?= e(__('Only the employee, HR, the admin and the CEO can read this conversation.')) ?>
 </p>

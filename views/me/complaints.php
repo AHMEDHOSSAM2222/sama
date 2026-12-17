@@ -25,7 +25,7 @@
       <div class="field"><label><?= e(__('Subject')) ?></label><input type="text" name="subject" maxlength="<?= Complaint::MAX_SUBJECT ?>" value="<?= e($old['subject'] ?? '') ?>" required></div>
       <div class="field"><label><?= e(__('Message')) ?></label><textarea name="body" rows="6" maxlength="<?= Complaint::MAX_BODY ?>" required><?= e($old['body'] ?? '') ?></textarea></div>
       <button class="btn btn-primary"><?= e(__('Send')) ?></button>
-      <p class="hint" style="margin:0"><?= e(__('Only HR and the CEO can read it. Your team leader and manager cannot.')) ?></p>
+      <p class="hint" style="margin:0"><?= e(__('Only HR, the admin and the CEO can read it. Your team leader and manager cannot.')) ?></p>
     </div>
   </form>
 </div>

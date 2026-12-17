@@ -7,7 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\Complaint;
 
-/** Complaints and private requests: the employee's side (My complaints and requests) and the side of HR and the CEO. */
+/** Complaints and private requests: the employee's side (My complaints and requests) and the side of HR, the admin and the CEO. */
 final class ComplaintController
 {
     // ------------------------------------------------------------------ the employee
@@ -30,7 +30,7 @@ final class ComplaintController
             $_SESSION['old'] = ['kind' => (string) input('kind', ''), 'subject' => (string) input('subject', ''), 'body' => (string) input('body', '')];
             redirect('/me/complaints');
         }
-        flash('success', __('Sent to HR. Only HR and the CEO can read it; their answer comes here and in the bell.'));
+        flash('success', __('Sent to HR. Only HR, the admin and the CEO can read it; their answer comes here and in the bell.'));
         redirect('/me/complaints/' . $id);
     }
 
@@ -112,7 +112,7 @@ final class ComplaintController
     {
         $user = Auth::requireLogin();
         if (!Complaint::seesAll($user)) {
-            abort(403, __('Only HR and the CEO can open complaints and private requests.'));
+            abort(403, __('Only HR, the admin and the CEO can open complaints and private requests.'));
         }
         return $user;
     }
