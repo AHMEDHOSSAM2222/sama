@@ -13,6 +13,7 @@ use App\Services\LeaveService;
 use App\Services\LoginRole;
 use App\Services\RequestService;
 use App\Services\Team;
+use App\Services\Username;
 use App\Services\Workflow;
 
 final class EmployeeController
@@ -167,7 +168,7 @@ final class EmployeeController
     {
         Auth::requirePermission('employees');
         [$data, $errors] = $this->validate(null);
-        $login = $this->loginInput($errors, null, false, $fromDept);
+        $login = $this->loginInput($errors, null, false, $fromDept, ['device_pin' => $data['device_pin'] ?? null]);
         if ($errors) {
             $this->form($_POST, $errors);
         }
@@ -177,6 +178,9 @@ final class EmployeeController
                 DB::update('employees', ['device_pin' => DeviceService::freePin($id)], 'id = ?', [$id]);
             }
             if ($login) {
+                if ($login['username'] === '') {   // named after their fingerprint number, which they have only now
+                    $login['username'] = Username::forEmployee(DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$id]));
+                }
                 DB::insert('users', $login + ['employee_id' => $id]);
             }
             return $id;
@@ -210,6 +214,7 @@ final class EmployeeController
             'summary'  => $att ? AttendanceEngine::summarize($att['days']) : null,
             'shift'    => $att['employee']['shift'] ?? null,
             'balances' => LeaveService::balances($eid, (int) date('Y')),
+            'absent'   => LeaveService::absences([$eid], (int) date('Y'))[$eid],
             'counts'   => [
                 'leaves' => (int) DB::val("SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$eid]),
                 'permissions' => (int) DB::val("SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND status = 'pending'", [$eid]),
@@ -532,10 +537,13 @@ final class EmployeeController
         $emp = $this->find((int) $id);
         $user = DB::one('SELECT * FROM users WHERE employee_id = ?', [$emp['id']]);
         $errors = [];
-        $login = $this->loginInput($errors, $user, true, $fromDept);
+        $login = $this->loginInput($errors, $user, true, $fromDept, $emp);
         if ($errors) {
             flash('error', implode(' ', $errors));
             redirect('/employees/' . $id, ['tab' => 'access']);
+        }
+        if ($login['username'] === '') {
+            $login['username'] = Username::forEmployee($emp);   // their fingerprint number
         }
         if ($user) {
             $login['active'] = input('active') ? 1 : 0;
@@ -750,19 +758,23 @@ final class EmployeeController
     /**
      * Username, password and role from a login form. $fromDept comes back true when the login should take the role and
      * pages of the employee's department: always for a login someone other than the admin makes, and when the admin
-     * picks "From the department". Returns user row data, or null when no login was asked for.
+     * picks "From the department". Returns user row data, or null when no login was asked for. A new login left without
+     * a username comes back with username '' and is named after the employee's fingerprint number (Username::forEmployee).
      */
-    private function loginInput(array &$errors, ?array $existing, bool $required = false, ?bool &$fromDept = null): ?array
+    private function loginInput(array &$errors, ?array $existing, bool $required = false, ?bool &$fromDept = null, ?array $employee = null): ?array
     {
         $fromDept = false;
-        $username = (string) input('username', '');
+        $username = trim((string) input('username', ''));
         $password = (string) ($_POST['password'] ?? '');
-        if ($username === '' && !$required) {
+        if ($username === '' && $password === '' && !$required) {
             return null;
         }
-        if (!preg_match('/^[A-Za-z0-9_.\-@]{3,60}$/', $username)) {
+        if ($username === '' && $existing) {
+            $username = (string) $existing['username'];
+        }
+        if ($username !== '' && !Username::valid($username, $employee)) {
             $errors['username'] = __('Username must be 3–60 characters (letters, numbers, . _ - @).');
-        } elseif (DB::val('SELECT id FROM users WHERE username = ? AND id <> ?', [$username, $existing['id'] ?? 0])) {
+        } elseif ($username !== '' && Username::taken($username, (int) ($existing['id'] ?? 0))) {
             $errors['username'] = __('This username is taken.');
         }
         if (($existing === null || $password !== '') && strlen($password) < 8) {

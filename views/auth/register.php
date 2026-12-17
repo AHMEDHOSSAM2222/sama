@@ -17,10 +17,7 @@
       <label for="national_id"><?= e(__('National ID')) ?></label>
       <input type="text" id="national_id" name="national_id" inputmode="numeric" maxlength="40" autocomplete="off" required>
     </div>
-    <div class="field">
-      <label for="username"><?= e(__('Username')) ?> <span class="hint"><?= e(__('English letters and numbers')) ?></span></label>
-      <input type="text" id="username" name="username" value="<?= e(old('username')) ?>" pattern="[A-Za-z0-9_.\-@]{3,60}" autocomplete="username" dir="ltr" required>
-    </div>
+    <p class="hint" style="margin:0 0 12px"><?= e(__('Your username will be your fingerprint number, the number you have on the attendance terminal.')) ?></p>
     <div class="field">
       <label for="password"><?= e(__('Password')) ?> <span class="hint"><?= e(__('at least 8 characters')) ?></span></label>
       <input type="password" id="password" name="password" minlength="8" autocomplete="new-password" required>

@@ -24,6 +24,9 @@ $isApprover = $u && $u['employee_id'] && (
     || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? OR head_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
 );
 $showApprovals = $can('requests') || ($u && $u['employee_id'] && ($isApprover || $approvalCount));
+$handlesComplaints = \App\Services\Complaint::handles($u);
+$isCeo = \App\Services\Complaint::isCeo($u);
+$complaintsNew = $handlesComplaints || $isCeo ? \App\Services\Complaint::unreadForHr() : 0;
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
 <!doctype html>
@@ -57,11 +60,14 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>
       <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
       <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>
-      <?php if ($can('requests')): ?>
+      <?php if ($can('requests') || $handlesComplaints): ?>
         <div class="nav-section"><?= e(__('Requests')) ?></div>
-        <?= $nav('/leaves', 'Leaves', 'leave') ?>
-        <?= $nav('/permissions', 'Permissions', 'clock') ?>
-        <?= $nav('/missions', 'Missions', 'globe') ?>
+        <?php if ($can('requests')): ?>
+          <?= $nav('/leaves', 'Leaves', 'leave') ?>
+          <?= $nav('/permissions', 'Permissions', 'clock') ?>
+          <?= $nav('/missions', 'Missions', 'globe') ?>
+        <?php endif; ?>
+        <?php if ($handlesComplaints): ?><?= $nav('/complaints', 'Complaints and requests', 'chat', false, $complaintsNew) ?><?php endif; ?>
       <?php endif; ?>
       <?php if ($can('organization', 'settings') || Auth::isAdmin()): ?>
         <div class="nav-section"><?= e(__('Organization')) ?></div>
@@ -82,12 +88,14 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
         <?php if ($teamSize): ?><?= $nav('/team', 'My team', 'users') ?><?php endif; ?>
         <?php if (!$staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
+        <?php if ($isCeo && !$handlesComplaints): ?><?= $nav('/complaints', 'Complaints and requests', 'chat', false, $complaintsNew) ?><?php endif; ?>
         <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
         <?= $nav('/me/leaves', 'My leaves', 'leave') ?>
         <?= $nav('/me/permissions', 'My permissions', 'clock') ?>
         <?= $nav('/me/missions', 'My missions', 'globe') ?>
         <?= $nav('/me/payslips', 'My payslips', 'money') ?>
         <?= $nav('/me/messages', 'My messages', 'mail', false, \App\Services\HrMessage::unread((int) $u['employee_id'])) ?>
+        <?= $nav('/me/complaints', 'My complaints and requests', 'chat', false, \App\Services\Complaint::unreadForEmployee((int) $u['employee_id'])) ?>
         <?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?>
       <?php endif; ?>
     </nav>

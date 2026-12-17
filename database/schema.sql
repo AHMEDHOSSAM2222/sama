@@ -502,3 +502,37 @@ CREATE TABLE IF NOT EXISTS hr_message_recipients (
   CONSTRAINT fk_mr_message  FOREIGN KEY (message_id)  REFERENCES hr_messages(id) ON DELETE CASCADE,
   CONSTRAINT fk_mr_employee FOREIGN KEY (employee_id) REFERENCES employees(id)   ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Complaints and private requests: a conversation between an employee and HR. Only the employee, the HR people with
+-- the Complaints page and the CEO open them (not team leaders, managers or the system admin).
+CREATE TABLE IF NOT EXISTS complaints (
+  id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  employee_id     INT UNSIGNED NOT NULL,
+  kind            ENUM('complaint','request') NOT NULL DEFAULT 'complaint',
+  subject         VARCHAR(150) NOT NULL,
+  status          ENUM('open','closed') NOT NULL DEFAULT 'open',
+  handler_id      INT UNSIGNED NULL,                   -- the HR person who answered first
+  employee_unread TINYINT(1) NOT NULL DEFAULT 0,       -- HR or the CEO wrote since the employee last looked
+  hr_unread       TINYINT(1) NOT NULL DEFAULT 1,       -- the employee wrote since HR last looked
+  last_message_at DATETIME NOT NULL,
+  closed_at       DATETIME NULL,
+  closed_by       INT UNSIGNED NULL,
+  created_at      DATETIME NOT NULL,
+  KEY ix_complaint_employee (employee_id, last_message_at),
+  KEY ix_complaint_status (status, last_message_at),
+  CONSTRAINT fk_complaint_employee  FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_complaint_handler   FOREIGN KEY (handler_id)  REFERENCES users(id)     ON DELETE SET NULL,
+  CONSTRAINT fk_complaint_closed_by FOREIGN KEY (closed_by)   REFERENCES users(id)     ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS complaint_messages (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  complaint_id INT UNSIGNED NOT NULL,
+  user_id      INT UNSIGNED NULL,
+  side         ENUM('employee','hr','ceo') NOT NULL,
+  body         TEXT NOT NULL,
+  created_at   DATETIME NOT NULL,
+  KEY ix_cm_complaint (complaint_id, id),
+  CONSTRAINT fk_cm_complaint FOREIGN KEY (complaint_id) REFERENCES complaints(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cm_user      FOREIGN KEY (user_id)      REFERENCES users(id)      ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

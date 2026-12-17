@@ -44,6 +44,34 @@ final class LeaveService
     }
 
     /**
+     * Days each employee was absent in the year up to today: working days with no punch, no leave and no mission,
+     * as the attendance reports count them. Days before the first punch in the system are not counted: nobody
+     * punched then because the system was not in use yet. @return array<int, int> employee id => days
+     */
+    public static function absences(array $employeeIds, int $year): array
+    {
+        $out = array_fill_keys(array_map('intval', $employeeIds), 0);
+        $first = (string) DB::val('SELECT MIN(punch_time) FROM attendance_logs');
+        if ($first === '') {
+            return $out;
+        }
+        $from = max("$year-01-01", substr($first, 0, 10));
+        $to = min(today(), "$year-12-31");
+        if (!$out || $to < $from) {
+            return $out;
+        }
+        foreach (AttendanceEngine::computeChunked($from, $to, ['employee_ids' => array_keys($out)], 100) as $row) {
+            $id = (int) $row['employee']['id'];
+            foreach ($row['days'] as $d) {
+                if ($d['status'] === 'absent' && isset($out[$id])) {
+                    $out[$id]++;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Balances of many employees with two queries in all (the balances page lists everyone).
      * @param array<int, ?string> $hireDates employee id => hire date
      * @return array<int, list<array>> employee id => what balances() returns

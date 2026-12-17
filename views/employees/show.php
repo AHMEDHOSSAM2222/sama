@@ -115,7 +115,7 @@ if ($tab === 'access') {
   </div>
   <div class="card">
     <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2><a class="btn btn-sm" href="<?= e($tabUrl('leaves')) ?>"><?= e(__('Leaves')) ?></a></div>
-    <?= render('employees/_balances', ['balances' => $balances]) ?>
+    <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent]) ?>
   </div>
 </div>
 
@@ -145,7 +145,7 @@ if ($tab === 'access') {
   </div>
   <div class="card">
     <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
-    <?= render('employees/_balances', ['balances' => $balances]) ?>
+    <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent]) ?>
   </div>
 </div>
 <dialog id="leave-dialog">
@@ -317,7 +317,7 @@ if ($tab === 'access') {
     <div class="card-header"><h2><?= icon('user') ?> <?= e(__('Login account')) ?></h2></div>
     <form class="card-body stack" method="post" action="<?= e(url('/employees/' . $eid . '/account')) ?>" style="gap:10px">
       <?= csrf_field() ?>
-      <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= e($user['username'] ?? '') ?>" autocomplete="off" required></div>
+      <div class="field"><label><?= e(__('Username')) ?><?php if (!$user): ?> <span class="hint"><?= e(__('their fingerprint number')) ?></span><?php endif; ?></label><input type="text" name="username" value="<?= e($user['username'] ?? \App\Services\Username::forEmployee($emp)) ?>" autocomplete="off" dir="ltr"<?= $user ? ' required' : '' ?>></div>
       <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
       <?php if (Auth::isAdmin()): ?>
       <div class="field"><label><?= e(__('Role')) ?></label>

@@ -242,17 +242,22 @@ final class SettingsController
     public function saveUser(?string $id = null): void
     {
         $me = Auth::requireRole('admin');
-        $username = (string) input('username', '');
+        $username = trim((string) input('username', ''));
         $password = (string) ($_POST['password'] ?? '');
         $role = (string) input('role', 'employee');
         $existing = $id ? DB::one('SELECT * FROM users WHERE id = ?', [(int) $id]) : null;
         if ($id && !$existing) {
             abort(404);
         }
+        $empId = $existing ? (int) $existing['employee_id'] : (int) input_int('employee_id');
+        $emp = $empId ? DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$empId]) : null;
+        if ($username === '' && !$existing && $emp) {
+            $username = \App\Services\Username::forEmployee($emp);   // their fingerprint number
+        }
         $error = null;
-        if (!preg_match('/^[A-Za-z0-9_.\-@]{3,60}$/', $username)) {
+        if (!\App\Services\Username::valid($username, $emp)) {
             $error = __('Username must be 3–60 characters (letters, numbers, . _ - @).');
-        } elseif (DB::val('SELECT id FROM users WHERE username = ? AND id <> ?', [$username, $existing['id'] ?? 0])) {
+        } elseif (\App\Services\Username::taken($username, (int) ($existing['id'] ?? 0))) {
             $error = __('This username is taken.');
         } elseif ((!$existing || $password !== '') && strlen($password) < 8) {
             $error = __('Password must be at least 8 characters.');

@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 19;
+    public const SCHEMA_VERSION = 20;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -224,6 +224,20 @@ final class Installer
             if ($day !== '') { // lateness and absence now each have their own time, so each remembers its last day
                 Settings::set('mail_day_late', $day);
                 Settings::set('mail_day_absent', $day);
+            }
+        }
+        if ($version < 20) { // complaints and private requests (tables from createSchema): HR who handle requests answer them
+            foreach (DB::all("SELECT id, permissions FROM users WHERE role = 'hr' AND permissions IS NOT NULL") as $u) {
+                $pages = explode(',', (string) $u['permissions']);
+                if (in_array('requests', $pages, true) && !in_array('complaints', $pages, true)) {
+                    DB::update('users', ['permissions' => implode(',', [...$pages, 'complaints'])], 'id = ?', [$u['id']]);
+                }
+            }
+            foreach (DB::all("SELECT id, login_permissions FROM departments WHERE login_role = 'hr' AND login_permissions IS NOT NULL") as $d) {
+                $pages = explode(',', (string) $d['login_permissions']);
+                if (in_array('requests', $pages, true) && !in_array('complaints', $pages, true)) {
+                    DB::update('departments', ['login_permissions' => implode(',', [...$pages, 'complaints'])], 'id = ?', [$d['id']]);
+                }
             }
         }
 

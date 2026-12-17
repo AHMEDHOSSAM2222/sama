@@ -183,7 +183,8 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .badge-late, .badge-pending, .badge-draft, .badge-sent { background: var(--warn-soft); color: var(--warn); }
 .badge-absent, .badge-rejected, .badge-failed, .badge-offline { background: var(--danger-soft); color: var(--danger); }
 .badge-leave, .badge-holiday, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
-.badge-neutral, .badge-left { background: var(--neutral-soft); color: var(--muted); }
+.badge-neutral, .badge-left, .badge-closed { background: var(--neutral-soft); color: var(--muted); }
+.badge-open { background: var(--info-soft); color: var(--info); }
 .badge-submitted { background: var(--info-soft); color: var(--info); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
 
@@ -574,3 +575,20 @@ select[multiple] { min-height: 180px; }
 .held-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
 .held-group details { margin-top: 10px; }
 .held-group summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+/* Complaints and private requests: the conversation */
+.chat { display: flex; flex-direction: column; gap: 12px; background: var(--surface-2); }
+.chat-msg { max-width: min(78%, 620px); padding: 10px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); align-self: flex-start; }
+.chat-msg.mine { align-self: flex-end; background: var(--primary-soft); border-color: transparent; }
+.chat-msg.chat-ceo:not(.mine) { background: var(--info-soft); border-color: transparent; }
+.chat-who { font-size: 13px; margin-bottom: 4px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.chat-text { line-height: 1.7; overflow-wrap: anywhere; }
+.chat-form { display: flex; gap: 10px; align-items: flex-end; }
+.chat-form textarea { flex: 1; min-height: 64px; }
+.row-new td { background: var(--primary-soft); }
+@media (max-width: 640px) {
+  .chat-msg { max-width: 92%; }
+  .chat-form { flex-direction: column; align-items: stretch; }
+}
+
+.text-danger { color: var(--danger); }

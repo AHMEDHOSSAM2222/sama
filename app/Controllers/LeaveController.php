@@ -108,9 +108,10 @@ final class LeaveController
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         [$employees, $pager] = paginate(DB::all("SELECT id, code, first_name, last_name, hire_date FROM employees WHERE status = 'active' ORDER BY first_name, last_name"));
         $balances = LeaveService::balancesFor(array_column($employees, 'hire_date', 'id'), $year);
+        $absent = LeaveService::absences(array_column($employees, 'id'), $year);
         $rows = [];
         foreach ($employees as $e) {
-            $rows[] = ['employee' => $e, 'balances' => $balances[(int) $e['id']]];
+            $rows[] = ['employee' => $e, 'balances' => $balances[(int) $e['id']], 'absent' => $absent[(int) $e['id']] ?? 0];
         }
         view('leaves/balances', ['title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows, 'pager' => $pager]);
     }

@@ -89,18 +89,18 @@ final class AuthController
         $result = Registration::register(
             (string) input('employee_code', ''),
             (string) input('national_id', ''),
-            (string) input('username', ''),
             (string) ($_POST['password'] ?? ''),
             (string) ($_POST['confirm_password'] ?? ''),
         );
         if (!$result['ok']) {
             flash('error', $result['error']);
-            $_SESSION['old'] = ['employee_code' => (string) input('employee_code', ''), 'username' => (string) input('username', '')];
+            $_SESSION['old'] = ['employee_code' => (string) input('employee_code', '')];
             redirect('/register');
         }
         unset($_SESSION['old']);
         Auth::login($result['user_id']);
-        flash('success', __('Welcome, :name! Your account is ready.', [':name' => $result['employee']['first_name']]));
+        flash('success', __('Welcome, :name! Your account is ready.', [':name' => $result['employee']['first_name']]) . ' '
+            . __('Your username is :username (your fingerprint number): sign in with it and your password next time.', [':username' => $result['username']]));
         redirect('/me');
     }
 

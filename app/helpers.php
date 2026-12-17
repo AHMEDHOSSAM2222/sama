@@ -532,7 +532,7 @@ function status_badge(string $status): string
         'weekend' => 'Weekend', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
         'not_hired' => '—', 'mission' => 'Mission', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
         'draft' => 'Draft', 'submitted' => 'Waiting for Finance', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive', 'left' => 'Left',
-        'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed',
+        'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed', 'open' => 'Ongoing', 'closed' => 'Closed',
     ];
     $label = $labels[$status] ?? ucfirst($status);
     return '<span class="badge badge-' . e($status) . '">' . e(__($label)) . '</span>';
@@ -646,6 +646,7 @@ function icon(string $name): string
         'sun'         => '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
         'bell'        => '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
         'mail'        => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+        'chat'        => '<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/>',
     ];
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         . ($paths[$name] ?? '') . '</svg>';

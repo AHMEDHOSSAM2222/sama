@@ -16,6 +16,7 @@ final class Auth
         'employees'       => ['Employees', 'add and edit employees, their documents, logins and fingerprints'],
         'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches'],
         'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
+        'complaints'      => ['Complaints and private requests', 'read and answer employees\' complaints and private requests (the CEO reads them too)'],
         'payroll'         => ['Payroll', 'prepare the monthly payroll and send it to Finance'],
         'payroll_approve' => ['Approve payroll', 'Finance: approve the payroll or return it to HR'],
         'messages'        => ['Messages to employees', 'write messages and emails to employees, a team, a department or everyone'],
@@ -27,7 +28,7 @@ final class Auth
 
     /** What each role gets until the admin chooses this user's pages. */
     public const ROLE_DEFAULTS = [
-        'hr'       => ['employees', 'attendance', 'requests', 'payroll', 'messages', 'devices', 'import', 'organization', 'settings'],
+        'hr'       => ['employees', 'attendance', 'requests', 'complaints', 'payroll', 'messages', 'devices', 'import', 'organization', 'settings'],
         'finance'  => ['payroll_approve'],
         'employee' => [],
     ];

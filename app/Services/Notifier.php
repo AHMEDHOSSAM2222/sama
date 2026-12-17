@@ -97,6 +97,16 @@ final class Notifier
         }
     }
 
+    /** Puts a notification in these users' bells. Who has not opened the last one about the same page gets no second. */
+    public static function users(array $userIds, string $kind, array $data, string $url): void
+    {
+        foreach (array_values(array_unique(array_map('intval', $userIds))) as $id) {
+            if ($id > 0 && !DB::val('SELECT 1 FROM notifications WHERE user_id = ? AND url = ? AND read_at IS NULL LIMIT 1', [$id, $url])) {
+                self::notify($id, $kind, null, null, $data, $url);
+            }
+        }
+    }
+
     /**
      * A team's hours changed for a date or a few dates (special day): its people are told in the bell and,
      * when email is on, by email. $data: team, from, to, off, hours ("10:00–16:00" or null), note.
@@ -263,6 +273,16 @@ final class Notifier
         $other = match ($n['kind']) {
             'emails_held' => ['title' => __('Emails wait for your approval: :type', [':type' => __(EmailTypes::TYPES[$d['type'] ?? ''][0] ?? '')]),
                 'body' => __('Open Settings → Emails to send them or not.')],
+            'complaint_new' => ['title' => ($d['kind'] ?? '') === 'request'
+                    ? __('New private request from :name', [':name' => $d['name'] ?? ''])
+                    : __('New complaint from :name', [':name' => $d['name'] ?? '']),
+                'body' => '“' . ($d['subject'] ?? '') . '” · ' . __('Only HR and the CEO can see it.')],
+            'complaint_message' => ['title' => __(':name wrote again about “:subject”', [':name' => $d['name'] ?? '', ':subject' => $d['subject'] ?? '']),
+                'body' => __('Open it to answer.')],
+            'complaint_reply' => ['title' => __('Answer to “:subject”', [':subject' => $d['subject'] ?? '']),
+                'body' => ($d['side'] ?? '') === 'ceo' ? __('The CEO wrote to you.') : __('HR wrote to you.')],
+            'complaint_closed' => ['title' => __('“:subject” was closed', [':subject' => $d['subject'] ?? '']),
+                'body' => __('Write again if you need more.')],
             'hr_message' => ['title' => __('Message from HR: :subject', [':subject' => $d['subject'] ?? '']),
                 'body' => __('From :name', [':name' => $d['by'] ?? 'HR']) . (!empty($d['attachment']) ? ' · ' . __('with an attachment') : '')],
             'team_day' => !empty($d['off'])

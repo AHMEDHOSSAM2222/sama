@@ -10,4 +10,5 @@
       <td class="right num"><b><?= $b['remaining'] === null ? '∞' : e((float) $b['remaining']) ?></b></td></tr>
   <?php endforeach; ?>
   </tbody>
+  <tfoot><tr><td><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></td><td colspan="4" class="right num"><b><?= (int) $absent ?></b></td></tr></tfoot>
 </table></div>

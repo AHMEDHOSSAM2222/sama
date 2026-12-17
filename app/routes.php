@@ -191,6 +191,16 @@ $r->get('/me/payslips', [C\MeController::class, 'payslips']);
 $r->get('/me/messages', [C\MeController::class, 'messages']);
 $r->get('/me/messages/{id}', [C\MeController::class, 'message']);
 $r->get('/me/messages/{id}/attachment', [C\MeController::class, 'messageAttachment']);
+// Complaints and private requests: the employee and HR (the CEO reads them too)
+$r->get('/me/complaints', [C\ComplaintController::class, 'mine']);
+$r->post('/me/complaints', [C\ComplaintController::class, 'create']);
+$r->get('/me/complaints/{id}', [C\ComplaintController::class, 'showMine']);
+$r->post('/me/complaints/{id}', [C\ComplaintController::class, 'replyMine']);
+$r->get('/complaints', [C\ComplaintController::class, 'index']);
+$r->get('/complaints/{id}', [C\ComplaintController::class, 'show']);
+$r->post('/complaints/{id}', [C\ComplaintController::class, 'reply']);
+$r->post('/complaints/{id}/close', [C\ComplaintController::class, 'close']);
+$r->post('/complaints/{id}/reopen', [C\ComplaintController::class, 'reopen']);
 $r->get('/me/permissions', [C\MeController::class, 'permissions']);
 $r->post('/me/permissions', [C\MeController::class, 'requestPermission']);
 $r->post('/me/permissions/{id}/cancel', [C\MeController::class, 'cancelPermission']);

@@ -26,16 +26,16 @@ final class Registration
     }
 
     /**
-     * @return array{ok:true,user_id:int,employee:array}|array{ok:false,error:string}
+     * The new login is named after the employee's fingerprint number (Username::forEmployee).
+     * @return array{ok:true,user_id:int,employee:array,username:string}|array{ok:false,error:string}
      */
-    public static function register(string $code, string $nationalId, string $username, string $password, string $confirm): array
+    public static function register(string $code, string $nationalId, string $password, string $confirm): array
     {
         if (!self::enabled()) {
             return self::fail(__('Registration is closed. Ask HR to create your account.'));
         }
         $code = trim(Importer::latinDigits($code));
         $nationalId = self::digits($nationalId);
-        $username = trim($username);
 
         $ip = App::clientIp();
         $since = date('Y-m-d H:i:s', time() - self::LOCK_MINUTES * 60);
@@ -58,8 +58,6 @@ final class Registration
         }
 
         $error = match (true) {
-            !preg_match('/^[A-Za-z0-9_.\-@]{3,60}$/', $username) => __('Username must be 3–60 characters (letters, numbers, . _ - @).'),
-            (bool) DB::val('SELECT id FROM users WHERE username = ?', [$username]) => __('This username is taken.'),
             strlen($password) < 8 => __('Password must be at least 8 characters.'),
             $password !== $confirm => __('Passwords do not match.'),
             default => null,
@@ -68,6 +66,7 @@ final class Registration
             return self::fail($error);
         }
 
+        $username = Username::forEmployee($emp);
         $userId = DB::insert('users', [
             'username' => $username,
             'password_hash' => password_hash($password, PASSWORD_DEFAULT),
@@ -77,7 +76,7 @@ final class Registration
         ]);
         DB::run('DELETE FROM login_attempts WHERE username = ?', [self::key($code)]);
         Notifier::accountCreated($userId, $emp, $username);
-        return ['ok' => true, 'user_id' => $userId, 'employee' => $emp];
+        return ['ok' => true, 'user_id' => $userId, 'employee' => $emp, 'username' => $username];
     }
 
     /** Employees who cannot register yet: no account and no national ID on file. */

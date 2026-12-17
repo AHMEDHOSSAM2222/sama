@@ -78,7 +78,7 @@ $isNew = !isset($emp['id']);
     <fieldset>
       <legend><?= e(__('Login account (optional)')) ?></legend>
       <div class="form-grid">
-        <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off"><?= $err('username') ?></div>
+        <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = their fingerprint number')) ?></span></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off" dir="ltr"><?= $err('username') ?></div>
         <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
         <?php if (Auth::isAdmin()): ?>
         <div class="field"><label><?= e(__('Role')) ?></label>
@@ -88,7 +88,7 @@ $isNew = !isset($emp['id']);
           </select></div>
         <?php endif; ?>
       </div>
-      <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?></p>
+      <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?> <?= e(__('Type a password to make one: the username is their fingerprint number unless you type another.')) ?></p>
       <p class="hint" data-dept-login data-none="<?= e(__('Their department gives no pages: an employee login (the admin can add pages on the Users page).')) ?>" data-some="<?= e(__('From their department, the login opens: :pages')) ?>"></p>
     </fieldset>
     <?php endif; ?>

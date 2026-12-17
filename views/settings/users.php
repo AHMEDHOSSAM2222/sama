@@ -53,7 +53,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
     <?= csrf_field() ?>
     <div class="card-header"><h2 data-dialog-title><?= e(__('New user')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body form-grid">
-      <div class="field"><label><?= e(__('Username')) ?></label><input type="text" name="username" required autocomplete="off"></div>
+      <div class="field"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = the employee\'s fingerprint number')) ?></span></label><input type="text" name="username" autocomplete="off" dir="ltr"></div>
       <div class="field"><label><?= e(__('Password')) ?> <span class="hint"><?= e(__('empty = keep current')) ?></span></label><input type="password" name="password" autocomplete="new-password"></div>
       <div class="field"><label><?= e(__('Role')) ?> <span class="hint"><?= e(__('fills in its usual pages')) ?></span></label>
         <select name="role" data-role-select data-presets="<?= e(json_encode($presets)) ?>">
