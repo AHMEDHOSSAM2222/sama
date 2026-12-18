@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 22;
+    public const SCHEMA_VERSION = 23;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -70,8 +70,8 @@ final class Installer
         }
         if (!DB::val('SELECT COUNT(*) FROM leave_types')) {
             foreach ([
-                ['Annual leave', 21, 1, '#2563eb', 0],
-                ['Casual leave', 6, 1, '#7c3aed', 0],
+                ['Annual leave', 14, 1, '#2563eb', 0], // annual 14 + casual 7 = a total balance of 21 days
+                ['Casual leave', 7, 1, '#7c3aed', 0],
                 ['Sick leave', null, 1, '#dc2626', 1], // needs a photo of the medical report
                 ['Unpaid leave', null, 0, '#64748b', 0],
             ] as [$name, $days, $paid, $color, $attachment]) {
@@ -84,7 +84,7 @@ final class Installer
         }
     }
 
-    /** Links the casual leave type to the annual one, when there is exactly one of each (English or Arabic names). */
+    /** Makes casual leave part of the annual leave's total balance, when there is exactly one of each (English or Arabic names). */
     private static function casualFromAnnual(): void
     {
         $casual = DB::all("SELECT id FROM leave_types WHERE counts_from_id IS NULL AND (name LIKE '%casual%' OR name LIKE '%عارض%')");
@@ -257,9 +257,16 @@ final class Installer
             self::addColumn('missions', 'attachment_name', 'VARCHAR(255) NULL AFTER attachment');
             self::addColumn('missions', 'attachment_mime', 'VARCHAR(60) NULL AFTER attachment_name');
         }
-        if ($version < 22) { // casual leave counts from the annual balance (21 days in all, as the labour law has it)
+        if ($version < 22) { // casual leave is part of the annual leave's total balance
             if (self::addColumn('leave_types', 'counts_from_id', 'INT UNSIGNED NULL AFTER days_per_year')) {
                 self::casualFromAnnual();
+            }
+        }
+        if ($version < 23) { // the total balance of 21 days is annual 14 + casual 7 (it was annual 21 + casual 6)
+            foreach (DB::all('SELECT c.id AS casual, a.id AS annual FROM leave_types c JOIN leave_types a ON a.id = c.counts_from_id
+                               WHERE a.days_per_year = 21 AND c.days_per_year = 6') as $r) {
+                DB::update('leave_types', ['days_per_year' => 14], 'id = ?', [$r['annual']]);
+                DB::update('leave_types', ['days_per_year' => 7], 'id = ?', [$r['casual']]);
             }
         }
 

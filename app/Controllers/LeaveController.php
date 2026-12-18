@@ -121,8 +121,8 @@ final class LeaveController
         Auth::requirePermission('requests');
         view('leaves/types', [
             'title' => __('Leave types'),
-            'types' => DB::all('SELECT lt.*, p.name AS counts_from_name, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used
-                                  FROM leave_types lt LEFT JOIN leave_types p ON p.id = lt.counts_from_id ORDER BY lt.name'),
+            'types' => DB::all('SELECT lt.*, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used
+                                  FROM leave_types lt ORDER BY lt.name'),
         ]);
     }
 
@@ -136,13 +136,13 @@ final class LeaveController
             flash('error', __('Enter a name and a valid number of days (or leave days empty for unlimited).'));
             redirect('/leave-types');
         }
-        // "counts from the balance of": another type with days per year that counts from no other (casual → annual)
+        // "part of the total balance of": another type with days per year that is part of no other (casual → annual)
         $from = (int) input_int('counts_from_id');
         if ($from) {
             $parent = DB::one('SELECT * FROM leave_types WHERE id = ?', [$from]);
-            $hasOwn = $id && DB::val('SELECT 1 FROM leave_types WHERE counts_from_id = ?', [(int) $id]);
-            if (!$parent || (int) $from === (int) $id || $parent['days_per_year'] === null || $parent['counts_from_id'] || $hasOwn) {
-                flash('error', __('A leave type can count only from a type with days per year that counts from no other type.'));
+            $hasParts = $id && DB::val('SELECT 1 FROM leave_types WHERE counts_from_id = ?', [(int) $id]);
+            if (!$parent || (int) $from === (int) $id || $days === '' || $parent['days_per_year'] === null || $parent['counts_from_id'] || $hasParts) {
+                flash('error', __('A total balance adds up leave types with days per year: pick a type that is not part of another total, and give this one days per year too.'));
                 redirect('/leave-types');
             }
         }

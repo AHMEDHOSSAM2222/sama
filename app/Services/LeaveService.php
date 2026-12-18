@@ -37,9 +37,9 @@ final class LeaveService
     }
 
     /**
-     * One row per leave type. A type that counts from another one's balance (casual leave from the 21 days of annual
-     * leave) has 'counts_from' set, and its remaining days are also capped by that balance; the type it counts from
-     * has 'pool': the total of both (entitled, used, pending, remaining, the types' names).
+     * One row per leave type, each with its own days. Types that share a total balance (annual 14 + casual 7 = 21):
+     * the part has 'counts_from' (the first type of the total), and that first type has 'pool': the total of all its
+     * parts (ids, names, entitled, used, pending, remaining).
      * @return list<array{type:array,entitled:?float,used:float,pending:float,remaining:?float,available_from:?string,locked:bool,counts_from:?array,pool:?array}>
      */
     public static function balances(int $employeeId, int $year): array
@@ -102,50 +102,42 @@ final class LeaveService
         $byId = array_column($types, null, 'id');
         $out = [];
         foreach ($hireDates as $employeeId => $hire) {
-            $pool = []; // type id => [used, pending] of that type and the types counting from it
-            foreach ($types as $t) {
-                $root = $parents[(int) $t['id']] ?? (int) $t['id'];
-                $pool[$root][0] = ($pool[$root][0] ?? 0.0) + ($usage[$employeeId][(int) $t['id']]['approved'] ?? 0.0);
-                $pool[$root][1] = ($pool[$root][1] ?? 0.0) + ($usage[$employeeId][(int) $t['id']]['pending'] ?? 0.0);
-            }
+            $rows = [];
             foreach ($types as $t) {
                 $id = (int) $t['id'];
                 $entitled = $t['days_per_year'] === null ? null : (float) $t['days_per_year'];
                 $used = $usage[$employeeId][$id]['approved'] ?? 0.0;
                 $pending = $usage[$employeeId][$id]['pending'] ?? 0.0;
                 $from = self::availableFrom($hire, (int) $t['waiting_months']);
-                $parent = $parents[$id] ?? null;
-                $children = array_keys($parents, $id, true);
-                if ($parent !== null) { // e.g. casual leave: its own days, and no more than the annual balance has left
-                    $left = (float) $byId[$parent]['days_per_year'] - $pool[$parent][0] - $pool[$parent][1];
-                    $remaining = $entitled === null ? $left : min($entitled - $used - $pending, $left);
-                } elseif ($children) { // e.g. annual leave: the casual days come off it too
-                    $remaining = $entitled - $pool[$id][0] - $pool[$id][1];
-                } else {
-                    $remaining = $entitled === null ? null : $entitled - $used - $pending;
-                }
-                $out[$employeeId][] = [
+                $rows[$id] = [
                     'type' => $t,
                     'entitled' => $entitled,
                     'used' => $used,
                     'pending' => $pending,
-                    'remaining' => $remaining,
+                    'remaining' => $entitled === null ? null : $entitled - $used - $pending,
                     'available_from' => $from,
                     'locked' => $from !== null && $from > $today,
-                    'counts_from' => $parent !== null ? $byId[$parent] : null,
-                    'pool' => $children ? [
-                        'names' => [$t['name'], ...array_map(static fn ($c) => $byId[$c]['name'], $children)],
-                        'entitled' => $entitled, 'used' => $pool[$id][0], 'pending' => $pool[$id][1], 'remaining' => $remaining,
-                    ] : null,
+                    'counts_from' => isset($parents[$id]) ? $byId[$parents[$id]] : null,
+                    'pool' => null,
                 ];
             }
+            foreach (array_unique($parents) as $first) { // the total balance: annual 14 + casual 7 = 21
+                $parts = [$first, ...array_keys($parents, $first, true)];
+                $sum = static fn (string $key): float => (float) array_sum(array_map(static fn (int $i) => $rows[$i][$key], $parts));
+                $rows[$first]['pool'] = [
+                    'ids' => $parts,
+                    'names' => array_map(static fn (int $i) => $byId[$i]['name'], $parts),
+                    'entitled' => $sum('entitled'), 'used' => $sum('used'), 'pending' => $sum('pending'), 'remaining' => $sum('remaining'),
+                ];
+            }
+            $out[$employeeId] = array_values($rows);
         }
         return $out;
     }
 
     /**
-     * Leave types that count from another type's balance: type id => the id of the type it counts from. Only a type
-     * with a yearly number of days that counts from no other type can be counted from (casual → annual).
+     * Leave types that are part of another type's total balance: type id => the id of that type (casual → annual).
+     * Both need a yearly number of days, and the first type of a total is part of no other (one level only).
      * @param list<array> $types rows of leave_types
      * @return array<int, int>
      */
@@ -155,17 +147,43 @@ final class LeaveService
         $out = [];
         foreach ($types as $t) {
             $p = (int) ($t['counts_from_id'] ?? 0);
-            if ($p && $p !== (int) $t['id'] && isset($byId[$p]) && $byId[$p]['days_per_year'] !== null && empty($byId[$p]['counts_from_id'])) {
+            if ($p && $p !== (int) $t['id'] && $t['days_per_year'] !== null && isset($byId[$p]) && $byId[$p]['days_per_year'] !== null
+                && empty($byId[$p]['counts_from_id'])) {
                 $out[(int) $t['id']] = $p;
             }
         }
         return $out;
     }
 
-    /** @return list<array> the totals of shared balances in a list from balances() (e.g. annual + casual = 21) */
+    /** @return list<array> the totals of shared balances in a list from balances() (e.g. annual 14 + casual 7 = 21) */
     public static function pools(array $balances): array
     {
         return array_values(array_filter(array_column($balances, 'pool')));
+    }
+
+    /**
+     * A list from balances() in the order it is shown: each total balance first, then its parts, then the other types
+     * (Total balance 21 · Annual 14 · Casual 7 · Sick · Unpaid).
+     * @return list<array{pool:?array, balance:?array, part:bool}>
+     */
+    public static function display(array $balances): array
+    {
+        $byId = array_column(array_map(static fn ($b) => ['id' => (int) $b['type']['id'], 'b' => $b], $balances), 'b', 'id');
+        $out = [];
+        $shown = [];
+        foreach (self::pools($balances) as $p) {
+            $out[] = ['pool' => $p, 'balance' => null, 'part' => false];
+            foreach ($p['ids'] as $id) {
+                $out[] = ['pool' => null, 'balance' => $byId[$id], 'part' => true];
+                $shown[$id] = true;
+            }
+        }
+        foreach ($balances as $b) {
+            if (!isset($shown[(int) $b['type']['id']])) {
+                $out[] = ['pool' => null, 'balance' => $b, 'part' => false];
+            }
+        }
+        return $out;
     }
 
     /**
@@ -213,7 +231,7 @@ final class LeaveService
         if ($overlap) {
             throw new \DomainException(__('This period overlaps another leave request.'));
         }
-        foreach (self::balances($employeeId, (int) substr($start, 0, 4)) as $b) { // casual leave also checks the annual balance it counts from
+        foreach (self::balances($employeeId, (int) substr($start, 0, 4)) as $b) {
             if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $days > $b['remaining']) {
                 throw new \DomainException(__('Not enough :type balance (:left days left).', [
                     ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),

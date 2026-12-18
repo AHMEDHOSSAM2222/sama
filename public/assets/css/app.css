@@ -592,3 +592,8 @@ select[multiple] { min-height: 180px; }
 }
 
 .text-danger { color: var(--danger); }
+/* a total balance (annual 14 + casual 7 = 21) and the types that add up to it */
+tr.row-total td { font-weight: 650; background: var(--surface-2); }
+td.part { padding-inline-start: 30px; }
+.dl dt.part { padding-inline-start: 14px; }
+td.cell-total { background: var(--surface-2); }

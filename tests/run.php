@@ -278,7 +278,7 @@ test('leave requests check overlap and balance', function () use ($emp, $annual)
     $id = LeaveService::create($emp, $annual, '2025-04-01', '2025-04-03', 'trip');
     assert_eq('3.0', DB::val('SELECT days FROM leave_requests WHERE id = ?', [$id]));
     $b = array_values(array_filter(LeaveService::balances($emp, 2025), fn ($b) => (int) $b['type']['id'] === $annual))[0];
-    assert_eq([21.0, 1.0, 3.0, 17.0], [$b['entitled'], $b['used'], $b['pending'], $b['remaining']]);
+    assert_eq([14.0, 1.0, 3.0, 10.0], [$b['entitled'], $b['used'], $b['pending'], $b['remaining']]);
 });
 
 // ================================================================= payroll
@@ -3563,10 +3563,11 @@ test('web: leave balances end with the absent days', function () use ($base) {
     assert_true(str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'Absent days this year'), 'under My leaves');
 });
 
-test('leave balances: casual leave comes off the 21 days of annual leave, and a total row shows both', function () {
+test('leave balances: the total balance of 21 days is annual 14 + casual 7, shown first, each type with its own days', function () {
     $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
     $casual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Casual leave'");
-    assert_eq($annual, (int) DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]), 'a new install links them');
+    assert_eq([$annual, '14.0', '7.0'], [(int) DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]),
+        (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$casual])], 'a new install: 14 + 7');
     assert_eq([$casual => $annual], LeaveService::sharedBalances(DB::all('SELECT * FROM leave_types')));
     $emp = DB::insert('employees', ['code' => 'SB-1', 'first_name' => 'Shared', 'last_name' => 'Balance', 'hire_date' => '2020-01-01']);
     $req = static fn (int $type, string $date, float $days, string $status) => DB::insert('leave_requests',
@@ -3585,54 +3586,79 @@ test('leave balances: casual leave comes off the 21 days of annual leave, and a 
     $b = LeaveService::balances($emp, 2025);
     $a = $row($b, $annual);
     $c = $row($b, $casual);
-    assert_eq([21.0, 3.0, 0.0, 15.0], [$a['entitled'], $a['used'], $a['pending'], $a['remaining']], 'annual: 21 less the annual and the casual days');
-    assert_eq([6.0, 2.0, 1.0, 3.0, $annual], [$c['entitled'], $c['used'], $c['pending'], $c['remaining'], (int) $c['counts_from']['id']], 'casual: its own 6 days');
-    assert_eq(['names' => ['Annual leave', 'Casual leave'], 'entitled' => 21.0, 'used' => 5.0, 'pending' => 1.0, 'remaining' => 15.0], $a['pool'], 'the total: 21');
-    assert_eq(null, $c['pool'], 'the total is on the annual row only');
+    assert_eq([14.0, 3.0, 0.0, 11.0], [$a['entitled'], $a['used'], $a['pending'], $a['remaining']], 'annual: its own 14 days');
+    assert_eq([7.0, 2.0, 1.0, 4.0, $annual], [$c['entitled'], $c['used'], $c['pending'], $c['remaining'], (int) $c['counts_from']['id']], 'casual: its own 7 days');
+    assert_eq(['ids' => [$annual, $casual], 'names' => ['Annual leave', 'Casual leave'], 'entitled' => 21.0, 'used' => 5.0, 'pending' => 1.0, 'remaining' => 15.0], $a['pool'], 'the total: 21');
+    assert_eq(null, $c['pool'], 'the total is on the first type only');
     assert_eq([$a['pool']], LeaveService::pools($b));
     assert_eq($b, LeaveService::balancesFor([$emp => '2020-01-01'], 2025)[$emp], 'many at once gives the same');
-    assert_throws(static fn () => LeaveService::create($emp, $casual, '2025-06-01', '2025-06-30', null), \DomainException::class, '(3 days left)');
+    assert_throws(static fn () => LeaveService::create($emp, $casual, '2025-06-01', '2025-06-30', null), \DomainException::class, 'Not enough Casual leave balance (4 days left)');
 
-    // when the annual balance runs low, casual leave can't go past it
-    $req($annual, '2025-05-04', 13, 'approved');
+    // shown as: Total balance 21 · Annual 14 · Casual 7 · Sick · Unpaid
+    $shown = array_map(static fn ($r) => $r['pool'] ? 'total' : $r['balance']['type']['name'] . ($r['part'] ? ' (part)' : ''), LeaveService::display($b));
+    assert_eq(['total', 'Annual leave (part)', 'Casual leave (part)', 'Sick leave', 'Unpaid leave'], array_slice($shown, 0, 5));
+
+    // each type stops at its own days; the total is what is left of both
+    $req($annual, '2025-05-04', 11, 'approved');
     $b = LeaveService::balances($emp, 2025);
-    assert_eq([2.0, 2.0, 2.0], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)[0]['remaining']]);
-    assert_throws(static fn () => LeaveService::create($emp, $casual, '2025-06-01', '2025-06-30', null), \DomainException::class, 'Not enough Casual leave balance (2 days left)');
-    assert_throws(static fn () => LeaveService::create($emp, $annual, '2025-06-01', '2025-06-30', null), \DomainException::class, 'Not enough Annual leave balance (2 days left)');
+    assert_eq([0.0, 4.0, 4.0], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)[0]['remaining']]);
+    assert_throws(static fn () => LeaveService::create($emp, $annual, '2025-06-01', '2025-06-01', null), \DomainException::class, 'Not enough Annual leave balance (0 days left)');
 
-    // HR unlinks them: each has its own balance again, and no total
+    // HR takes casual leave out of the total: the same days, no total
     DB::update('leave_types', ['counts_from_id' => null], 'id = ?', [$casual]);
     $b = LeaveService::balances($emp, 2025);
-    assert_eq([5.0, 3.0, []], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)]);
+    assert_eq([0.0, 4.0, []], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)]);
+    assert_eq(['Annual leave', 'Casual leave'], array_slice(array_map(static fn ($r) => $r['balance']['type']['name'], LeaveService::display($b)), 0, 2));
     DB::update('leave_types', ['counts_from_id' => $annual], 'id = ?', [$casual]);
 
-    // only one level, and only from a type with days per year
+    // one level only, and only types with days per year
     assert_eq([2 => 1], LeaveService::sharedBalances([
-        ['id' => 1, 'days_per_year' => '21.0', 'counts_from_id' => null],
-        ['id' => 2, 'days_per_year' => '6.0', 'counts_from_id' => 1],
-        ['id' => 3, 'days_per_year' => '2.0', 'counts_from_id' => 2],   // from a type that counts from another
+        ['id' => 1, 'days_per_year' => '14.0', 'counts_from_id' => null],
+        ['id' => 2, 'days_per_year' => '7.0', 'counts_from_id' => 1],
+        ['id' => 3, 'days_per_year' => '2.0', 'counts_from_id' => 2],   // part of a type that is itself a part
         ['id' => 4, 'days_per_year' => null, 'counts_from_id' => null],
-        ['id' => 5, 'days_per_year' => '3.0', 'counts_from_id' => 4],   // from an unlimited type
-        ['id' => 6, 'days_per_year' => '3.0', 'counts_from_id' => 6],   // from itself
+        ['id' => 5, 'days_per_year' => '3.0', 'counts_from_id' => 4],   // part of an unlimited type
+        ['id' => 6, 'days_per_year' => '3.0', 'counts_from_id' => 6],   // part of itself
+        ['id' => 7, 'days_per_year' => null, 'counts_from_id' => 1],    // an unlimited part
     ]));
     DB::run('DELETE FROM leave_requests WHERE employee_id = ?', [$emp]);
 });
 
-test('upgrading: casual leave is linked to annual leave once, and HR\'s choice stays', function () {
+test('upgrading: casual leave joins annual leave once, 21 + 6 becomes 14 + 7, and HR\'s choices stay', function () {
     $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
     $casual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Casual leave'");
+    $days = static fn () => [DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]),
+        (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$casual])];
+    // from before v22: annual 21 and casual 6, each on its own
     DB::pdo()->exec('ALTER TABLE leave_types DROP COLUMN counts_from_id');
+    DB::update('leave_types', ['days_per_year' => 21], 'id = ?', [$annual]);
+    DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
     Settings::set('schema_version', '21');
     Installer::migrate();
-    assert_eq([(string) Installer::SCHEMA_VERSION, $annual], [Settings::get('schema_version'), (int) DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual])]);
-    DB::update('leave_types', ['counts_from_id' => null], 'id = ?', [$casual]);
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+    assert_eq([$annual, '14.0', '7.0'], [(int) $days()[0], $days()[1], $days()[2]], 'linked, and the 21 days split 14 + 7');
+    // from v22 (linked, 21 + 6)
+    DB::update('leave_types', ['days_per_year' => 21], 'id = ?', [$annual]);
+    DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
+    Settings::set('schema_version', '22');
+    Installer::migrate();
+    assert_eq(['14.0', '7.0'], [$days()[1], $days()[2]]);
+    // HR's own numbers and HR's unlinking stay
+    DB::update('leave_types', ['days_per_year' => 15], 'id = ?', [$annual]);
+    DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
+    Settings::set('schema_version', '22');
+    Installer::migrate();
+    assert_eq(['15.0', '6.0'], [$days()[1], $days()[2]], 'other numbers are kept');
+    DB::update('leave_types', ['counts_from_id' => null, 'days_per_year' => 6], 'id = ?', [$casual]);
+    DB::update('leave_types', ['days_per_year' => 21], 'id = ?', [$annual]);
     Settings::set('schema_version', '21');
     Installer::migrate();
-    assert_eq(null, DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]), 'not linked again');
-    DB::update('leave_types', ['counts_from_id' => $annual], 'id = ?', [$casual]);
+    assert_eq([null, '21.0', '6.0'], $days(), 'not linked again, and not split');
+    DB::update('leave_types', ['days_per_year' => 14], 'id = ?', [$annual]);
+    DB::update('leave_types', ['counts_from_id' => $annual, 'days_per_year' => 7], 'id = ?', [$casual]);
 });
 
-test('web: My leaves, the employee page and the balances page show the total; HR links leave types', function () use ($base) {
+test('web: My leaves, My day, the employee page and the balances page show the total balance first; HR sets it on Leave types', function () use ($base) {
     $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
     $casual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Casual leave'");
     $emp = (int) DB::val("SELECT id FROM employees WHERE code = 'SB-1'");
@@ -3640,32 +3666,40 @@ test('web: My leaves, the employee page and the balances page show the total; HR
     $me = web_login($base, 'sb.emp', 'sbemp1234');
     foreach (['/me/leaves', '/me'] as $path) {
         $page = http('GET', "$base$path", '', 'text/plain', [$me])[1];
-        assert_true(str_contains($page, 'Total balance') && str_contains($page, 'Annual leave + Casual leave'), "$path: the total row");
+        $total = strpos($page, 'Total balance');
+        assert_true($total !== false && str_contains($page, 'Annual leave + Casual leave'), "$path: the total row");
+        $at = static fn (string $name) => strpos($page, "</span> $name");
+        assert_true($at('Annual leave') !== false && $total < $at('Annual leave') && $at('Annual leave') < $at('Casual leave') && $at('Casual leave') < $at('Sick leave'),
+            "$path: total, annual, casual, then sick leave");
+        assert_true(str_contains($page, 'Unlimited') && !str_contains($page, '∞'), "$path: unlimited in words");
     }
-    assert_true(str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'comes off the Annual leave balance'), 'the casual row says so');
     $hr = web_login($base, 'hr.full', 'hrfull123');
     assert_true(str_contains(http('GET', "$base/employees/$emp?tab=leaves", '', 'text/plain', [$hr])[1], 'Annual leave + Casual leave'), 'on the employee page');
-    assert_true(str_contains(http('GET', "$base/leaves/balances", '', 'text/plain', [$hr])[1], 'Total balance'), 'a column on the balances page');
+    $page = http('GET', "$base/leaves/balances", '', 'text/plain', [$hr])[1];
+    assert_true(strpos($page, 'Total balance') !== false && strpos($page, 'Total balance') < strpos($page, 'Annual leave</th>'), 'the first column on the balances page');
 
-    // the Leave types page: HR unlinks casual leave, then links it again; annual leave cannot count from casual
+    // the Leave types page: HR takes casual leave out of the total, then puts it back; no loops, no unlimited parts
     [, $page] = http('GET', "$base/leave-types", '', 'text/plain', [$hr]);
-    assert_true(str_contains($page, 'Counts from') && str_contains($page, 'the Annual leave balance') && str_contains($page, 'name="counts_from_id"'));
+    assert_true(str_contains($page, 'Annual leave + Casual leave = 21') && str_contains($page, 'Part of the total balance of') && str_contains($page, 'name="counts_from_id"'));
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
-    $save = static function (int $id, string $from) use ($base, $hr, $m): void {
+    $save = static function (int $id, string $from, ?string $days = null) use ($base, $hr, $m): void {
         $t = DB::one('SELECT * FROM leave_types WHERE id = ?', [$id]);
-        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'days_per_year' => (string) (float) $t['days_per_year'],
+        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'days_per_year' => $days ?? (string) (float) $t['days_per_year'],
             'counts_from_id' => $from, 'paid' => $t['paid'] ? '1' : '', 'waiting_months' => $t['waiting_months'], 'requires_attachment' => $t['requires_attachment'] ? '1' : '', 'color' => $t['color']]),
             'application/x-www-form-urlencoded', [$hr]);
     };
+    $link = static fn (int $id) => DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$id]);
     $save($casual, '');
-    assert_eq(null, DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]));
+    assert_eq(null, $link($casual));
     $save($casual, (string) $annual);
-    assert_eq($annual, (int) DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]));
+    assert_eq($annual, (int) $link($casual));
     $save($annual, (string) $casual);
-    assert_eq(null, DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$annual]), 'no loops');
+    assert_eq(null, $link($annual), 'no loops');
     $save($casual, (string) $casual);
-    assert_eq($annual, (int) DB::val('SELECT counts_from_id FROM leave_types WHERE id = ?', [$casual]), 'not from itself');
-    assert_eq('21.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), 'the rest of the type is kept');
+    assert_eq($annual, (int) $link($casual), 'not part of itself');
+    $save($casual, (string) $annual, '');
+    assert_eq('7.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$casual]), 'an unlimited part is refused');
+    assert_eq('14.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), 'the rest of the type is kept');
 });
 
 stop_server($server);

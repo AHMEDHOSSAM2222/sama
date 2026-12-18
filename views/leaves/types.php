@@ -1,14 +1,29 @@
 <?= render('leaves/_tabs', ['active' => 'types']) ?>
 <div class="toolbar"><span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="type-dialog" data-action="<?= e(url('/leave-types')) ?>" data-title="<?= e(__('New leave type')) ?>"><?= icon('plus') ?> <?= e(__('New leave type')) ?></button></div>
+<?php // the total balances: first type id => the types that add up to it (annual 14 + casual 7 = 21)
+$parts = [];
+foreach (\App\Services\LeaveService::sharedBalances($types) as $child => $first) {
+    $parts[$first] ??= [$first];
+    $parts[$first][] = $child;
+}
+$typeById = array_column($types, null, 'id');
+$totalOf = [];
+foreach ($parts as $ids) {
+    $label = implode(' + ', array_map(static fn ($i) => $typeById[$i]['name'], $ids)) . ' = ' . (float) array_sum(array_map(static fn ($i) => $typeById[$i]['days_per_year'], $ids));
+    foreach ($ids as $i) {
+        $totalOf[$i] = $label;
+    }
+}
+?>
 <div class="card"><div class="table-wrap"><table>
-  <thead><tr><th><?= e(__('Name')) ?></th><th class="right"><?= e(__('Days per year')) ?></th><th><?= e(__('Counts from')) ?></th><th><?= e(__('Available after')) ?></th><th><?= e(__('Paid')) ?></th><th><?= e(__('Attachment')) ?></th><th class="right"><?= e(__('Requests')) ?></th><th></th></tr></thead>
+  <thead><tr><th><?= e(__('Name')) ?></th><th class="right"><?= e(__('Days per year')) ?></th><th><?= e(__('Total balance')) ?></th><th><?= e(__('Available after')) ?></th><th><?= e(__('Paid')) ?></th><th><?= e(__('Attachment')) ?></th><th class="right"><?= e(__('Requests')) ?></th><th></th></tr></thead>
   <tbody>
   <?php foreach ($types as $t): ?>
     <tr>
       <td><span class="dot" style="color:<?= e($t['color']) ?>"></span> <?= e($t['name']) ?></td>
       <td class="right num"><?= $t['days_per_year'] === null ? e(__('Unlimited')) : e((float) $t['days_per_year']) ?></td>
-      <td><?= $t['counts_from_name'] ? e(__('the :type balance', [':type' => $t['counts_from_name']])) : '<span class="muted">—</span>' ?></td>
+      <td><?= isset($totalOf[(int) $t['id']]) ? e($totalOf[(int) $t['id']]) : '<span class="muted">—</span>' ?></td>
       <td><?= (int) $t['waiting_months'] ? e(__(':n months of service', [':n' => (int) $t['waiting_months']])) : e(__('From hire date')) ?></td>
       <td><?= $t['paid'] ? status_badge('active') : '<span class="badge">' . e(__('Unpaid')) . '</span>' ?></td>
       <td><?= $t['requires_attachment'] ? icon('clip') . ' ' . e(__('Required')) : '<span class="muted">—</span>' ?></td>
@@ -30,8 +45,8 @@
     <div class="card-body form-grid">
       <div class="field full"><label><?= e(__('Name')) ?></label><input type="text" name="name" required maxlength="80"></div>
       <div class="field"><label><?= e(__('Days per year')) ?> <span class="hint"><?= e(__('empty = unlimited')) ?></span></label><input type="number" name="days_per_year" step="0.5" min="0"></div>
-      <div class="field full"><label><?= e(__('Counts from the balance of')) ?> <span class="hint"><?= e(__('e.g. casual leave comes off the 21 days of annual leave')) ?></span></label>
-        <select name="counts_from_id"><option value="">— <?= e(__('its own balance only')) ?></option><?php foreach ($types as $p): if ($p['days_per_year'] === null || $p['counts_from_id']) continue; ?><option value="<?= (int) $p['id'] ?>"><?= e($p['name']) ?> (<?= e((float) $p['days_per_year']) ?>)</option><?php endforeach; ?></select></div>
+      <div class="field full"><label><?= e(__('Part of the total balance of')) ?> <span class="hint"><?= e(__('e.g. annual 14 + casual 7 = a total balance of 21 days')) ?></span></label>
+        <select name="counts_from_id"><option value="">— <?= e(__('on its own')) ?></option><?php foreach ($types as $p): if ($p['days_per_year'] === null || $p['counts_from_id']) continue; ?><option value="<?= (int) $p['id'] ?>"><?= e($p['name']) ?> (<?= e((float) $p['days_per_year']) ?>)</option><?php endforeach; ?></select></div>
       <div class="field"><label><?= e(__('Available after (months of service)')) ?> <span class="hint"><?= e(__('0 = from hire date')) ?></span></label><input type="number" name="waiting_months" min="0" max="24" value="3"></div>
       <div class="field"><label><?= e(__('Color')) ?></label><input type="color" name="color" value="#2563eb" style="height:38px;width:100%"></div>
       <label class="check full"><input type="checkbox" name="paid" value="1" checked> <?= e(__('Paid leave (no salary deduction)')) ?></label>
