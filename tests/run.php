@@ -3667,14 +3667,14 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     foreach (['/me/leaves', '/me'] as $path) {
         $page = http('GET', "$base$path", '', 'text/plain', [$me])[1];
         $total = strpos($page, 'Total balance');
-        assert_true($total !== false && str_contains($page, 'Annual leave + Casual leave'), "$path: the total row");
+        assert_true($total !== false && !str_contains($page, 'Annual leave + Casual leave'), "$path: the total row, named Total balance only");
         $at = static fn (string $name) => strpos($page, "</span> $name");
         assert_true($at('Annual leave') !== false && $total < $at('Annual leave') && $at('Annual leave') < $at('Casual leave') && $at('Casual leave') < $at('Sick leave'),
             "$path: total, annual, casual, then sick leave");
         assert_true(str_contains($page, 'Unlimited') && !str_contains($page, '∞'), "$path: unlimited in words");
     }
     $hr = web_login($base, 'hr.full', 'hrfull123');
-    assert_true(str_contains(http('GET', "$base/employees/$emp?tab=leaves", '', 'text/plain', [$hr])[1], 'Annual leave + Casual leave'), 'on the employee page');
+    assert_true(str_contains(http('GET', "$base/employees/$emp?tab=leaves", '', 'text/plain', [$hr])[1], 'Total balance'), 'on the employee page');
     $page = http('GET', "$base/leaves/balances", '', 'text/plain', [$hr])[1];
     assert_true(strpos($page, 'Total balance') !== false && strpos($page, 'Total balance') < strpos($page, 'Annual leave</th>'), 'the first column on the balances page');
 

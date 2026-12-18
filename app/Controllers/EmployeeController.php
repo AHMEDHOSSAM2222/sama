@@ -304,7 +304,7 @@ final class EmployeeController
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
             ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
                 'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts
-                    ? [__('Total balance') . ' (' . implode(' + ', $p['names']) . ')', $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '']
+                    ? [__('Total balance'), $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '']
                     : [$r['balance']['type']['name'], $r['balance']['entitled'] ?? __('Unlimited'), $r['balance']['used'], $r['balance']['pending'],
                         $r['balance']['remaining'] ?? __('Unlimited'), $r['balance']['available_from'] ?? ''], LeaveService::display($yearBalances))],
             ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],

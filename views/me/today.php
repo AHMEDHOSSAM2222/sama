@@ -91,7 +91,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
       <div class="card-body">
         <dl class="dl">
         <?php foreach (\App\Services\LeaveService::display($balances) as $row): if ($p = $row['pool']): ?>
-          <dt><b><?= e(__('Total balance')) ?></b> <small class="muted"><?= e(implode(' + ', $p['names'])) ?></small></dt><dd><b><?= e((float) $p['remaining']) ?> / <?= e((float) $p['entitled']) ?></b></dd>
+          <dt><b><?= e(__('Total balance')) ?></b></dt><dd><b><?= e((float) $p['remaining']) ?> / <?= e((float) $p['entitled']) ?></b></dd>
         <?php else: $b = $row['balance']; ?>
           <dt<?= $row['part'] ? ' class="part"' : '' ?>><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></dt>
           <dd><?= $b['entitled'] === null ? '<span class="muted">' . e(__('Unlimited')) . '</span>' : e((float) $b['remaining']) . ' / ' . e((float) $b['entitled']) ?></dd>

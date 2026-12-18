@@ -4,7 +4,7 @@
   <tbody>
   <?php foreach (\App\Services\LeaveService::display($balances) as $row): ?>
     <?php if ($p = $row['pool']): ?>
-    <tr class="row-total"><td><?= e(__('Total balance')) ?><br><small class="muted"><?= e(implode(' + ', $p['names'])) ?></small></td>
+    <tr class="row-total"><td><?= e(__('Total balance')) ?></td>
       <td class="right num"><?= e((float) $p['entitled']) ?></td><td class="right num"><?= e((float) $p['used']) ?></td>
       <td class="right num"><?= e((float) $p['pending']) ?></td><td class="right num"><?= e((float) $p['remaining']) ?></td></tr>
     <?php else: $b = $row['balance']; ?>

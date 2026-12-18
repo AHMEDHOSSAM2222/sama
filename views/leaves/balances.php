@@ -4,7 +4,7 @@
 </form>
 <div class="card"><div class="table-wrap"><table>
   <?php $columns = $rows ? \App\Services\LeaveService::display($rows[0]['balances']) : []; // the total balance first, then its parts ?>
-  <thead><tr><th><?= e(__('Employee')) ?></th><?php foreach ($columns as $c): ?><?php if ($p = $c['pool']): ?><th class="right"><?= e(__('Total balance')) ?><br><small class="muted"><?= e(implode(' + ', $p['names'])) ?></small></th><?php else: ?><th class="right"><span class="dot" style="color:<?= e($c['balance']['type']['color']) ?>"></span> <?= e($c['balance']['type']['name']) ?></th><?php endif; ?><?php endforeach; ?><th class="right" title="<?= e(__('Working days with no punch, no leave and no mission, up to today')) ?>"><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days')) ?></th></tr></thead>
+  <thead><tr><th><?= e(__('Employee')) ?></th><?php foreach ($columns as $c): ?><?php if ($p = $c['pool']): ?><th class="right"><?= e(__('Total balance')) ?></th><?php else: ?><th class="right"><span class="dot" style="color:<?= e($c['balance']['type']['color']) ?>"></span> <?= e($c['balance']['type']['name']) ?></th><?php endif; ?><?php endforeach; ?><th class="right" title="<?= e(__('Working days with no punch, no leave and no mission, up to today')) ?>"><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days')) ?></th></tr></thead>
   <tbody>
   <?php foreach ($rows as $r): ?>
     <tr><td><a href="<?= e(url('/employees/' . $r['employee']['id'])) ?>"><?= e(full_name($r['employee'])) ?></a></td>
