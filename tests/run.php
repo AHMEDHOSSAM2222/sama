@@ -3680,7 +3680,9 @@ test('web: My leaves, My day, the employee page and the balances page show the t
 
     // the Leave types page: HR takes casual leave out of the total, then puts it back; no loops, no unlimited parts
     [, $page] = http('GET', "$base/leave-types", '', 'text/plain', [$hr]);
-    assert_true(str_contains($page, 'Annual leave + Casual leave = 21') && str_contains($page, 'Part of the total balance of') && str_contains($page, 'name="counts_from_id"'));
+    assert_true(str_contains($page, 'Total balance') && !str_contains($page, 'Annual leave + Casual leave') && str_contains($page, 'Part of the total balance of')
+        && str_contains($page, 'name="counts_from_id"'));
+    assert_eq(2, preg_match_all('#<td class="right num">21</td>#', $page), 'the total of 21 days on the annual and the casual row');
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
     $save = static function (int $id, string $from, ?string $days = null) use ($base, $hr, $m): void {
         $t = DB::one('SELECT * FROM leave_types WHERE id = ?', [$id]);

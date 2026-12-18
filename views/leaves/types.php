@@ -1,7 +1,7 @@
 <?= render('leaves/_tabs', ['active' => 'types']) ?>
 <div class="toolbar"><span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="type-dialog" data-action="<?= e(url('/leave-types')) ?>" data-title="<?= e(__('New leave type')) ?>"><?= icon('plus') ?> <?= e(__('New leave type')) ?></button></div>
-<?php // the total balances: first type id => the types that add up to it (annual 14 + casual 7 = 21)
+<?php // the total balance of each type that is part of one (annual 14 + casual 7: 21 on both rows)
 $parts = [];
 foreach (\App\Services\LeaveService::sharedBalances($types) as $child => $first) {
     $parts[$first] ??= [$first];
@@ -10,20 +10,20 @@ foreach (\App\Services\LeaveService::sharedBalances($types) as $child => $first)
 $typeById = array_column($types, null, 'id');
 $totalOf = [];
 foreach ($parts as $ids) {
-    $label = implode(' + ', array_map(static fn ($i) => $typeById[$i]['name'], $ids)) . ' = ' . (float) array_sum(array_map(static fn ($i) => $typeById[$i]['days_per_year'], $ids));
+    $label = (float) array_sum(array_map(static fn ($i) => $typeById[$i]['days_per_year'], $ids)); // just the days, e.g. 21
     foreach ($ids as $i) {
         $totalOf[$i] = $label;
     }
 }
 ?>
 <div class="card"><div class="table-wrap"><table>
-  <thead><tr><th><?= e(__('Name')) ?></th><th class="right"><?= e(__('Days per year')) ?></th><th><?= e(__('Total balance')) ?></th><th><?= e(__('Available after')) ?></th><th><?= e(__('Paid')) ?></th><th><?= e(__('Attachment')) ?></th><th class="right"><?= e(__('Requests')) ?></th><th></th></tr></thead>
+  <thead><tr><th><?= e(__('Name')) ?></th><th class="right"><?= e(__('Days per year')) ?></th><th class="right"><?= e(__('Total balance')) ?></th><th><?= e(__('Available after')) ?></th><th><?= e(__('Paid')) ?></th><th><?= e(__('Attachment')) ?></th><th class="right"><?= e(__('Requests')) ?></th><th></th></tr></thead>
   <tbody>
   <?php foreach ($types as $t): ?>
     <tr>
       <td><span class="dot" style="color:<?= e($t['color']) ?>"></span> <?= e($t['name']) ?></td>
       <td class="right num"><?= $t['days_per_year'] === null ? e(__('Unlimited')) : e((float) $t['days_per_year']) ?></td>
-      <td><?= isset($totalOf[(int) $t['id']]) ? e($totalOf[(int) $t['id']]) : '<span class="muted">—</span>' ?></td>
+      <td class="right num"><?= isset($totalOf[(int) $t['id']]) ? e($totalOf[(int) $t['id']]) : '<span class="muted">—</span>' ?></td>
       <td><?= (int) $t['waiting_months'] ? e(__(':n months of service', [':n' => (int) $t['waiting_months']])) : e(__('From hire date')) ?></td>
       <td><?= $t['paid'] ? status_badge('active') : '<span class="badge">' . e(__('Unpaid')) . '</span>' ?></td>
       <td><?= $t['requires_attachment'] ? icon('clip') . ' ' . e(__('Required')) : '<span class="muted">—</span>' ?></td>
