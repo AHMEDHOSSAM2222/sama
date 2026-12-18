@@ -1514,4 +1514,13 @@ return [
     'Mission photo' => 'صورة المأمورية',
     'required — JPG, PNG or PDF' => 'مطلوبة — JPG أو PNG أو PDF',
     'Missions need an attachment: the employee sends a photo of the mission with the request' => 'المأموريات محتاجة مرفق: الموظف يبعت صورة المأمورية مع الطلب',
+    // casual leave counts from the annual balance
+    'Total balance' => 'الرصيد الكلي',
+    'A leave type can count only from a type with days per year that counts from no other type.' => 'نوع الإجازة يتخصم بس من نوع ليه عدد أيام في السنة ومش بيتخصم هو كمان من نوع تاني.',
+    'comes off the :type balance' => 'بتتخصم من رصيد :type',
+    'Counts from' => 'بتتخصم من',
+    'the :type balance' => 'رصيد :type',
+    'Counts from the balance of' => 'بتتخصم من رصيد',
+    'e.g. casual leave comes off the 21 days of annual leave' => 'زي العارضة اللي بتتخصم من الـ21 يوم بتوع الاعتيادي',
+    'its own balance only' => 'رصيدها هي بس',
 ];

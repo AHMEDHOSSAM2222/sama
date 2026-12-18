@@ -36,7 +36,12 @@ final class LeaveService
         return (new \DateTimeImmutable($hireDate))->modify("+$waitingMonths months")->format('Y-m-d');
     }
 
-    /** @return list<array{type:array,entitled:?float,used:float,pending:float,remaining:?float,available_from:?string,locked:bool}> */
+    /**
+     * One row per leave type. A type that counts from another one's balance (casual leave from the 21 days of annual
+     * leave) has 'counts_from' set, and its remaining days are also capped by that balance; the type it counts from
+     * has 'pool': the total of both (entitled, used, pending, remaining, the types' names).
+     * @return list<array{type:array,entitled:?float,used:float,pending:float,remaining:?float,available_from:?string,locked:bool,counts_from:?array,pool:?array}>
+     */
     public static function balances(int $employeeId, int $year): array
     {
         $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
@@ -93,25 +98,74 @@ final class LeaveService
             }
         }
         $today = today();
+        $parents = self::sharedBalances($types);
+        $byId = array_column($types, null, 'id');
         $out = [];
         foreach ($hireDates as $employeeId => $hire) {
+            $pool = []; // type id => [used, pending] of that type and the types counting from it
             foreach ($types as $t) {
+                $root = $parents[(int) $t['id']] ?? (int) $t['id'];
+                $pool[$root][0] = ($pool[$root][0] ?? 0.0) + ($usage[$employeeId][(int) $t['id']]['approved'] ?? 0.0);
+                $pool[$root][1] = ($pool[$root][1] ?? 0.0) + ($usage[$employeeId][(int) $t['id']]['pending'] ?? 0.0);
+            }
+            foreach ($types as $t) {
+                $id = (int) $t['id'];
                 $entitled = $t['days_per_year'] === null ? null : (float) $t['days_per_year'];
-                $used = $usage[$employeeId][(int) $t['id']]['approved'] ?? 0.0;
-                $pending = $usage[$employeeId][(int) $t['id']]['pending'] ?? 0.0;
+                $used = $usage[$employeeId][$id]['approved'] ?? 0.0;
+                $pending = $usage[$employeeId][$id]['pending'] ?? 0.0;
                 $from = self::availableFrom($hire, (int) $t['waiting_months']);
+                $parent = $parents[$id] ?? null;
+                $children = array_keys($parents, $id, true);
+                if ($parent !== null) { // e.g. casual leave: its own days, and no more than the annual balance has left
+                    $left = (float) $byId[$parent]['days_per_year'] - $pool[$parent][0] - $pool[$parent][1];
+                    $remaining = $entitled === null ? $left : min($entitled - $used - $pending, $left);
+                } elseif ($children) { // e.g. annual leave: the casual days come off it too
+                    $remaining = $entitled - $pool[$id][0] - $pool[$id][1];
+                } else {
+                    $remaining = $entitled === null ? null : $entitled - $used - $pending;
+                }
                 $out[$employeeId][] = [
                     'type' => $t,
                     'entitled' => $entitled,
                     'used' => $used,
                     'pending' => $pending,
-                    'remaining' => $entitled === null ? null : $entitled - $used - $pending,
+                    'remaining' => $remaining,
                     'available_from' => $from,
                     'locked' => $from !== null && $from > $today,
+                    'counts_from' => $parent !== null ? $byId[$parent] : null,
+                    'pool' => $children ? [
+                        'names' => [$t['name'], ...array_map(static fn ($c) => $byId[$c]['name'], $children)],
+                        'entitled' => $entitled, 'used' => $pool[$id][0], 'pending' => $pool[$id][1], 'remaining' => $remaining,
+                    ] : null,
                 ];
             }
         }
         return $out;
+    }
+
+    /**
+     * Leave types that count from another type's balance: type id => the id of the type it counts from. Only a type
+     * with a yearly number of days that counts from no other type can be counted from (casual → annual).
+     * @param list<array> $types rows of leave_types
+     * @return array<int, int>
+     */
+    public static function sharedBalances(array $types): array
+    {
+        $byId = array_column($types, null, 'id');
+        $out = [];
+        foreach ($types as $t) {
+            $p = (int) ($t['counts_from_id'] ?? 0);
+            if ($p && $p !== (int) $t['id'] && isset($byId[$p]) && $byId[$p]['days_per_year'] !== null && empty($byId[$p]['counts_from_id'])) {
+                $out[(int) $t['id']] = $p;
+            }
+        }
+        return $out;
+    }
+
+    /** @return list<array> the totals of shared balances in a list from balances() (e.g. annual + casual = 21) */
+    public static function pools(array $balances): array
+    {
+        return array_values(array_filter(array_column($balances, 'pool')));
     }
 
     /**
@@ -159,13 +213,11 @@ final class LeaveService
         if ($overlap) {
             throw new \DomainException(__('This period overlaps another leave request.'));
         }
-        if ($type['days_per_year'] !== null) {
-            foreach (self::balances($employeeId, (int) substr($start, 0, 4)) as $b) {
-                if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $days > $b['remaining']) {
-                    throw new \DomainException(__('Not enough :type balance (:left days left).', [
-                        ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),
-                    ]));
-                }
+        foreach (self::balances($employeeId, (int) substr($start, 0, 4)) as $b) { // casual leave also checks the annual balance it counts from
+            if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $days > $b['remaining']) {
+                throw new \DomainException(__('Not enough :type balance (:left days left).', [
+                    ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),
+                ]));
             }
         }
         return DB::tx(static function () use ($employeeId, $typeId, $start, $end, $days, $reason, $status, $reviewer, $attachment, $file): int {

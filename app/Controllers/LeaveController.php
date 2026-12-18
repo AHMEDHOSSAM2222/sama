@@ -121,7 +121,8 @@ final class LeaveController
         Auth::requirePermission('requests');
         view('leaves/types', [
             'title' => __('Leave types'),
-            'types' => DB::all('SELECT lt.*, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used FROM leave_types lt ORDER BY name'),
+            'types' => DB::all('SELECT lt.*, p.name AS counts_from_name, (SELECT COUNT(*) FROM leave_requests r WHERE r.leave_type_id = lt.id) AS used
+                                  FROM leave_types lt LEFT JOIN leave_types p ON p.id = lt.counts_from_id ORDER BY lt.name'),
         ]);
     }
 
@@ -135,9 +136,20 @@ final class LeaveController
             flash('error', __('Enter a name and a valid number of days (or leave days empty for unlimited).'));
             redirect('/leave-types');
         }
+        // "counts from the balance of": another type with days per year that counts from no other (casual → annual)
+        $from = (int) input_int('counts_from_id');
+        if ($from) {
+            $parent = DB::one('SELECT * FROM leave_types WHERE id = ?', [$from]);
+            $hasOwn = $id && DB::val('SELECT 1 FROM leave_types WHERE counts_from_id = ?', [(int) $id]);
+            if (!$parent || (int) $from === (int) $id || $parent['days_per_year'] === null || $parent['counts_from_id'] || $hasOwn) {
+                flash('error', __('A leave type can count only from a type with days per year that counts from no other type.'));
+                redirect('/leave-types');
+            }
+        }
         $data = [
             'name' => mb_substr($name, 0, 80),
             'days_per_year' => $days === '' ? null : $days,
+            'counts_from_id' => $from ?: null,
             'paid' => input('paid') ? 1 : 0,
             'waiting_months' => max(0, min(24, (int) input_int('waiting_months'))),
             'requires_attachment' => input('requires_attachment') ? 1 : 0,

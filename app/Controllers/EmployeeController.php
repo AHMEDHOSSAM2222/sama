@@ -268,6 +268,7 @@ final class EmployeeController
         $emp = $this->find((int) $id);
         $eid = (int) $emp['id'];
         $year = (int) (input_int('year') ?? date('Y'));
+        $yearBalances = LeaveService::balances($eid, $year);
         $from = max("$year-01-01", (string) ($emp['hire_date'] ?: "$year-01-01"));
         $to = min("$year-12-31", today());
         $days = $from <= $to ? (AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid]['days'] ?? []) : [];
@@ -302,7 +303,8 @@ final class EmployeeController
                     $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'],
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
             ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
-                'rows' => array_map(static fn ($b) => [$b['type']['name'], $b['entitled'] ?? __('Unlimited'), $b['used'], $b['pending'], $b['remaining'] ?? '', $b['available_from'] ?? ''], LeaveService::balances($eid, $year))],
+                'rows' => [...array_map(static fn ($b) => [$b['type']['name'], $b['entitled'] ?? __('Unlimited'), $b['used'], $b['pending'], $b['remaining'] ?? '', $b['available_from'] ?? ''], $yearBalances),
+                    ...array_map(static fn ($p) => [__('Total balance') . ' (' . implode(' + ', $p['names']) . ')', $p['entitled'], $p['used'], $p['pending'], $p['remaining'], ''], LeaveService::pools($yearBalances))]],
             ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],
                 'rows' => array_map(static fn ($l) => [$l['type_name'], $l['start_date'], $l['end_date'], (float) $l['days'], $l['reason'], __(ucfirst($l['status'])), $stepText($l, $leaveSteps[(int) $l['id']] ?? [])], $leaves)],
             ['name' => 'Permissions', 'headers' => ['Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status', 'Approval'],

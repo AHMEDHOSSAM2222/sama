@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 21;
+    public const SCHEMA_VERSION = 22;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -80,6 +80,18 @@ final class Installer
                     'waiting_months' => $days === null ? 0 : 3, // annual / casual leave after 3 months of service
                 ]);
             }
+            self::casualFromAnnual();
+        }
+    }
+
+    /** Links the casual leave type to the annual one, when there is exactly one of each (English or Arabic names). */
+    private static function casualFromAnnual(): void
+    {
+        $casual = DB::all("SELECT id FROM leave_types WHERE counts_from_id IS NULL AND (name LIKE '%casual%' OR name LIKE '%عارض%')");
+        $annual = DB::all("SELECT id FROM leave_types WHERE days_per_year IS NOT NULL AND counts_from_id IS NULL
+                             AND (name LIKE '%annual%' OR name LIKE '%اعتياد%' OR name LIKE '%سنوي%' OR name LIKE '%سنويه%')");
+        if (count($casual) === 1 && count($annual) === 1 && $casual[0]['id'] !== $annual[0]['id']) {
+            DB::update('leave_types', ['counts_from_id' => $annual[0]['id']], 'id = ?', [$casual[0]['id']]);
         }
     }
 
@@ -244,6 +256,11 @@ final class Installer
             self::addColumn('missions', 'attachment', 'VARCHAR(80) NULL AFTER purpose');
             self::addColumn('missions', 'attachment_name', 'VARCHAR(255) NULL AFTER attachment');
             self::addColumn('missions', 'attachment_mime', 'VARCHAR(60) NULL AFTER attachment_name');
+        }
+        if ($version < 22) { // casual leave counts from the annual balance (21 days in all, as the labour law has it)
+            if (self::addColumn('leave_types', 'counts_from_id', 'INT UNSIGNED NULL AFTER days_per_year')) {
+                self::casualFromAnnual();
+            }
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

@@ -99,6 +99,7 @@ final class TeamController
             'total' => AttendanceEngine::summarize($row['days']),
             'punches' => AttendanceController::punchesByDay($id, $from, $to),
             'balances' => LeaveService::balances($id, (int) date('Y')),
+            'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'requests' => $this->openRequests($id),
         ]);
     }
