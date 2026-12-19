@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 28;
+    public const SCHEMA_VERSION = 29;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -325,6 +325,10 @@ final class Installer
         if ($version < 28) { // IP terminals: where the last download stopped, so the next one reads only the punches after it
             self::addColumn('devices', 'att_next', 'INT UNSIGNED NULL AFTER log_count');
             self::addColumn('devices', 'att_mark', 'VARCHAR(80) NULL AFTER att_next');
+        }
+
+        if ($version < 29) { // IP terminals: when the terminal last answered, even if the download then stopped
+            self::addColumn('devices', 'last_contact_at', 'DATETIME NULL AFTER last_seen_at');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

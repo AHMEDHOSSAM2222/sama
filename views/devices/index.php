@@ -26,13 +26,14 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
     <div class="table-wrap"><table>
       <thead><tr><th><?= e(__('Terminal')) ?></th><th><?= e(__('Status')) ?></th><th><?= e(__('Last seen')) ?></th><th class="right"><?= e(__('Users')) ?></th><th class="right"><?= e(__('Fingerprints')) ?></th><th><?= e(__('Last punch')) ?></th><th></th></tr></thead>
       <tbody>
-      <?php foreach ($devices as $d): $online = DeviceService::isOnline($d['last_seen_at'], $d['mode']); $pull = $d['mode'] === 'pull'; ?>
+      <?php foreach ($devices as $d): $pull = $d['mode'] === 'pull'; ?>
         <tr>
           <td><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a><br><small class="mono muted"><?= e($d['serial_number']) ?></small>
             <br><span class="badge" title="<?= e(__($pull ? 'The server downloads punches from the terminal\'s IP address' : 'The terminal sends punches to the server')) ?>"><?= e($pull ? __('IP') . ' ' . $d['ip_address'] . ((int) $d['port'] !== 4370 ? ':' . $d['port'] : '') : __('Cloud server (push)')) ?></span><?= $d['location'] || $d['branch'] ? '<br><small class="muted">' . ($d['branch'] ? icon('pin') . ' ' . e(org_label($d['company'], $d['branch'])) . ($d['location'] ? ' · ' : '') : '') . e($d['location'] ?? '') . '</small>' : '' ?></td>
           <td>
             <?php if (!$d['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
-            <?php else: ?><span class="badge <?= $online ? 'badge-online' : 'badge-offline' ?>"><span class="dot"></span> <?= e(__($online ? 'Online' : 'Offline')) ?></span><?php endif; ?>
+            <?php else: ?><?= DeviceService::badge($d) ?><?php endif; ?>
+            <?php if ($pull && $d['log_count'] !== null && (int) $d['att_next'] < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format((int) $d['att_next']), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
             <?php if ($d['pending_cmds']): ?><br><small class="muted"><?= e(__(':n commands queued', [':n' => (int) $d['pending_cmds']])) ?></small><?php endif; ?>
           </td>
           <td class="nowrap"><small><?= e($d['last_seen_at'] ?? '—') ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>

@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS devices (
   last_error    VARCHAR(255) NULL,
   approved      TINYINT(1)   NOT NULL DEFAULT 0,
   last_seen_at  DATETIME NULL,
+  last_contact_at DATETIME NULL,                   -- IP terminals: when it last answered (even if the download then stopped)
   last_ip       VARCHAR(45)  NULL,
   push_version  VARCHAR(20)  NULL,
   firmware      VARCHAR(80)  NULL,

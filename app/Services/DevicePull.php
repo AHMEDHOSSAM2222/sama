@@ -116,6 +116,7 @@ final class DevicePull
         $step = 'reading its details';
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
+            DB::update('devices', ['log_count' => $info['records']], 'id = ?', [$id]);   // shown with how many were downloaded so far
             $step = 'setting its clock';
             if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
                 $result['clock'] = $info['time'];
@@ -326,7 +327,9 @@ final class DevicePull
             throw new \RuntimeException('another download from this terminal is still running');   // not saved as the terminal's error
         }
         try {
-            return self::client($device)->connect();
+            $zk = self::client($device)->connect();
+            DB::update('devices', ['last_contact_at' => now()], 'id = ?', [$device['id']]);   // it answers: address and Comm Key are right
+            return $zk;
         } catch (\RuntimeException $e) {
             DB::unlock(self::deviceLock($device));
             self::saved($device, null, $e->getMessage());

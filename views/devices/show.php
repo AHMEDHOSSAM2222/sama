@@ -1,8 +1,8 @@
-<?php use App\Services\DeviceService; $pull = $device['mode'] === 'pull'; $online = DeviceService::isOnline($device['last_seen_at'], $device['mode']); ?>
+<?php use App\Services\DeviceService; $pull = $device['mode'] === 'pull'; ?>
 <div class="toolbar">
   <a class="btn btn-ghost" href="<?= e(url('/devices')) ?>">← <?= e(__('Fingerprint terminals')) ?></a>
   <?php if (!$device['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
-  <?php else: ?><span class="badge <?= $online ? 'badge-online' : 'badge-offline' ?>"><span class="dot"></span> <?= e(__($online ? 'Online' : 'Offline')) ?></span><?php endif; ?>
+  <?php else: ?><?= DeviceService::badge($device) ?><?php endif; ?>
   <span class="badge"><?= e($pull ? __('By IP address (pull)') : __('Cloud server (push)')) ?></span>
   <span class="spacer"></span>
   <?php if (!$device['approved']): ?>
@@ -67,6 +67,11 @@
           <dt><?= e(__($pull ? 'Protocol' : 'Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
           <?php if (!$pull): ?><dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd><?php endif; ?>
           <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
+          <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e($device['last_contact_at'] ?? '—') ?></dd><?php endif; ?>
+          <?php if ($pull && $device['log_count'] !== null && (int) $device['att_next'] < (int) $device['log_count']): ?>
+          <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format((int) $device['att_next'])) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
+            <br><small class="muted"><?= e(__('The next download carries on from there, by itself every 5 minutes.')) ?></small></dd>
+          <?php endif; ?>
           <dt><?= e(__('Users / fingerprints / logs')) ?></dt><dd><?= e($device['user_count'] ?? '—') ?> / <?= e($device['fp_count'] ?? '—') ?> / <?= e($device['log_count'] ?? '—') ?></dd>
         </dl>
         <button class="btn btn-primary"><?= e(__('Save')) ?></button>

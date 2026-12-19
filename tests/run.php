@@ -1529,6 +1529,9 @@ test('pull terminal: a big punch log that stops half way is saved as far as it g
         $d = $device();
         assert_eq([819, 819], [(int) $d['att_next'], $stored()], 'the punches of the two blocks are saved');
         assert_eq(bin2hex(pack('va24CVCa8', 0, '7018', 1, ZkClient::encodeTime($punch(818)['time']), 0, '')), $d['att_mark'], 'the last one read');
+        assert_eq(['failing', 2000], [DeviceService::status($d), (int) $d['log_count']], 'it answers, the download stopped: not "offline"');
+        assert_true(str_contains(DeviceService::badge($d), 'Answers, download failing'));
+        assert_eq('offline', DeviceService::status(['last_contact_at' => date('Y-m-d H:i:s', time() - 3600)] + $d), 'no answer for an hour');
         $msg = DevicePull::explain((string) $d['last_error'], $d);
         assert_true(str_contains($msg, 'The punches read so far are saved (819 of 2000)') && str_contains($msg, 'carries on from where this one stopped'), $msg);
 
@@ -1541,6 +1544,7 @@ test('pull terminal: a big punch log that stops half way is saved as far as it g
         $r = DevicePull::run($device());
         assert_eq([1186, 1186, 2005], [$r['read'], $r['new'], $r['records']]);
         assert_eq([2005, 2005, null], [(int) $device()['att_next'], $stored(), $device()['last_error']]);
+        assert_eq('online', DeviceService::status($device()));
         $asked = fake_zk_state($big)['chunk_log'];
         assert_eq([4 + 818 * 40, 40], $asked[0], 'first the last punch read before, to see it is still there');
         assert_eq(4 + 819 * 40, $asked[1][0], 'then from the next one on');

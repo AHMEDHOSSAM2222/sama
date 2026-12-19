@@ -201,6 +201,32 @@ final class DeviceService
         return count($emps);
     }
 
+    /**
+     * online: punches came in lately. failing (IP terminals): the terminal answers (address and Comm Key are right), but
+     * the last download stopped. offline: it has not answered lately.
+     */
+    public static function status(array $device): string
+    {
+        if (($device['mode'] ?? 'push') !== 'pull') {
+            return self::isOnline($device['last_seen_at'] ?? null, 'push') ? 'online' : 'offline';
+        }
+        if (!empty($device['last_error'])) {
+            return self::isOnline($device['last_contact_at'] ?? null, 'pull') ? 'failing' : 'offline';
+        }
+        return self::isOnline($device['last_seen_at'] ?? null, 'pull') ? 'online' : 'offline';
+    }
+
+    /** The status badge of a terminal (see status()). */
+    public static function badge(array $device): string
+    {
+        [$class, $label] = match (self::status($device)) {
+            'online' => ['badge-online', __('Online')],
+            'failing' => ['badge-late', __('Answers, download failing')],
+            default => ['badge-offline', __('Offline')],
+        };
+        return '<span class="badge ' . $class . '"><span class="dot"></span> ' . e($label) . '</span>';
+    }
+
     public static function isOnline(?string $lastSeen, string $mode = 'push'): bool
     {
         return $lastSeen !== null && time() - strtotime($lastSeen) < ($mode === 'pull' ? self::PULL_ONLINE_SECONDS : self::ONLINE_SECONDS);
