@@ -105,13 +105,14 @@ final class DevicePull
     /**
      * Runs the queued commands and stores new punches.
      * @param string|null $from re-read punches since this date (Y-m-d) instead of only the latest ones
-     * @return array{read:int, new:int, done:int, failed:int, clock:?string}
+     * @return array{read:int, new:int, records:int, done:int, failed:int, clock:?string}
+     *         read = punches downloaded this time (the ones after those read before), records = punches on the terminal
      */
     public static function run(array $device, ?string $from = null): array
     {
         $zk = self::connect($device);
         $id = (int) $device['id'];
-        $result = ['read' => 0, 'new' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
+        $result = ['read' => 0, 'new' => 0, 'records' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
         $step = 'reading its details';
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
@@ -156,26 +157,41 @@ final class DevicePull
             }
 
             // Punches first: they matter most, and are saved even if sending employees fails afterwards.
+            // Only the punches after the last one read are downloaded, and they are saved block by block, so a download
+            // that stops half way keeps what it got and the next one carries on from there.
             $step = 'reading punches';
-            try {
-                $rows = $zk->attendance();
-            } catch (\RuntimeException $e) {
-                if ($e instanceof \PDOException) {
-                    throw $e;
-                }
-                // Once more on a new session: a terminal that stalled half way usually sends everything the second time.
-                $zk->reconnect();
-                $rows = $zk->attendance();
-            }
-            $result['read'] = count($rows);
             $since = $from !== null ? $from . ' 00:00:00' : self::since($id);
-            $result['new'] = DeviceService::storePunches($id, (static function () use ($rows, $since) {
-                foreach ($rows as $r) {
-                    if ($r['time'] >= $since) {
-                        yield [$r['pin'], $r['time'], $r['state'], $r['verify']];
+            $cursor = $from !== null ? [0, null] : [(int) ($device['att_next'] ?? 0), $device['att_mark'] ?? null];
+            $save = static function (array $rows, int $next, ?string $mark) use ($id, $since, &$result, &$cursor): void {
+                $result['read'] += count($rows);
+                $result['new'] += DeviceService::storePunches($id, (static function () use ($rows, $since) {
+                    foreach ($rows as $r) {
+                        if ($r['time'] >= $since) {
+                            yield [$r['pin'], $r['time'], $r['state'], $r['verify']];
+                        }
                     }
+                })());
+                $cursor = [$next, $mark];
+                DB::update('devices', ['att_next' => $next, 'att_mark' => $mark], 'id = ?', [$id]);
+            };
+            for ($try = 1; ; $try++) {
+                $before = $cursor[0];
+                try {
+                    $result['records'] = $zk->punches($cursor[0], $cursor[1], $save);
+                    break;
+                } catch (\RuntimeException $e) {
+                    if ($e instanceof \PDOException) {
+                        throw $e;
+                    }
+                    // Once more on a new session, from the last punch saved: a terminal that stalled half way usually
+                    // carries on. Again while each try gets further, up to three tries.
+                    if ($try >= 3 || ($try > 1 && $cursor[0] === $before)) {
+                        throw new \RuntimeException(sprintf('%s (punches read so far: %d of %d; the next download carries on from there)',
+                            $e->getMessage(), $cursor[0], max($cursor[0], (int) ($info['records'] ?? 0))), (int) $e->getCode(), $e);
+                    }
+                    $zk->reconnect();
                 }
-            })());
+            }
 
             $step = 'sending employees';
             foreach ($commands as $c) {
@@ -267,6 +283,11 @@ final class DevicePull
         }
         if (str_contains($error, 'another download from this terminal is still running')) {
             return __('A download from this terminal is still running (the automatic one every 5 minutes, the scheduled task or another user). The terminal talks to one program at a time; wait a minute and try again.');
+        }
+        if (preg_match('/stopped answering while reading punches.*punches read so far: (\d+) of (\d+)/', $error, $m)) {
+            return __('Connected to the terminal (the Comm Key is right), but it stopped answering while reading punches. The punches read so far are saved (:done of :total) and the next download carries on from where this one stopped, by itself within 5 minutes or when you click "Download punches now". If it stops again and again, change Protocol on this page (TCP or UDP), save and try again. Technical detail: :e', [
+                ':done' => $m[1], ':total' => $m[2], ':e' => $error,
+            ]);
         }
         if (preg_match('/stopped answering while (reading its details|setting its clock|reading punches|sending employees)/', $error, $m)) {
             return __('Connected to the terminal (the Comm Key is right), but it stopped answering while :step. Click "Download punches now" again: punches already saved are kept and duplicates are ignored. If it keeps stopping at the same step, change Protocol on this page (TCP or UDP), save and try again, and run scripts/zk-test.php on this computer to see where it stops. Technical detail: :e', [

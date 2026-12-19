@@ -49,7 +49,7 @@ do {
         $label = date('Y-m-d H:i:s') . " {$d['name']} ({$d['ip_address']})";
         try {
             $r = DevicePull::run($d);
-            echo "$label: {$r['new']} new punches ({$r['read']} on terminal), {$r['done']} commands done"
+            echo "$label: {$r['new']} new punches ({$r['read']} read, {$r['records']} on terminal), {$r['done']} commands done"
                 . ($r['failed'] ? ", {$r['failed']} failed" : '') . ($r['clock'] ? ", clock fixed (was {$r['clock']})" : '') . "\n";
         } catch (Throwable $e) {
             $failed++;

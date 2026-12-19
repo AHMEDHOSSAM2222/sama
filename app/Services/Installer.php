@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 27;
+    public const SCHEMA_VERSION = 28;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -320,6 +320,11 @@ final class Installer
             if (DB::val("SELECT 1 FROM attendance_logs WHERE source IN ('webauthn','kiosk') AND punch_time >= ? LIMIT 1", [date('Y-m-d H:i:s', strtotime('-30 days'))])) {
                 Settings::set('browser_fingerprint', '1');
             }
+        }
+
+        if ($version < 28) { // IP terminals: where the last download stopped, so the next one reads only the punches after it
+            self::addColumn('devices', 'att_next', 'INT UNSIGNED NULL AFTER log_count');
+            self::addColumn('devices', 'att_mark', 'VARCHAR(80) NULL AFTER att_next');
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

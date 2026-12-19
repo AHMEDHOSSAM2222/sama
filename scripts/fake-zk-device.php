@@ -18,7 +18,9 @@ declare(strict_types=1);
  * mute_once (the same, but only the next time each command comes; then it answers again),
  * slow ({"1503": 8} = takes 8 seconds before answering that command, like a terminal preparing many punches),
  * rwb_stream (true = answers a buffered read with the data stream at once), drop_ack (N = loses the final
- * ACK of the next N UDP data blocks, like a lost packet),
+ * ACK of the next N UDP data blocks, like a lost packet), chunk_limit (N = answers only the next N blocks of a table,
+ * then stops answering them, like a terminal that stalls half way), lossy_over (N = over UDP every block bigger than
+ * N bytes loses a packet, like a busy link), chunk_log (the blocks asked for, [start, size], the latest 100),
  * users[], attendance[].
  */
 
@@ -200,7 +202,18 @@ function handle(Conn $c, string $packet, string $stateFile): array
             break;
         case Zk::CMD_READ_CHUNK:
             $r = unpack('Vstart/Vsize', $data);
+            if (isset($s['chunk_limit'])) {
+                if ($s['chunk_limit'] <= 0) {
+                    save_state($stateFile, $s);
+                    return [];
+                }
+                $s['chunk_limit']--;
+            }
+            $s['chunk_log'] = array_slice([...($s['chunk_log'] ?? []), [$r['start'], $r['size']]], -100);
             $out = $stream(substr($c->pending, $r['start'], $r['size']));
+            if ($c->peer !== null && isset($s['lossy_over']) && $r['size'] > $s['lossy_over'] && count($out) > 3) {
+                array_splice($out, 2, 1);   // the second data packet gets lost on the way
+            }
             if ($c->peer !== null && ($s['drop_ack'] ?? 0) > 0) {
                 array_pop($out);   // the final ACK_OK gets lost on the way
                 $s['drop_ack']--;

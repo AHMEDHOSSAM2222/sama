@@ -55,6 +55,8 @@ final class ZkClient
     private ?array $users = null;
     private int $userSize = 0;
     private bool $dirty = false;   // users changed: the terminal needs CMD_REFRESHDATA
+    private int $block = 0;        // bytes asked for per block of a table: smaller after a block got lost on the way
+    private int $packets = 0;      // packets received so far (tells a block that came incomplete from one that got no answer)
     /** @var (\Closure(string $line): void)|null */
     private ?\Closure $log = null;
 
@@ -412,42 +414,135 @@ final class ZkClient
      */
     public function attendance(): array
     {
+        $rows = [];
+        $this->punches(0, null, static function (array $batch) use (&$rows): void {
+            array_push($rows, ...$batch);
+        });
+        return $rows;
+    }
+
+    /**
+     * Reads the punches from record number $from on. A terminal adds new punches after the old ones, which stay where
+     * they are, so a download only needs the records after the last one it read. $mark is that record as it was read
+     * (hex): when it is not there any more (the log was cleared, or its oldest punches deleted), every punch is read again.
+     * $save gets the punches block by block — fn(list<punch> $rows, int $next, ?string $mark) — so a download that stops
+     * half way keeps what it got, and the next one starts where it stopped.
+     * @return int how many punches the terminal holds
+     */
+    public function punches(int $from, ?string $mark, \Closure $save): int
+    {
         $count = $this->sizes(true)['records'];
         if ($count === 0) {
-            return [];
+            $save([], 0, null);
+            return 0;
         }
-        $data = self::stripSize($this->readData(self::CMD_ATTLOG_RRQ));
-        $size = intdiv(strlen($data), $count);
-        if (!in_array($size, [8, 16, 40], true)) {
-            $size = strlen($data) % 40 === 0 ? 40 : (strlen($data) % 16 === 0 ? 16 : 8);
+        if ($from > $count || $mark === null || $mark === '' || strlen($mark) % 2 !== 0 || !in_array(intdiv(strlen($mark), 2), [8, 16, 40], true)) {
+            [$from, $mark] = [0, null];   // a cleared log, or nothing read yet
         }
-        $byUid = [];
-        if ($size === 8) {   // oldest format stores the internal uid: map it to the PIN
-            foreach ($this->users() as $u) {
-                $byUid[$u['uid']] = $u['user_id'];
+        if ($from === $count && $from > 0) {
+            $this->log("  no new punches ($count on the terminal, all read before)");
+            return $count;
+        }
+        $byUid = null;
+        while (true) {
+            [$total, $data] = $this->openTable(self::CMD_ATTLOG_RRQ);
+            if ($total === null) {   // the terminal sent the whole table at once
+                $data = self::stripSize($data);
+                $size = $mark !== null && strlen($data) % intdiv(strlen($mark), 2) === 0 ? intdiv(strlen($mark), 2) : self::recordSize(strlen($data), $count);
+                $byUid ??= $size === 8 ? $this->uidMap() : [];
+                $records = $data === '' ? [] : str_split(substr($data, 0, intdiv(strlen($data), $size) * $size), $size);
+                if ($from > 0 && bin2hex($records[$from - 1] ?? '') !== $mark) {
+                    $this->log('  the punches read before are not on the terminal any more: reading all of them again');
+                    $from = 0;
+                }
+                $rows = [];
+                foreach (array_slice($records, $from) as $rec) {
+                    if ($r = self::record($rec, $size, $byUid)) {
+                        $rows[] = $r;
+                    }
+                }
+                $save($rows, count($records), $records ? bin2hex(end($records)) : null);
+                return max($count, count($records));
             }
-        }
-        $out = [];
-        foreach (str_split($data, $size) as $rec) {
-            if (strlen($rec) < $size) {
-                break;
-            }
-            if ($size === 8) {
-                $r = unpack('vuid/Cverify/Vtime/Cstate', $rec);
-                $pin = $byUid[$r['uid']] ?? (string) $r['uid'];
-            } elseif ($size === 16) {
-                $r = unpack('Vpin/Vtime/Cverify/Cstate', $rec);
-                $pin = (string) $r['pin'];
+            // The table starts with its length (4 bytes), then one record after the other.
+            if ($mark !== null && ($total - 4) % intdiv(strlen($mark), 2) === 0) {
+                $size = intdiv(strlen($mark), 2);
             } else {
-                $r = unpack('vuid/a24pin/Cverify/Vtime/Cstate', $rec);
-                $pin = self::cstr($r['pin']);
+                $size = self::recordSize($total - 4, $count);
             }
-            $time = self::decodeTime($r['time']);
-            if ($pin !== '' && $time !== null) {
-                $out[] = ['pin' => $pin, 'time' => $time, 'state' => $r['state'], 'verify' => $r['verify']];
+            $header = ($total - 4) % $size === 0 ? 4 : ($total % $size === 0 ? 0 : 4);
+            if ($size === 8 && $byUid === null) {
+                $this->command(self::CMD_FREE_DATA);   // the oldest format stores internal numbers: read the people first
+                $byUid = $this->uidMap();
+                continue;
             }
+            break;
         }
-        return $out;
+        $byUid ??= [];
+        $start = $header + $from * $size;
+        if ($from > 0 && ($start > $total || bin2hex($this->readBlocks($start - $size, $start)) !== $mark)) {
+            $this->log('  the punches read before are not on the terminal any more: reading all of them again');
+            [$from, $start] = [0, $header];
+        }
+        $this->log(sprintf('  reading punches %d to %d (%d bytes each)', $from + 1, intdiv($total - $header, $size), $size));
+        $rest = '';
+        $next = $from;
+        $this->readBlocks($start, $total, static function (string $bytes) use (&$rest, &$next, &$mark, $size, $byUid, $save): void {
+            $buf = $rest . $bytes;
+            $whole = intdiv(strlen($buf), $size) * $size;
+            $rest = (string) substr($buf, $whole);
+            if ($whole === 0) {
+                return;
+            }
+            $rows = [];
+            foreach (str_split(substr($buf, 0, $whole), $size) as $rec) {
+                if ($r = self::record($rec, $size, $byUid)) {
+                    $rows[] = $r;
+                }
+                $mark = bin2hex($rec);
+            }
+            $next += intdiv($whole, $size);
+            $save($rows, $next, $mark);
+        });
+        $this->command(self::CMD_FREE_DATA);
+        return max($count, $next);
+    }
+
+    /** Bytes per punch, from the size of the table and the number of punches the terminal reported. */
+    private static function recordSize(int $bytes, int $count): int
+    {
+        $size = $count > 0 ? intdiv($bytes, $count) : 0;
+        if (in_array($size, [8, 16, 40], true) && $bytes % $count === 0) {
+            return $size;
+        }
+        return $bytes % 40 === 0 ? 40 : ($bytes % 16 === 0 ? 16 : 8);
+    }
+
+    /** @return array<int, string> internal user number → PIN (the oldest punch format stores the internal number) */
+    private function uidMap(): array
+    {
+        $map = [];
+        foreach ($this->users() as $u) {
+            $map[$u['uid']] = $u['user_id'];
+        }
+        return $map;
+    }
+
+    /** @return array{pin:string, time:string, state:int, verify:int}|null */
+    private static function record(string $rec, int $size, array $byUid): ?array
+    {
+        if ($size === 8) {
+            $r = unpack('vuid/Cverify/Vtime/Cstate', $rec);
+            $pin = $byUid[$r['uid']] ?? (string) $r['uid'];
+        } elseif ($size === 16) {
+            $r = unpack('Vpin/Vtime/Cverify/Cstate', $rec);
+            $pin = (string) $r['pin'];
+        } else {
+            $r = unpack('vuid/a24pin/Cverify/Vtime/Cstate', $rec);
+            $pin = self::cstr($r['pin']);
+        }
+        $time = self::decodeTime($r['time']);
+        return $pin !== '' && $time !== null ? ['pin' => $pin, 'time' => $time, 'state' => $r['state'], 'verify' => $r['verify']] : null;
     }
 
     // ------------------------------------------------------------------ ADMS command bridge
@@ -552,6 +647,7 @@ final class ZkClient
                 throw new \RuntimeException('no answer');
             }
         }
+        $this->packets++;
         $h = unpack('vcode/vsum/vsession/vreply', $packet);
         $this->log(sprintf('  < reply %d  session %d  %d bytes  %s', $h['code'], $h['session'], strlen($packet), bin2hex(substr($packet, 0, 48))));
         return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
@@ -581,50 +677,112 @@ final class ZkClient
     /** Reads a large table (users / punches): buffered read on current firmware, direct command on old firmware. */
     private function readData(int $cmd, int $fct = 0, string $legacyArg = ''): string
     {
+        [$total, $data] = $this->openTable($cmd, $fct, $legacyArg);
+        if ($total === null) {
+            return $data;
+        }
+        $out = $this->readBlocks(0, $total);
+        $this->command(self::CMD_FREE_DATA);
+        return $out;
+    }
+
+    /**
+     * Asks the terminal for a table. Returns [its size, ''] when it is to be read block by block (then CMD_FREE_DATA
+     * when done), or [null, the table] when the terminal sent all of it at once.
+     * @return array{0:?int, 1:string}
+     */
+    private function openTable(int $cmd, int $fct = 0, string $legacyArg = ''): array
+    {
         $this->log("  (waiting up to {$this->dataTimeout} s while the terminal prepares the table)");
         [$code, $data] = $this->command(self::CMD_READ_BUFFER, pack('cvVV', 1, $cmd, $fct, 0), $this->dataTimeout);
         if ($code === self::CMD_DATA) {
-            return $data;
+            return [null, $data];
         }
         if ($code === self::CMD_PREPARE_DATA) {   // some firmware streams the table straight away
             $out = $this->collectStream();
             $this->command(self::CMD_FREE_DATA);
-            return $out;
+            return [null, $out];
         }
         if ($code === self::ACK_OK && strlen($data) >= 5) {
-            $size = unpack('V', substr($data, 1, 4))[1];
-            $max = $this->transport === 'tcp' ? 0xFFC0 : 16 * 1024;
-            $out = '';
-            for ($start = 0; $start < $size; $start += $max) {
-                $out .= $this->readChunk($start, min($max, $size - $start));
-            }
-            $this->command(self::CMD_FREE_DATA);
-            return $out;
+            return [unpack('V', substr($data, 1, 4))[1], ''];
         }
         // Old firmware without buffered reads.
         $this->send($cmd, $legacyArg);
         $out = $this->collect();
         $this->command(self::CMD_FREE_DATA);
+        return [null, $out];
+    }
+
+    /** The most a terminal sends in one block, and the least we go down to when blocks get lost (UDP). */
+    private function maxBlock(): int
+    {
+        return $this->transport === 'tcp' ? 0xFFC0 : 16 * 1024;
+    }
+
+    private const MIN_BLOCK = 1024;
+
+    /**
+     * Reads bytes $start … $end of the prepared table, block by block. $each gets every block as it arrives;
+     * without it the bytes are returned.
+     */
+    private function readBlocks(int $start, int $end, ?\Closure $each = null): string
+    {
+        if ($this->block <= 0 || $this->block > $this->maxBlock()) {
+            $this->block = $this->maxBlock();
+        }
+        $out = '';
+        for ($pos = $start; $pos < $end;) {
+            $bytes = $this->readBlock($pos, min($this->block, $end - $pos));
+            $pos += strlen($bytes);
+            if ($each) {
+                $each($bytes);
+            } else {
+                $out .= $bytes;
+            }
+        }
         return $out;
     }
 
-    private function readChunk(int $start, int $size): string
+    /**
+     * One block. When a UDP block keeps arriving incomplete (a packet lost on the way), the rest of the table is asked
+     * for in smaller blocks: fewer packets at once get through a busy link. A terminal that does not answer at all has
+     * stalled: then a new session (the caller) is what helps.
+     */
+    private function readBlock(int $start, int $size): string
     {
-        for ($try = 0; $try < 3; $try++) {
+        $tries = $size > self::MIN_BLOCK ? 2 : 4;
+        $silent = 0;
+        for ($try = 1; $try <= $tries; $try++) {
+            $packets = $this->packets;
             $this->send(self::CMD_READ_CHUNK, pack('VV', $start, $size));
             try {
                 $data = $this->collect();
             } catch (\RuntimeException $e) {
-                if ($this->transport === 'tcp' || $try === 2) {
+                if ($this->transport === 'tcp') {
+                    // The rest of this answer may still come: only a new session is clean. It asks for smaller blocks.
+                    $this->block = max(self::MIN_BLOCK * 16, intdiv($size, 2));
                     throw $e;
                 }
-                $this->log("  block $start:$size incomplete, asking again");
-                $this->drain();   // a UDP packet was lost: drop the rest of this answer and ask again
-                continue;
+                if ($this->packets === $packets && ++$silent >= 2) {
+                    throw $e;   // no answer at all, twice
+                }
+                $data = null;
             }
-            if (strlen($data) >= $size) {
+            if ($data !== null && strlen($data) >= $size) {
                 return substr($data, 0, $size);
             }
+            if ($this->transport === 'udp') {
+                $this->log("  block $start:$size incomplete, asking again");
+                $this->drain();   // drop what is left of this answer before asking again
+                if ($try >= 2) {
+                    usleep(300_000 * $try);
+                }
+            }
+        }
+        if ($size > self::MIN_BLOCK) {
+            $this->block = max(self::MIN_BLOCK, min($this->block, intdiv($size, 2)));
+            $this->log("  asking for smaller blocks ({$this->block} bytes)");
+            return $this->readBlocks($start, $start + $size);
         }
         throw new \RuntimeException("cannot read data block $start:$size");
     }

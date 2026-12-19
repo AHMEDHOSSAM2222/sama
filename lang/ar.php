@@ -1560,4 +1560,5 @@ return [
     'Only the admin turns this on or off.' => 'الأدمن بس هو اللي يفتحها أو يقفلها.',
     'Punch in and out at the fingerprint terminal. Your punches show here.' => 'بصمة الحضور والانصراف بتبقى على جهاز البصمة، وبصماتك بتظهر هنا.',
     'With a login the employee can see their attendance, request leave and see payslips.' => 'بالحساب ده الموظف يقدر يشوف حضوره ويطلب إجازة ويشوف قسائم راتبه.',
+    'Connected to the terminal (the Comm Key is right), but it stopped answering while reading punches. The punches read so far are saved (:done of :total) and the next download carries on from where this one stopped, by itself within 5 minutes or when you click "Download punches now". If it stops again and again, change Protocol on this page (TCP or UDP), save and try again. Technical detail: :e' => 'اتوصلنا بالجهاز (والـ Comm Key صح)، بس الجهاز بطّل يرد وهو بينزّل الحركات. الحركات اللي نزلت لحد دلوقتي اتحفظت (:done من :total)، والتنزيل الجاي هيكمّل من مكان ما وقف، لوحده خلال 5 دقايق أو لما تدوس "نزّل الحركات دلوقتي". لو فضل يقف كل مرة، غيّر البروتوكول في الصفحة دي (TCP أو UDP) واحفظ وجرّب تاني. التفاصيل: :e',
 ];

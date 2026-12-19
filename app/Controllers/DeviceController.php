@@ -212,7 +212,7 @@ final class DeviceController
         set_time_limit(600);
         try {
             $r = DevicePull::run($device, $from);
-            $msg = __(':new new punches downloaded (:read stored on the terminal).', [':new' => $r['new'], ':read' => $r['read']]);
+            $msg = __(':new new punches downloaded (:read stored on the terminal).', [':new' => $r['new'], ':read' => $r['records']]);
             if ($r['done'] || $r['failed']) {
                 $msg .= ' ' . __(':n commands done.', [':n' => $r['done']]);
             }

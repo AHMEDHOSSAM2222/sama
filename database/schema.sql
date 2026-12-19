@@ -171,6 +171,8 @@ CREATE TABLE IF NOT EXISTS devices (
   user_count    INT NULL,
   fp_count      INT NULL,
   log_count     INT NULL,
+  att_next      INT UNSIGNED NULL,                 -- IP terminals: punches read so far (the next download starts after them)
+  att_mark      VARCHAR(80)  NULL,                 -- the last of them as read (hex), to see that the log was not cleared since
   attlog_stamp  VARCHAR(30)  NULL,
   operlog_stamp VARCHAR(30)  NULL,
   users_read_at DATETIME NULL,                     -- when the list of people on the terminal was last read (IP terminals)

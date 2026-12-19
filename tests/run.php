@@ -1408,8 +1408,11 @@ test('pull terminal: queued employees uploaded, punches downloaded once, clock f
     assert_true(DeviceService::isOnline($d['last_seen_at'], 'pull'));
     assert_eq(2, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ? AND employee_id = ?', [$id, $emp]));
     assert_eq('face', DB::val("SELECT verify_mode FROM attendance_logs WHERE device_id = ? AND device_pin = '555' AND employee_id IS NULL", [$id]));
+    assert_eq(3, (int) $d['att_next'], 'where the download got to');
+    fake_zk_state($fake, static fn ($s) => ['chunk_log' => []] + $s);
     $again = DevicePull::run($d);
-    assert_eq([3, 0, 0], [$again['read'], $again['new'], $again['done']]);
+    assert_eq([0, 0, 0, 3], [$again['read'], $again['new'], $again['done'], $again['records']], 'nothing new: nothing read');
+    assert_eq([], fake_zk_state($fake)['chunk_log'], 'not even asked for');
 });
 
 test('pull terminal: an employee who leaves is removed at the next download; old punches only on re-download', function () use ($fake, $emp) {
@@ -1437,8 +1440,8 @@ test('pull terminal: an employee who leaves is removed at the next download; old
 
 test('pull terminal: a terminal that stalls while sending punches says which step stopped; nothing else is lost', function () use ($fake) {
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
-    DB::update('devices', ['transport' => 'tcp'], 'id = ?', [$d['id']]);
-    $d['transport'] = 'tcp';
+    DB::update('devices', ['transport' => 'tcp', 'att_next' => null, 'att_mark' => null], 'id = ?', [$d['id']]);   // read everything again
+    $d = ['transport' => 'tcp', 'att_next' => null, 'att_mark' => null] + $d;
     DeviceService::queue((int) $d['id'], "DATA UPDATE USERINFO PIN=1\tName=Stall Test");
     fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_READ_CHUNK]] + $s);
     try {
@@ -1461,12 +1464,100 @@ test('pull terminal: a terminal that stalls once while sending punches is asked 
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
     $stored = count(fake_zk_state($fake)['attendance']);
     foreach (['tcp', 'udp'] as $t) {
-        $d['transport'] = $t;
+        $d = ['transport' => $t, 'att_next' => null, 'att_mark' => null] + $d;   // read everything again
         fake_zk_state($fake, static fn ($s) => ['mute_once' => [ZkClient::CMD_READ_CHUNK]] + $s);
         $r = DevicePull::run($d);
         assert_eq($stored, $r['read'], "$t: all punches read the second time");
         assert_eq([], fake_zk_state($fake)['mute_once']);
         assert_eq(null, DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]));
+    }
+});
+
+test('pull terminal: a big punch log that stops half way is saved as far as it got; the next download carries on, later ones read only new punches', function () use ($zkDir) {
+    $punch = static fn (int $i, string $day = '2026-11-01') => ['pin' => (string) (7000 + $i % 40), 'time' => date('Y-m-d H:i:s', strtotime("$day 07:00:00") + $i * 60), 'state' => 0, 'verify' => 1];
+    $big = start_fake_zk("$zkDir/big.json", ['serial' => 'BIGLOG01', 'tcp' => false, 'users' => [], 'attendance' => array_map($punch, range(0, 1999))]);
+    $id = DB::insert('devices', ['serial_number' => 'BIGLOG01', 'name' => 'Big log', 'mode' => 'pull', 'ip_address' => '127.0.0.1',
+        'port' => $big['port'], 'transport' => 'udp', 'approved' => 1, 'users_read_at' => now()]);
+    $device = static fn () => DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+    $stored = static fn () => (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ?', [$id]);
+    $timeout = DevicePull::$dataTimeout;
+    DevicePull::$dataTimeout = 1;
+    try {
+        // 2000 punches of 40 bytes come in 16 KB blocks over UDP; the terminal stops answering after two of them
+        fake_zk_state($big, static fn ($s) => ['chunk_limit' => 2] + $s);
+        $e = null;
+        try {
+            DevicePull::run($device());
+        } catch (RuntimeException $e) {
+        }
+        assert_true($e !== null && str_contains($e->getMessage(), 'stopped answering while reading punches') && str_contains($e->getMessage(), 'punches read so far: 819 of 2000'), (string) $e?->getMessage());
+        $d = $device();
+        assert_eq([819, 819], [(int) $d['att_next'], $stored()], 'the punches of the two blocks are saved');
+        assert_eq(bin2hex(pack('va24CVCa8', 0, '7018', 1, ZkClient::encodeTime($punch(818)['time']), 0, '')), $d['att_mark'], 'the last one read');
+        $msg = DevicePull::explain((string) $d['last_error'], $d);
+        assert_true(str_contains($msg, 'The punches read so far are saved (819 of 2000)') && str_contains($msg, 'carries on from where this one stopped'), $msg);
+
+        // the next download carries on from there (5 more punches meanwhile)
+        fake_zk_state($big, static function ($s) use ($punch) {
+            unset($s['chunk_limit']);
+            array_push($s['attendance'], ...array_map(static fn ($i) => $punch($i, '2026-12-01'), range(0, 4)));
+            return ['chunk_log' => []] + $s;
+        });
+        $r = DevicePull::run($device());
+        assert_eq([1186, 1186, 2005], [$r['read'], $r['new'], $r['records']]);
+        assert_eq([2005, 2005, null], [(int) $device()['att_next'], $stored(), $device()['last_error']]);
+        $asked = fake_zk_state($big)['chunk_log'];
+        assert_eq([4 + 818 * 40, 40], $asked[0], 'first the last punch read before, to see it is still there');
+        assert_eq(4 + 819 * 40, $asked[1][0], 'then from the next one on');
+
+        // later downloads: nothing new is not even asked for; new punches only
+        fake_zk_state($big, static fn ($s) => ['chunk_log' => []] + $s);
+        assert_eq([0, 0, 2005], array_values(array_intersect_key(DevicePull::run($device()), array_flip(['read', 'new', 'records']))));
+        assert_eq([], fake_zk_state($big)['chunk_log']);
+        fake_zk_state($big, static function ($s) use ($punch) {
+            array_push($s['attendance'], ...array_map(static fn ($i) => $punch($i, '2026-12-02'), range(0, 2)));
+            return ['chunk_log' => []] + $s;
+        });
+        $r = DevicePull::run($device());
+        assert_eq([3, 3], [$r['read'], $r['new']]);
+        assert_eq([[4 + 2004 * 40, 40], [4 + 2005 * 40, 120]], fake_zk_state($big)['chunk_log'], 'two small blocks');
+
+        // the log was cleared and has new punches: all of them are read
+        fake_zk_state($big, static fn ($s) => ['attendance' => array_map(static fn ($i) => $punch($i, '2026-12-10'), range(0, 9))] + $s);
+        $r = DevicePull::run($device());
+        assert_eq([10, 10, 10], [$r['read'], $r['new'], (int) $device()['att_next']]);
+        // the oldest punches were deleted on the terminal and there are more than before: the last one read is not in its place
+        fake_zk_state($big, static fn ($s) => ['attendance' => array_map(static fn ($i) => $punch($i, '2026-12-10'), range(5, 16))] + $s);
+        $r = DevicePull::run($device());
+        assert_eq([12, 7, 12], [$r['read'], $r['new'], (int) $device()['att_next']], 'all read again, the ones already saved are skipped');
+        // "Re-download punches since" reads everything from the start
+        DeviceService::queue($id, "DATA QUERY ATTLOG StartTime=2026-12-01 00:00:00\tEndTime=2026-12-31 23:59:59");
+        assert_eq(12, DevicePull::run($device())['read']);
+        assert_eq(0, fake_zk_state($big)['bad_checksums']);
+    } finally {
+        DevicePull::$dataTimeout = $timeout;
+        stop_server($big);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);   // its fake terminal is gone: later downloads must not try it
+    }
+});
+
+test('ZK client: when big UDP blocks keep losing a packet, smaller blocks are asked for and every punch arrives', function () use ($zkDir) {
+    $att = array_map(static fn ($i) => ['pin' => (string) (100 + $i), 'time' => date('Y-m-d H:i:s', strtotime('2026-10-01 08:00:00') + $i * 60), 'state' => 0, 'verify' => 1], range(0, 1199));
+    $lossy = start_fake_zk("$zkDir/lossy.json", ['serial' => 'LOSSY01', 'tcp' => false, 'users' => [], 'attendance' => $att, 'lossy_over' => 4096]);
+    try {
+        $lines = [];
+        $zk = (new ZkClient('127.0.0.1', $lossy['port'], 0, 'udp', 1, 2))->onLog(static function ($l) use (&$lines) { $lines[] = $l; })->connect();
+        $rows = $zk->attendance();
+        $zk->disconnect();
+        assert_eq(1200, count($rows));
+        assert_eq(['100', '2026-10-01 08:00:00'], [$rows[0]['pin'], $rows[0]['time']]);
+        assert_eq(['1299', date('Y-m-d H:i:s', strtotime('2026-10-01 08:00:00') + 1199 * 60)], [$rows[1199]['pin'], $rows[1199]['time']]);
+        assert_true((bool) preg_grep('/asking for smaller blocks \(4096 bytes\)/', $lines), 'smaller blocks');
+        $sizes = array_column(fake_zk_state($lossy)['chunk_log'], 1);
+        assert_true(max(array_slice($sizes, -5)) <= 4096, 'the later blocks are small: ' . implode(',', $sizes));
+    } finally {
+        stop_server($lossy);
     }
 });
 
