@@ -58,12 +58,12 @@ final class DevicePull
     /** One download at a time across the web server and the scheduled script (a lock in the database). */
     public static function lock(): bool
     {
-        return (int) DB::val('SELECT GET_LOCK(?, 0)', [self::lockName()]) === 1;
+        return DB::lock(self::lockName());
     }
 
     public static function unlock(): void
     {
-        DB::val('SELECT RELEASE_LOCK(?)', [self::lockName()]);
+        DB::unlock(self::lockName());
     }
 
     private static function lockName(): string
@@ -278,6 +278,9 @@ final class DevicePull
     /** Turns a connection error into advice for HR (the technical text stays in devices.last_error). */
     public static function explain(string $error, array $device): string
     {
+        if (str_contains($error, 'SQLSTATE') || str_contains($error, 'server has gone away')) {
+            return __('This is not the terminal: the database (MySQL) closed its connection while the download was running. The system now opens it again by itself, so click "Download punches now" again: what was downloaded is kept. If it happens again, check that MySQL is running (on XAMPP: XAMPP Control Panel → MySQL) and look at its error log. Technical detail: :e', [':e' => $error]);
+        }
         if (str_contains($error, 'Comm Key')) {
             return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
         }
@@ -319,13 +322,13 @@ final class DevicePull
         if (empty($device['ip_address'])) {
             throw new \RuntimeException(__('This terminal has no IP address.'));
         }
-        if ((int) DB::val('SELECT GET_LOCK(?, ?)', [self::deviceLock($device), self::$busyWait]) !== 1) {
+        if (!DB::lock(self::deviceLock($device), self::$busyWait)) {
             throw new \RuntimeException('another download from this terminal is still running');   // not saved as the terminal's error
         }
         try {
             return self::client($device)->connect();
         } catch (\RuntimeException $e) {
-            DB::val('SELECT RELEASE_LOCK(?)', [self::deviceLock($device)]);
+            DB::unlock(self::deviceLock($device));
             self::saved($device, null, $e->getMessage());
             throw $e;
         }
@@ -336,7 +339,7 @@ final class DevicePull
         try {
             $zk->disconnect();
         } finally {
-            DB::val('SELECT RELEASE_LOCK(?)', [self::deviceLock($device)]);
+            DB::unlock(self::deviceLock($device));
         }
     }
 

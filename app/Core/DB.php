@@ -9,9 +9,28 @@ use PDOStatement;
 final class DB
 {
     private static ?PDO $pdo = null;
+    private static float $used = 0.0;   // when the connection was last used
+    /** @var array<string, true> named locks (GET_LOCK) this connection holds: taken again after a reconnect */
+    private static array $locks = [];
+
+    /**
+     * Seconds without a query after which the connection is checked before it is used. MySQL closes connections that
+     * stay idle too long (wait_timeout), e.g. while a fingerprint terminal takes minutes to send its punches.
+     */
+    public static int $idle = 20;
 
     public static function pdo(): PDO
     {
+        if (self::$pdo !== null && microtime(true) - self::$used > self::$idle && !self::$pdo->inTransaction()) {
+            try {
+                @self::$pdo->query('SELECT 1');
+            } catch (\PDOException $e) {
+                if (!self::lost($e, true)) {
+                    throw $e;
+                }
+                self::reconnect();
+            }
+        }
         if (self::$pdo === null) {
             $c = App::config('db');
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']);
@@ -22,19 +41,77 @@ final class DB
             ]);
             self::$pdo->exec("SET sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'");
         }
+        self::$used = microtime(true);
         return self::$pdo;
     }
 
     public static function setPdo(?PDO $pdo): void
     {
         self::$pdo = $pdo;
+        self::$locks = [];
+        self::$used = microtime(true);
+    }
+
+    /**
+     * The server closed the connection. $any: whatever was being sent (a check); otherwise only when the statement
+     * surely did not run, so it can be sent again.
+     */
+    private static function lost(\PDOException $e, bool $any = false): bool
+    {
+        $code = (int) ($e->errorInfo[1] ?? 0);
+        return in_array($code, [2006, 4031], true) || ($any && $code === 2013)
+            || ($code === 0 && preg_match('/gone away|Lost connection|disconnected by the server/i', $e->getMessage()));
+    }
+
+    /** Opens a new connection and takes back the named locks the old one held (if nobody else took them meanwhile). */
+    private static function reconnect(): void
+    {
+        $locks = array_keys(self::$locks);
+        self::$pdo = null;
+        self::$locks = [];
+        self::$used = microtime(true);
+        $pdo = self::pdo();
+        foreach ($locks as $name) {
+            $stmt = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+            $stmt->execute([$name]);
+            if ((int) $stmt->fetchColumn() === 1) {
+                self::$locks[$name] = true;
+            }
+        }
+    }
+
+    /** A named lock (GET_LOCK), waiting up to $wait seconds. It is taken back if the connection has to be opened again. */
+    public static function lock(string $name, int $wait = 0): bool
+    {
+        if ((int) self::val('SELECT GET_LOCK(?, ?)', [$name, $wait]) !== 1) {
+            return false;
+        }
+        self::$locks[$name] = true;
+        return true;
+    }
+
+    public static function unlock(string $name): void
+    {
+        unset(self::$locks[$name]);
+        self::val('SELECT RELEASE_LOCK(?)', [$name]);
     }
 
     /** @param array<int|string,mixed> $params */
     public static function run(string $sql, array $params = []): PDOStatement
     {
-        $stmt = self::pdo()->prepare($sql);
-        $stmt->execute($params);
+        try {
+            $stmt = self::pdo()->prepare($sql);
+            $stmt->execute($params);
+        } catch (\PDOException $e) {
+            // The server closed the connection (idle too long, or restarted) before the statement reached it:
+            // open a new one and send it again. Not inside a transaction: its earlier statements are gone with it.
+            if (self::$pdo === null || self::$pdo->inTransaction() || !self::lost($e)) {
+                throw $e;
+            }
+            self::reconnect();
+            $stmt = self::pdo()->prepare($sql);
+            $stmt->execute($params);
+        }
         return $stmt;
     }
 
@@ -95,13 +172,34 @@ final class DB
         if ($pdo->inTransaction()) {
             return $fn();
         }
-        $pdo->beginTransaction();
+        try {
+            $pdo->beginTransaction();
+        } catch (\PDOException $e) {
+            if (!self::lost($e)) {
+                throw $e;
+            }
+            self::reconnect();
+            $pdo = self::pdo();
+            $pdo->beginTransaction();
+        }
         try {
             $result = $fn();
             $pdo->commit();
             return $result;
         } catch (\Throwable $e) {
-            $pdo->rollBack();
+            try {
+                $pdo->rollBack();
+            } catch (\PDOException $r) {
+                if (!self::lost($r, true)) {
+                    throw $r;
+                }
+                // The connection went with its transaction (nothing of it was saved): the next statement gets a new one.
+                try {
+                    self::reconnect();
+                } catch (\Throwable) {
+                    self::$pdo = null;
+                }
+            }
             throw $e;
         }
     }

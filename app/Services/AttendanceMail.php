@@ -55,7 +55,7 @@ final class AttendanceMail
         if (!self::due($now)) {
             return $result;
         }
-        if (!(int) DB::val('SELECT GET_LOCK(?, 0)', ['sama_attendance_mail'])) {
+        if (!DB::lock('sama_attendance_mail')) {
             return $result; // another request is sending them right now
         }
         try {
@@ -74,7 +74,7 @@ final class AttendanceMail
                 $result['summaries'] = self::monthly($due['monthly']);
             }
         } finally {
-            DB::val('SELECT RELEASE_LOCK(?)', ['sama_attendance_mail']);
+            DB::unlock('sama_attendance_mail');
         }
         return $result;
     }

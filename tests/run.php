@@ -1473,6 +1473,41 @@ test('pull terminal: a terminal that stalls once while sending punches is asked 
     }
 });
 
+test('database: a connection MySQL closed meanwhile (a terminal that took long) is opened again, with its named locks', function () {
+    $idle = DB::$idle;
+    try {
+        foreach ([60, 0] as $wait) {   // 60: the statement finds the connection gone and is sent again; 0: the check before it finds it
+            DB::$idle = $wait;
+            assert_true(DB::lock('sama_test_reconnect'));
+            $first = (int) DB::val('SELECT CONNECTION_ID()');
+            DB::run('SET SESSION wait_timeout = 1');
+            sleep(2);   // MySQL closes the idle connection
+            assert_eq(1, (int) DB::val('SELECT 1'), "check after $wait s");
+            $second = (int) DB::val('SELECT CONNECTION_ID()');
+            assert_true($second !== $first, 'a new connection');
+            assert_eq($second, (int) DB::val('SELECT IS_USED_LOCK(?)', ['sama_test_reconnect']), 'it holds the lock again');
+            DB::unlock('sama_test_reconnect');
+            assert_eq(null, DB::val('SELECT IS_USED_LOCK(?)', ['sama_test_reconnect']));
+        }
+        // a transaction that was cut off is not quietly finished on a new connection
+        DB::$idle = 60;
+        DB::run('SET SESSION wait_timeout = 1');
+        assert_throws(static function (): void {
+            DB::tx(static function (): void {
+                DB::run('SELECT 1');
+                sleep(2);
+                DB::run('SELECT 2');
+            });
+        }, PDOException::class, '');
+        assert_eq(1, (int) DB::val('SELECT 1'), 'the next statement works');
+        // the device download says it is the database, not the terminal
+        $msg = DevicePull::explain('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away', ['ip_address' => '10.0.0.9', 'port' => 4370]);
+        assert_true(str_starts_with($msg, 'This is not the terminal: the database (MySQL) closed its connection'), $msg);
+    } finally {
+        DB::$idle = $idle;
+    }
+});
+
 test('pull terminal: a big punch log that stops half way is saved as far as it got; the next download carries on, later ones read only new punches', function () use ($zkDir) {
     $punch = static fn (int $i, string $day = '2026-11-01') => ['pin' => (string) (7000 + $i % 40), 'time' => date('Y-m-d H:i:s', strtotime("$day 07:00:00") + $i * 60), 'state' => 0, 'verify' => 1];
     $big = start_fake_zk("$zkDir/big.json", ['serial' => 'BIGLOG01', 'tcp' => false, 'users' => [], 'attendance' => array_map($punch, range(0, 1999))]);
