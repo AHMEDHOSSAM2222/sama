@@ -14,7 +14,7 @@ final class DashboardController
     public function index(): void
     {
         $user = Auth::requireLogin();
-        if (!Auth::can('attendance', $user)) { // the dashboard is about attendance
+        if (!Auth::can(Auth::SEE_ATTENDANCE, $user)) { // the dashboard is about attendance
             redirect(home_path($user));
         }
         $today = today();

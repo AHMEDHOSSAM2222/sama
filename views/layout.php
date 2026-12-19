@@ -47,16 +47,16 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
     <a class="brand" href="<?= e(url('/')) ?>"><?= logo_img('brand-logo', 'dark') ?></a>
     <nav class="nav">
       <?php /* Each office page shows only for users who were given it (Users page); the admin sees everything. */ ?>
-      <?php if ($can('attendance')): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
+      <?php if ($can(...Auth::SEE_ATTENDANCE)): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
       <?php if ($can('employees')): $onGroup = in_array($current, ['/employees/core', '/employees/collectors'], true); ?>
         <?= $nav('/employees', 'Employees', 'users', $onGroup) ?>
         <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/core', 'Core staff', 'building')) ?>
         <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/collectors', 'Collectors', 'user')) ?>
       <?php endif; ?>
-      <?php if ($can('attendance')): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
-      <?php if ($can('attendance', 'organization')): ?><?= $nav('/schedules', 'Team hours', 'calendar') ?><?php endif; ?>
+      <?php if ($can(...Auth::SEE_ATTENDANCE)): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
+      <?php if ($can('attendance', 'attendance_view', 'organization')): ?><?= $nav('/schedules', 'Team hours', 'calendar') ?><?php endif; ?>
       <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
-      <?php if ($can('payroll', 'payroll_approve')): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
+      <?php if ($can(...Auth::SEE_PAYROLL)): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
       <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>
       <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
       <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>

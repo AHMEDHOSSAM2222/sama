@@ -11,7 +11,7 @@ final class AttendanceController
 {
     public function daily(): void
     {
-        Auth::requirePermission('attendance');
+        Auth::requirePermission(...Auth::SEE_ATTENDANCE);
         $date = valid_date(input('date')) ? input('date') : today();
         $dept = input_int('department_id');
         $org = org_filter();
@@ -51,7 +51,7 @@ final class AttendanceController
 
     public function logs(): void
     {
-        Auth::requirePermission('attendance');
+        Auth::requirePermission(...Auth::SEE_ATTENDANCE);
         $from = valid_date(input('from')) ? input('from') : add_days(today(), -6);
         $to = valid_date(input('to')) ? input('to') : today();
         $emp = input_int('employee_id');
@@ -131,7 +131,7 @@ final class AttendanceController
 
     public function monthly(): void
     {
-        Auth::requirePermission('attendance');
+        Auth::requirePermission(...Auth::SEE_ATTENDANCE);
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         $dept = input_int('department_id');
         $org = org_filter();
@@ -171,7 +171,7 @@ final class AttendanceController
 
     public function employee(string $id): void
     {
-        Auth::requirePermission('attendance');
+        Auth::requirePermission(...Auth::SEE_ATTENDANCE);
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
         $data = AttendanceEngine::compute($from, $to, ['employee_id' => (int) $id]);

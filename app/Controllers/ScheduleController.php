@@ -16,7 +16,7 @@ final class ScheduleController
 {
     public function index(): void
     {
-        Auth::requirePermission('attendance', 'organization');
+        Auth::requirePermission('attendance', 'attendance_view', 'organization');
         $date = valid_date((string) input('date', '')) ? (string) input('date') : today();
         $company = input('company_id') === 'none' ? 'none' : input_int('company_id');
         // one branch (from the Branches page): its teams, counting only the people who work there

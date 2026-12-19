@@ -15,10 +15,12 @@ final class Auth
     public const PERMISSIONS = [
         'employees'       => ['Employees', 'add and edit employees, their documents, logins and fingerprints'],
         'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches'],
+        'attendance_view' => ['See attendance', 'dashboard, daily and monthly reports and the punch log, without changing anything'],
         'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
         'complaints'      => ['Complaints and private requests', 'read and answer employees\' complaints and private requests (the CEO reads them too)'],
         'payroll'         => ['Payroll', 'prepare the monthly payroll and send it to Finance'],
         'payroll_approve' => ['Approve payroll', 'Finance: approve the payroll or return it to HR'],
+        'payroll_view'    => ['See payroll', 'the monthly payroll and payslips, without preparing or approving them'],
         'messages'        => ['Messages to employees', 'write messages and emails to employees, a team, a department or everyone'],
         'devices'         => ['Fingerprint terminals', 'add terminals and send them commands'],
         'import'          => ['Import from Excel', 'import employees and attendance'],
@@ -26,11 +28,15 @@ final class Auth
         'settings'        => ['Settings', 'company settings, payroll rules, approval chain, kiosk'],
     ];
 
+    /** Any of these opens the attendance reports / the payroll; only 'attendance' / 'payroll' and 'payroll_approve' change them. */
+    public const SEE_ATTENDANCE = ['attendance', 'attendance_view'];
+    public const SEE_PAYROLL = ['payroll', 'payroll_approve', 'payroll_view'];
+
     /** What each role gets until the admin chooses this user's pages. */
     public const ROLE_DEFAULTS = [
         'hr'       => ['employees', 'attendance', 'requests', 'complaints', 'payroll', 'messages', 'devices', 'import', 'organization', 'settings'],
         'finance'  => ['payroll_approve'],
-        'ceo'      => [], // sees core staff's requests (Approvals) and the complaints by being the CEO; the admin can add pages
+        'ceo'      => ['attendance_view', 'payroll_view'], // and, by being the CEO, core staff's requests (Approvals) and the complaints
         'employee' => [],
     ];
 

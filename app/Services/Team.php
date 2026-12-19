@@ -76,7 +76,7 @@ final class Team
     /** Users with the employees or attendance page see everyone; others only their team. */
     public static function canView(array $user, int $employeeId): bool
     {
-        if (\App\Core\Auth::can(['employees', 'attendance'], $user)) {
+        if (\App\Core\Auth::can(['employees', 'attendance', 'attendance_view'], $user)) {
             return true;
         }
         return in_array($employeeId, self::memberIds((int) ($user['employee_id'] ?? 0)), true);

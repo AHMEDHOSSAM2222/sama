@@ -13,7 +13,7 @@ final class PayrollController
     /** Who prepares payroll (HR) and who may approve it (Finance); the admin gives these on the Users page. */
     private const PREPARE = 'payroll';
     private const APPROVE = 'payroll_approve';
-    private const VIEW = [self::PREPARE, self::APPROVE];
+    private const VIEW = Auth::SEE_PAYROLL; // the CEO (See payroll) only looks
 
     public function index(): void
     {

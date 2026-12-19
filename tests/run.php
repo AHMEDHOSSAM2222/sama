@@ -2749,6 +2749,45 @@ test('web: the admin gives a user only Payroll; they open it and nothing else, a
     assert_eq('hr', DB::val('SELECT role FROM users WHERE id = ?', [$limited]));
 });
 
+test('web: the CEO sees attendance and payroll without changing them', function () use ($base) {
+    $ceoEmp = DB::insert('employees', ['code' => 'CEO-SEE', 'first_name' => 'Chief', 'last_name' => 'Looker', 'hire_date' => '2024-01-01', 'base_salary' => 50000]);
+    $worker = DB::insert('employees', ['code' => 'CEO-W', 'first_name' => 'Seen', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'base_salary' => 9000]);
+    DB::insert('attendance_logs', ['employee_id' => $worker, 'punch_time' => '2025-08-04 09:00:00', 'source' => 'manual']);
+    DB::insert('users', ['username' => 'ceo.see', 'password_hash' => password_hash('ceosee123', PASSWORD_DEFAULT), 'role' => 'ceo', 'employee_id' => $ceoEmp]);
+    assert_eq(['attendance_view', 'payroll_view'], Auth::permissions(DB::one("SELECT * FROM users WHERE username = 'ceo.see'")), 'the CEO role\'s pages');
+    $run = PayrollService::generate('2025-08', null);
+    $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $worker]);
+    $ceo = web_login($base, 'ceo.see', 'ceosee123');
+    $get = static fn (string $path) => http('GET', "$base$path", '', 'text/plain', [$ceo]);
+
+    [$code, $page] = $get('/');
+    assert_eq(200, $code, 'the dashboard');
+    assert_true(str_contains($page, 'href="/attendance"') && str_contains($page, 'href="/payroll"'), 'Attendance and Payroll in the menu');
+    assert_true(!str_contains($page, 'href="/employees'), 'no links to employee pages the CEO cannot open');
+    foreach (['/attendance?date=2025-08-04', '/attendance/monthly?month=2025-08', '/attendance/logs?from=2025-08-04&to=2025-08-04', "/attendance/employee/$worker?month=2025-08",
+              '/schedules', '/payroll', "/payroll/$run", "/payslips/$slip"] as $path) {
+        [$code, $page] = $get($path);
+        assert_eq(200, $code, $path);
+        assert_true(!str_contains($page, 'punch-dialog') && !str_contains($page, '/delete"') && !str_contains($page, '/recalculate') && !str_contains($page, '/approve"'), "nothing to change on $path");
+    }
+    [, $page] = $get('/attendance/logs?from=2025-08-04&to=2025-08-04');
+    assert_true(str_contains($page, 'Seen Worker') && str_contains($page, "/attendance/employee/$worker"), 'a name opens their attendance');
+    [, $page] = $get("/payroll/$run");
+    assert_true(str_contains($page, 'Seen Worker'), 'every payslip of the month');
+    assert_eq(200, $get("/payroll/$run/export")[0], 'the payroll Excel');
+    assert_eq(403, $get('/employees')[0], 'not the employees page');
+
+    preg_match('/name="_csrf" value="([^"]+)"/', $get('/attendance')[1], $m);
+    $post = static fn (string $path, array $data = []) => http('POST', "$base$path", http_build_query(['_csrf' => $m[1]] + $data), 'application/x-www-form-urlencoded', [$ceo])[0];
+    assert_eq(403, $post('/attendance/logs', ['employee_id' => $worker, 'punch_time' => '2025-08-04T17:00']), 'no manual punches');
+    $log = (int) DB::val('SELECT id FROM attendance_logs WHERE employee_id = ?', [$worker]);
+    assert_eq(403, $post("/attendance/logs/$log/delete"), 'no deleting punches');
+    assert_eq(403, $post('/payroll', ['month' => '2025-09']), 'no preparing payroll');
+    assert_eq(403, $post("/payroll/$run/recalculate"), 'no recalculating');
+    assert_eq(403, $post("/payroll/$run/approve"), 'no approving');
+    assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE employee_id = ?', [$worker]));
+});
+
 test('web: someone with the Employees page cannot take over an admin login from the employee page', function () use ($base) {
     $bossEmp = DB::insert('employees', ['code' => 'BOSS', 'first_name' => 'Big', 'last_name' => 'Boss', 'hire_date' => '2024-01-01']);
     $plainEmp = DB::insert('employees', ['code' => 'PLAIN', 'first_name' => 'Plain', 'last_name' => 'Staff', 'hire_date' => '2024-01-01']);

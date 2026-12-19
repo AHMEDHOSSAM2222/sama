@@ -17,12 +17,12 @@ $list = $branches['list'];
 $came = static fn (array $g) => $g['present'] + $g['late'];
 ?>
 <div class="stats">
-  <a class="stat stat-total" href="<?= e(url('/employees')) ?>">
+  <a class="stat stat-total" href="<?= e(url(App\Core\Auth::can('employees') ? '/employees' : '/attendance')) ?>">
     <div class="stat-label"><?= icon('users') ?><?= e(__('Total employees')) ?></div>
     <div class="stat-value"><?= number_format($all['total']) ?></div>
   </a>
   <?php foreach ($list as $g): ?>
-    <a class="stat" href="<?= e($g['people']) ?>">
+    <a class="stat" href="<?= e(App\Core\Auth::can('employees') ? $g['people'] : ($g['href'] ?: url('/attendance'))) ?>"><?php /* who only sees attendance (the CEO): that branch's day */ ?>
       <div class="stat-label"><?= icon('pin') ?><?= e($g['label']) ?></div>
       <div class="stat-value"><?= number_format($g['total']) ?></div>
     </a>
@@ -110,7 +110,7 @@ $came = static fn (array $g) => $g['present'] + $g['late'];
       <tbody>
       <?php $allStreaks = input('streaks') === 'all'; foreach ($allStreaks ? $streaks : array_slice($streaks, 0, 25) as $s): $emp = $s['employee']; $last = $lastSeen[$emp['id']] ?? null; ?>
         <tr>
-          <td style="min-width:10rem"><a href="<?= e(url('/employees/' . $emp['id'])) ?>"><b><?= e(full_name($emp)) ?></b></a> <small class="muted"><?= e($emp['code']) ?></small>
+          <td style="min-width:10rem"><a href="<?= e(employee_url($emp['id'])) ?>"><b><?= e(full_name($emp)) ?></b></a> <small class="muted"><?= e($emp['code']) ?></small>
             <?php if ($where = org_label($emp['company'], null, $emp['team'])): ?><br><small class="muted"><?= e($where) ?></small><?php endif; ?></td>
           <td class="nowrap"><span class="badge badge-absent"><?= e(__($s['more'] ? 'over :n working days' : ':n working days', [':n' => $s['days']])) ?></span>
             <br><small class="muted"><?= $s['more'] ? e(__('more than 3 months')) : e(__('since :date', [':date' => fmt_date($s['since'])])) ?></small></td>

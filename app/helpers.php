@@ -772,10 +772,16 @@ function role_label(string $role, bool $long = false): string
         $long && $role === 'admin' => $label . ' — ' . __('everything, and gives users their permissions'),
         $long && $role === 'hr' => $label . ' — ' . __('HR pages'),
         $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
-        $long && $role === 'ceo' => $label . ' — ' . __('sees the requests of core staff and the complaints; HR decides'),
+        $long && $role === 'ceo' => $label . ' — ' . __('sees attendance, payroll, core staff\'s requests and the complaints; HR decides'),
         $long && $role === 'employee' => $label . ' — ' . __('self-service only'),
         default => $label,
     };
+}
+
+/** Link to an employee: their page for those with the Employees page, else their attendance (e.g. the CEO). */
+function employee_url(int|string $id): string
+{
+    return url(\App\Core\Auth::can('employees') ? '/employees/' . $id : '/attendance/employee/' . $id);
 }
 
 /** Name of a page permission (see Auth::PERMISSIONS). */
@@ -787,13 +793,13 @@ function permission_label(string $key): string
 /** Where a user lands: the dashboard, their own day, or the first page they may open. */
 function home_path(array $user): string
 {
-    if (\App\Core\Auth::can('attendance', $user)) {
+    if (\App\Core\Auth::can(\App\Core\Auth::SEE_ATTENDANCE, $user)) {
         return '/';
     }
     if (!empty($user['employee_id'])) {
         return '/me';
     }
-    $first = ['employees' => '/employees', 'requests' => '/leaves', 'payroll' => '/payroll', 'payroll_approve' => '/payroll',
+    $first = ['employees' => '/employees', 'requests' => '/leaves', 'payroll' => '/payroll', 'payroll_approve' => '/payroll', 'payroll_view' => '/payroll',
               'devices' => '/devices', 'import' => '/import', 'organization' => '/companies', 'settings' => '/settings'];
     foreach (\App\Core\Auth::permissions($user) as $perm) {
         if (isset($first[$perm])) {

@@ -332,7 +332,7 @@ final class EmployeeController
     /** Net pay and payslips are for HR and Finance: users with the Payroll or Approve payroll page (and the admin). */
     private static function seesPay(): bool
     {
-        return Auth::can(['payroll', 'payroll_approve']);
+        return Auth::can(Auth::SEE_PAYROLL);
     }
 
     private function leaves(int $eid): array

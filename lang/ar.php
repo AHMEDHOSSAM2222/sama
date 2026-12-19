@@ -1543,4 +1543,9 @@ return [
     'Collectors (employees in a team): team leader → head of collection → HR. Core staff (no team) and heads of collection: HR decides; the CEO is told and sees them on the Approvals page.' => 'المحصّلين (موظفين التيمات): التيم ليدر ← رئيس التحصيل ← الموارد البشرية. موظفين الأقسام الأساسية (اللي ملهمش تيم) ورؤساء التحصيل: الموارد البشرية بتقرر، والمدير التنفيذي بيوصله علم وبيشوفها في صفحة الموافقات.',
     'To make the CEO, give their login the role "CEO": employee page → Fingerprint & login, or the Users page.' => 'عشان تعمل المدير التنفيذي، ادي حسابه دور "المدير التنفيذي": صفحة الموظف ← البصمة والدخول، أو صفحة المستخدمين.',
     'A request reached someone who approves it (team leader, head of collection, manager, HR).' => 'طلب وصل لحد بيوافق عليه (تيم ليدر، رئيس تحصيل، مدير، HR).',
+    'See attendance' => 'مشاهدة الحضور',
+    'dashboard, daily and monthly reports and the punch log, without changing anything' => 'لوحة التحكم وتقارير الحضور اليومية والشهرية وسجل البصمات، من غير ما يغير حاجة',
+    'See payroll' => 'مشاهدة الرواتب',
+    'the monthly payroll and payslips, without preparing or approving them' => 'الرواتب الشهرية والقسائم، من غير ما يجهزها أو يعتمدها',
+    'sees attendance, payroll, core staff\'s requests and the complaints; HR decides' => 'بيشوف الحضور والرواتب وطلبات موظفين الأقسام الأساسية والشكاوى؛ والقرار للموارد البشرية',
 ];

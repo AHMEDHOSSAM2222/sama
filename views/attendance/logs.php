@@ -13,7 +13,7 @@
   <label class="check"><input type="checkbox" name="unmatched" value="1"<?= checked($filters['unmatched']) ?>> <?= e(__('Unknown PIN only')) ?></label>
   <button class="btn"><?= e(__('Filter')) ?></button>
   <span class="spacer"></span>
-  <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
+  <?php if (App\Core\Auth::can('attendance')): ?><button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button><?php endif; ?>
   <a class="btn" href="<?= e(url('/attendance/logs', $filters + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
@@ -27,13 +27,13 @@
     <?php foreach ($logs as $l): ?>
       <tr>
         <td class="nowrap num"><?= e(substr($l['punch_time'], 0, 16)) ?></td>
-        <td><?php if ($l['employee_id']): ?><a href="<?= e(url('/employees/' . $l['employee_id'])) ?>"><?= e(full_name($l)) ?></a> <small class="muted"><?= e($l['code']) ?></small>
+        <td><?php if ($l['employee_id']): ?><a href="<?= e(employee_url($l['employee_id'])) ?>"><?= e(full_name($l)) ?></a> <small class="muted"><?= e($l['code']) ?></small>
             <?php else: ?><span class="badge badge-late"><?= e(__('Unknown PIN')) ?> <?= e($l['device_pin']) ?></span><?php endif; ?></td>
         <td><?= e(__(['auto' => 'Punch', 'in' => 'Check in', 'out' => 'Check out', 'break_out' => 'Break out', 'break_in' => 'Break in', 'ot_in' => 'Overtime in', 'ot_out' => 'Overtime out'][$l['punch_type']] ?? $l['punch_type'])) ?></td>
         <td><?= e(source_label($l['source'])) ?><?= $l['device_name'] ? '<br><small class="muted">' . e($l['device_name']) . '</small>' : '' ?></td>
         <td><?= e(__(ucfirst((string) $l['verify_mode']))) ?></td>
         <td><?= e($l['note'] ?? '') ?><?= $l['created_by_name'] ? '<br><small class="muted">' . e(__('by')) . ' ' . e($l['created_by_name']) . '</small>' : '' ?></td>
-        <td class="actions"><form method="post" action="<?= e(url('/attendance/logs/' . $l['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this punch?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Delete')) ?></button></form></td>
+        <td class="actions"><?php if (App\Core\Auth::can('attendance')): ?><form method="post" action="<?= e(url('/attendance/logs/' . $l['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this punch?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Delete')) ?></button></form><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
@@ -41,4 +41,4 @@
   <?= pager($pager) ?>
   <?php endif; ?>
 </div>
-<?= render('attendance/_punch_dialog', ['employees' => $employees, 'selected' => $filters['employee_id']]) ?>
+<?php if (App\Core\Auth::can('attendance')): ?><?= render('attendance/_punch_dialog', ['employees' => $employees, 'selected' => $filters['employee_id']]) ?><?php endif; ?>

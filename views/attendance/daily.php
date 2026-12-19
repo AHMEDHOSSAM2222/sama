@@ -14,7 +14,7 @@ $total = array_sum($counts);
   <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'filter' => $filters]) ?>
   <input type="hidden" name="status" value="<?= e($filters['status']) ?>">
   <span class="spacer"></span>
-  <button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button>
+  <?php if (App\Core\Auth::can('attendance')): ?><button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button><?php endif; ?>
   <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
@@ -53,4 +53,4 @@ $total = array_sum($counts);
   <?php endif; ?>
 </div>
 
-<?= render('attendance/_punch_dialog', ['employees' => $employees, 'date' => $date]) ?>
+<?php if (App\Core\Auth::can('attendance')): ?><?= render('attendance/_punch_dialog', ['employees' => $employees, 'date' => $date]) ?><?php endif; ?>
