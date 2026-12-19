@@ -1573,4 +1573,6 @@ return [
     'Terminal in use' => 'عملية جارية على الماكينة',
     'Test deferred. Another operation is using this terminal. Refresh to check progress, then test again.' => 'الاختبار ما بدأش لأن فيه عملية شغالة على الماكينة. حدّث الصفحة لمتابعة التقدم، وبعد ما تخلص جرّب الاختبار تاني.',
     'Another operation is using this terminal. No second download started. Refresh to check progress.' => 'فيه عملية شغالة على الماكينة. ما بدأناش تنزيل تاني. حدّث الصفحة لمتابعة التقدم.',
+    'System version' => 'نسخة السيستم',
+    'database :n' => 'قاعدة البيانات :n',
 ];

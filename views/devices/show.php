@@ -72,6 +72,7 @@
           <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format((int) $device['att_next'])) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
             <br><small class="muted"><?= e(__('The next download carries on from there, by itself every 5 minutes.')) ?></small></dd>
           <?php endif; ?>
+          <dt><?= e(__('System version')) ?></dt><dd class="mono" data-version><?= e(app_version()) ?></dd>
           <dt><?= e(__('Users / fingerprints / logs')) ?></dt><dd><?= e($device['user_count'] ?? '—') ?> / <?= e($device['fp_count'] ?? '—') ?> / <?= e($device['log_count'] ?? '—') ?></dd>
         </dl>
         <button class="btn btn-primary"><?= e(__('Save')) ?></button>
