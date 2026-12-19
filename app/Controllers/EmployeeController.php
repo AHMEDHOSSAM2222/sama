@@ -525,9 +525,9 @@ final class EmployeeController
             flash('error', __('This employee has payroll history. Mark them as left the company instead of deleting.'));
             redirect('/employees/' . $id);
         }
+        DB::run('DELETE FROM employees WHERE id = ?', [$emp['id']]);
         DocumentService::deleteAllFor((int) $emp['id']);
         \App\Services\LeaveService::deleteAttachmentsFor((int) $emp['id']);
-        DB::run('DELETE FROM employees WHERE id = ?', [$emp['id']]);
         if ($emp['device_pin']) {
             DeviceService::syncEmployee(['status' => 'inactive'] + $emp);
         }

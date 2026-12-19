@@ -1567,4 +1567,5 @@ return [
     'Punches downloaded' => 'الحركات اللي نزلت',
     'The next download carries on from there, by itself every 5 minutes.' => 'التنزيل الجاي بيكمّل من هنا، لوحده كل 5 دقايق.',
     ':done of :total punches downloaded' => 'نزل :done من :total حركة',
+    'Code and Device PIN must identify the same employee.' => 'كود الموظف ورقم البصمة لازم يخصّوا نفس الموظف.',
 ];

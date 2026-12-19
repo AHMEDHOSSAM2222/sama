@@ -386,6 +386,23 @@ To use another logo, replace these files and keep the same names. The colours ar
 
 Copy the new files over the old ones (on a server set up with the installer: `cd /var/www/sama && sudo git pull`). The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).
 
+Schema version 30 saves the number of working days charged to each calendar year for new cross-year leave requests. Older cross-year requests use the available shift and holiday calendar. Review those balances if schedules have changed. A request still has one approval workflow.
+
+When importing attendance, a row with both Code and Device PIN must match the same employee. For paired Check in and Check out columns, a checkout earlier than the check-in belongs to the next day. Use separate timestamped rows for other cases.
+
+**Existing Linux installations** need a one-time update to the nightly cron job. Pulling the code alone leaves the old job in place. For the default site, install the backup script and verify one backup first. Substitute your actual site paths and database name for custom installations.
+
+```bash
+sudo install -m 700 -o root -g root /var/www/sama/scripts/backup.sh /usr/local/sbin/sama-backup
+sudo /usr/local/sbin/sama-backup /var/www/sama /var/backups/sama /etc/sama-backup.cnf sama_hr
+```
+
+After a successful backup, replace the old backup line in `/etc/cron.d/sama-backup` with the following line.
+
+```cron
+30 2 * * * root /usr/local/sbin/sama-backup /var/www/sama /var/backups/sama /etc/sama-backup.cnf sama_hr
+```
+
 ## Payroll formulas
 
 ```

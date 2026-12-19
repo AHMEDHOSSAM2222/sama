@@ -302,7 +302,14 @@ final class Importer
             }
             $line = $i + 1;
             $get = static fn (string $key) => isset($map[$key]) ? self::latinDigits(self::clean((string) ($row[$map[$key]] ?? ''))) : '';
-            $emp = ($get('code') !== '' ? ($byCode[mb_strtolower($get('code'))] ?? null) : null) ?? ($get('device_pin') !== '' ? ($byPin[$get('device_pin')] ?? null) : null);
+            $codeId = $byCode[mb_strtolower($get('code'))] ?? null;
+            $pinId = $byPin[$get('device_pin')] ?? null;
+            if ($get('code') !== '' && $get('device_pin') !== '' && (!$codeId || $codeId != $pinId)) {
+                $result['errors'][] = ['row' => $line, 'message' => __('Code and Device PIN must identify the same employee.')];
+                $result['skipped']++;
+                continue;
+            }
+            $emp = $codeId ?? $pinId;
             if (!$emp) {
                 $result['errors'][] = ['row' => $line, 'message' => __('Employee ":c" not found.', [':c' => $get('code') ?: $get('device_pin')])];
                 $result['skipped']++;
@@ -318,10 +325,13 @@ final class Importer
                     $result['skipped']++;
                     continue;
                 }
+                $in = $get('check_in') !== '' ? self::parseTime($get('check_in')) : null;
                 foreach (['time', 'check_in', 'check_out'] as $col) {
                     if ($get($col) !== '') {
                         $t = self::parseTime($get($col));
-                        $times[] = $t !== null ? "$date $t" : null;
+                        $day = $col === 'check_out' && $in !== null && $t !== null && $t < $in
+                            ? add_days($date, 1) : $date;
+                        $times[] = $t !== null ? "$day $t" : null;
                     }
                 }
             }

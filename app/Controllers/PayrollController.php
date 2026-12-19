@@ -93,7 +93,11 @@ final class PayrollController
     {
         Auth::requirePermission(self::PREPARE);
         $run = $this->draft((int) $id);
-        DB::tx(static fn () => PayrollService::calculate((int) $run['id'], $run['period']));
+        try {
+            PayrollService::calculate((int) $run['id'], $run['period']);
+        } catch (\DomainException $e) {
+            abort(400, $e->getMessage());
+        }
         flash('success', __('Payroll recalculated from the latest attendance.'));
         redirect('/payroll/' . $id);
     }
@@ -105,7 +109,9 @@ final class PayrollController
         if (PayrollService::needsFinance() && !Auth::can(self::APPROVE, $user)) {
             abort(403, __('Finance approves the payroll. Send it to Finance instead.'));
         }
-        DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id']], "id = ? AND status IN ('draft','submitted')", [(int) $id]);
+        if (!DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id']], "id = ? AND status IN ('draft','submitted')", [(int) $id])) {
+            abort(400, __('Only a draft payroll can be changed.'));
+        }
         Notifier::payslips((int) $id);
         flash('success', __('Payroll finalized. Employees can now see their payslips.'));
         redirect('/payroll/' . $id);
@@ -115,7 +121,9 @@ final class PayrollController
     {
         $user = Auth::requirePermission(self::PREPARE);
         $run = $this->draft((int) $id);
-        DB::update('payroll_runs', ['status' => 'submitted', 'submitted_by' => $user['id'], 'submitted_at' => now(), 'finance_note' => null], "id = ? AND status = 'draft'", [$run['id']]);
+        if (!DB::update('payroll_runs', ['status' => 'submitted', 'submitted_by' => $user['id'], 'submitted_at' => now(), 'finance_note' => null], "id = ? AND status = 'draft'", [$run['id']])) {
+            abort(400, __('Only a draft payroll can be changed.'));
+        }
         Notifier::payroll('submitted', $run, $user);
         flash('success', __('Payroll sent to Finance for approval.'));
         redirect('/payroll/' . $id);
@@ -219,12 +227,18 @@ final class PayrollController
         if (!is_numeric($bonus ?: '0') || !is_numeric($other ?: '0') || (float) $bonus < 0 || (float) $other < 0) {
             flash('error', __('Enter positive amounts.'));
         } else {
-            DB::update('payslips', [
-                'bonus' => (float) $bonus,
-                'other_deductions' => (float) $other,
-                'note' => mb_substr((string) input('note', ''), 0, 255) ?: null,
-            ], 'id = ?', [(int) $id]);
-            PayrollService::retotal((int) $id);
+            DB::tx(static function () use ($slip, $id, $bonus, $other): void {
+                $status = DB::val('SELECT status FROM payroll_runs WHERE id = ? FOR UPDATE', [$slip['run_id']]);
+                if ($status !== 'draft') {
+                    abort(400, __('Only a draft payroll can be changed.'));
+                }
+                DB::update('payslips', [
+                    'bonus' => (float) $bonus,
+                    'other_deductions' => (float) $other,
+                    'note' => mb_substr((string) input('note', ''), 0, 255) ?: null,
+                ], 'id = ?', [(int) $id]);
+                PayrollService::retotal((int) $id);
+            });
             flash('success', __('Payslip updated.'));
         }
         redirect('/payroll/' . $slip['run_id']);

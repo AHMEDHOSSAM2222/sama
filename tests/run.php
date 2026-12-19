@@ -4043,4 +4043,49 @@ test('web: phone and laptop fingerprint is an extra that only the admin turns on
 });
 
 stop_server($server);
+$reviewShift = DB::insert('shifts', ['name' => 'Regression', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
+$reviewEmp = DB::insert('employees', ['code' => 'REG101', 'first_name' => 'Regression', 'last_name' => 'One', 'hire_date' => '2024-01-01', 'shift_id' => $reviewShift, 'device_pin' => '891723']);
+
+test('attendance imports reject conflicting IDs and roll an overnight checkout into tomorrow', function () use ($reviewEmp) {
+    $result = Importer::attendance([
+        ['Code', 'Device PIN', 'Date', 'Check in', 'Check out'],
+        ['REG101', '891723', '2025-03-03', '22:00', '06:00'],
+        ['T1', '891723', '2025-03-04', '09:00', '17:00'],
+    ], null);
+    assert_eq([2, 1, 1], [$result['created'], $result['skipped'], count($result['errors'])]);
+    assert_eq('2025-03-04 06:00:00', DB::val('SELECT MAX(punch_time) FROM attendance_logs WHERE employee_id = ?', [$reviewEmp]));
+});
+
+test('an overlapping mission and permission excuse the same minutes only once', function () use ($reviewEmp) {
+    $d = '2025-03-05';
+    foreach (['10:00:00', '17:00:00'] as $time) {
+        DB::insert('attendance_logs', ['employee_id' => $reviewEmp, 'punch_time' => "$d $time", 'source' => 'manual']);
+    }
+    RequestService::createPermission($reviewEmp, $d, '09:15', '09:30', 'late_arrival', null, true);
+    RequestService::createMission($reviewEmp, $d, $d, '09:00', '09:30', 'Office', null, true);
+    assert_eq(30, AttendanceEngine::compute($d, $d)[$reviewEmp]['days'][$d]['late']);
+});
+
+test('one leave request reserves working days in both years and checks the second balance', function () use ($reviewEmp) {
+    $type = DB::insert('leave_types', ['name' => 'Year boundary', 'days_per_year' => 1, 'waiting_months' => 0]);
+    $id = LeaveService::create($reviewEmp, $type, '2025-12-31', '2026-01-01', null);
+    foreach ([2025, 2026] as $year) {
+        $rows = array_filter(LeaveService::balances($reviewEmp, $year), static fn ($b) => (int) $b['type']['id'] === $type);
+        assert_eq(1.0, reset($rows)['pending']);
+    }
+    assert_throws(fn () => LeaveService::create($reviewEmp, $type, '2026-01-05', '2026-01-05', null), DomainException::class);
+    DB::update('leave_requests', ['days_by_year' => null], 'id = ?', [$id]);
+    $rows = array_filter(LeaveService::balances($reviewEmp, 2026), static fn ($b) => (int) $b['type']['id'] === $type);
+    assert_eq(1.0, reset($rows)['pending']);
+});
+
+test('recalculation refuses a submitted or finalized payroll even after a stale draft check', function () {
+    $id = DB::insert('payroll_runs', ['period' => '2042-03', 'status' => 'submitted']);
+    foreach (['submitted', 'finalized'] as $status) {
+        DB::update('payroll_runs', ['status' => $status], 'id = ?', [$id]);
+        assert_throws(fn () => PayrollService::calculate($id, '2042-03'), DomainException::class);
+        assert_throws(fn () => PayrollService::generate('2042-03', null), DomainException::class);
+    }
+});
+
 finish();

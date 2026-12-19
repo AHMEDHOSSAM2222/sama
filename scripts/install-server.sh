@@ -239,9 +239,11 @@ chmod 700 "$BACKUPS"
 umask 077
 printf '[client]\nhost=%s\nport=%s\nuser=%s\npassword="%s"\n' "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASS" > "$DB_CNF"
 umask 022
+BACKUP_SCRIPT="/usr/local/sbin/$NAME-backup"
+install -m 700 -o root -g root "$APP/scripts/backup.sh" "$BACKUP_SCRIPT"
 cat > "/etc/cron.d/$NAME-backup" <<CRON
 # Sama HR in $APP: database + uploaded files every night at 02:30, kept 14 days (written by scripts/install-server.sh)
-30 2 * * * root umask 077; d=\$(date +\\%F); mysqldump --defaults-extra-file=$DB_CNF --single-transaction --no-tablespaces $DB_NAME | gzip > $BACKUPS/db-\$d.sql.gz; tar czf $BACKUPS/files-\$d.tar.gz -C $APP storage; find $BACKUPS -type f -mtime +14 -delete
+30 2 * * * root "$BACKUP_SCRIPT" "$APP" "$BACKUPS" "$DB_CNF" "$DB_NAME"
 CRON
 chmod 644 "/etc/cron.d/$NAME-backup"
 
@@ -258,8 +260,7 @@ cat > "/etc/cron.d/$NAME-emails" <<CRON
 CRON
 chmod 644 "/etc/cron.d/$NAME-emails"
 # Take the first backup now, which also proves the backup works
-(umask 077; mysqldump --defaults-extra-file="$DB_CNF" --single-transaction --no-tablespaces "$DB_NAME" | gzip > "$BACKUPS/db-$(date +%F).sql.gz")
-(umask 077; tar czf "$BACKUPS/files-$(date +%F).tar.gz" -C "$APP" storage)
+"$BACKUP_SCRIPT" "$APP" "$BACKUPS" "$DB_CNF" "$DB_NAME"
 
 PASSWORD_LINE="$(printf '%s\n' "$INSTALL_OUT" | grep '^Admin account created' || true)"
 cat <<DONE

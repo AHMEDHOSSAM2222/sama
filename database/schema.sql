@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   start_date    DATE NOT NULL,
   end_date      DATE NOT NULL,
   days          DECIMAL(5,1) NOT NULL,
+  days_by_year  TEXT NULL, -- snapshot for requests spanning calendar years
   reason        VARCHAR(500) NULL,
   attachment    VARCHAR(80)  NULL,                  -- stored file name in storage/leave-attachments/{employee}
   attachment_name VARCHAR(255) NULL,
