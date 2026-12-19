@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 25;
+    public const SCHEMA_VERSION = 26;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -309,6 +309,11 @@ final class Installer
 
         if ($version < 25) { // the CEO sees attendance and payroll: CEO logins with no pages chosen take the role's pages
             DB::run("UPDATE users SET permissions = NULL WHERE role = 'ceo' AND permissions = ''");
+        }
+
+        if ($version < 26) { // the CEO sees the leaves too: CEO logins whose pages were chosen get it added
+            DB::run("UPDATE users SET permissions = NULL WHERE role = 'ceo' AND permissions = ''");
+            DB::run("UPDATE users SET permissions = CONCAT(permissions, ',leaves_view') WHERE role = 'ceo' AND permissions IS NOT NULL AND FIND_IN_SET('leaves_view', permissions) = 0");
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

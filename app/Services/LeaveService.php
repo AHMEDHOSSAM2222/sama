@@ -279,6 +279,7 @@ final class LeaveService
     {
         $me = (int) ($user['employee_id'] ?? 0);
         return \App\Core\Auth::can('requests', $user)
+            || ($type === 'leave' && \App\Core\Auth::can('leaves_view', $user)) // the CEO sees the leaves with their papers
             || ($me && $me === (int) $row['employee_id'])
             || ($me && DB::val('SELECT 1 FROM approval_steps WHERE request_type = ? AND request_id = ? AND approver_id = ?', [$type, $row['id'], $me]))
             || ($me && Team::isHead($me) && DB::val("SELECT 1 FROM approval_steps WHERE request_type = ? AND request_id = ? AND role = 'head' AND approver_id IS NULL", [$type, $row['id']]))

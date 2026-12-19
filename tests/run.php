@@ -2749,12 +2749,13 @@ test('web: the admin gives a user only Payroll; they open it and nothing else, a
     assert_eq('hr', DB::val('SELECT role FROM users WHERE id = ?', [$limited]));
 });
 
-test('web: the CEO sees attendance and payroll without changing them', function () use ($base) {
+test('web: the CEO sees attendance, leaves and payroll without changing them', function () use ($base, $annual) {
     $ceoEmp = DB::insert('employees', ['code' => 'CEO-SEE', 'first_name' => 'Chief', 'last_name' => 'Looker', 'hire_date' => '2024-01-01', 'base_salary' => 50000]);
     $worker = DB::insert('employees', ['code' => 'CEO-W', 'first_name' => 'Seen', 'last_name' => 'Worker', 'hire_date' => '2024-01-01', 'base_salary' => 9000]);
     DB::insert('attendance_logs', ['employee_id' => $worker, 'punch_time' => '2025-08-04 09:00:00', 'source' => 'manual']);
     DB::insert('users', ['username' => 'ceo.see', 'password_hash' => password_hash('ceosee123', PASSWORD_DEFAULT), 'role' => 'ceo', 'employee_id' => $ceoEmp]);
-    assert_eq(['attendance_view', 'payroll_view'], Auth::permissions(DB::one("SELECT * FROM users WHERE username = 'ceo.see'")), 'the CEO role\'s pages');
+    assert_eq(['attendance_view', 'leaves_view', 'payroll_view'], Auth::permissions(DB::one("SELECT * FROM users WHERE username = 'ceo.see'")), 'the CEO role\'s pages');
+    $leave = DB::insert('leave_requests', ['employee_id' => $worker, 'leave_type_id' => $annual, 'start_date' => '2025-08-10', 'end_date' => '2025-08-10', 'days' => 1, 'status' => 'pending', 'reason' => 'CEO can see this']);
     $run = PayrollService::generate('2025-08', null);
     $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $worker]);
     $ceo = web_login($base, 'ceo.see', 'ceosee123');
@@ -2762,19 +2763,23 @@ test('web: the CEO sees attendance and payroll without changing them', function 
 
     [$code, $page] = $get('/');
     assert_eq(200, $code, 'the dashboard');
-    assert_true(str_contains($page, 'href="/attendance"') && str_contains($page, 'href="/payroll"'), 'Attendance and Payroll in the menu');
+    assert_true(str_contains($page, 'href="/attendance"') && str_contains($page, 'href="/payroll"') && str_contains($page, 'href="/leaves"'), 'Attendance, Leaves and Payroll in the menu');
+    assert_true(!str_contains($page, 'href="/permissions"') && !str_contains($page, 'href="/missions"'), 'not the permissions and missions pages');
     assert_true(!str_contains($page, 'href="/employees'), 'no links to employee pages the CEO cannot open');
     foreach (['/attendance?date=2025-08-04', '/attendance/monthly?month=2025-08', '/attendance/logs?from=2025-08-04&to=2025-08-04', "/attendance/employee/$worker?month=2025-08",
-              '/schedules', '/payroll', "/payroll/$run", "/payslips/$slip"] as $path) {
+              '/schedules', '/payroll', "/payroll/$run", "/payslips/$slip", '/leaves?status=all', '/leaves/balances'] as $path) {
         [$code, $page] = $get($path);
         assert_eq(200, $code, $path);
-        assert_true(!str_contains($page, 'punch-dialog') && !str_contains($page, '/delete"') && !str_contains($page, '/recalculate') && !str_contains($page, '/approve"'), "nothing to change on $path");
+        assert_true(!str_contains($page, 'punch-dialog') && !str_contains($page, 'leave-dialog') && !str_contains($page, '/delete"') && !str_contains($page, '/recalculate') && !str_contains($page, '/approve"') && !str_contains($page, '/reject"'), "nothing to change on $path");
     }
     [, $page] = $get('/attendance/logs?from=2025-08-04&to=2025-08-04');
     assert_true(str_contains($page, 'Seen Worker') && str_contains($page, "/attendance/employee/$worker"), 'a name opens their attendance');
     [, $page] = $get("/payroll/$run");
     assert_true(str_contains($page, 'Seen Worker'), 'every payslip of the month');
     assert_eq(200, $get("/payroll/$run/export")[0], 'the payroll Excel');
+    [, $page] = $get('/leaves');
+    assert_true(str_contains($page, 'CEO can see this') && str_contains($page, "/attendance/employee/$worker") && !str_contains($page, 'href="/leave-types"'), 'the waiting leave, without the leave types tab');
+    assert_eq(403, $get('/leave-types')[0], 'not the leave types');
     assert_eq(403, $get('/employees')[0], 'not the employees page');
 
     preg_match('/name="_csrf" value="([^"]+)"/', $get('/attendance')[1], $m);
@@ -2785,6 +2790,10 @@ test('web: the CEO sees attendance and payroll without changing them', function 
     assert_eq(403, $post('/payroll', ['month' => '2025-09']), 'no preparing payroll');
     assert_eq(403, $post("/payroll/$run/recalculate"), 'no recalculating');
     assert_eq(403, $post("/payroll/$run/approve"), 'no approving');
+    assert_eq(403, $post("/leaves/$leave/approve"), 'no deciding leaves');
+    assert_eq(403, $post('/leaves', ['employee_id' => $worker, 'leave_type_id' => $annual, 'start_date' => '2025-08-11', 'end_date' => '2025-08-11', 'approve' => '1']), 'no adding leaves');
+    assert_eq('pending', DB::val('SELECT status FROM leave_requests WHERE id = ?', [$leave]));
+    assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM leave_requests WHERE employee_id = ?', [$worker]));
     assert_eq(1, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE employee_id = ?', [$worker]));
 });
 

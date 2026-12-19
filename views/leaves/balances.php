@@ -7,7 +7,7 @@
   <thead><tr><th><?= e(__('Employee')) ?></th><?php foreach ($columns as $c): ?><?php if ($p = $c['pool']): ?><th class="right"><?= e(__('Total balance')) ?></th><?php else: ?><th class="right"><span class="dot" style="color:<?= e($c['balance']['type']['color']) ?>"></span> <?= e($c['balance']['type']['name']) ?></th><?php endif; ?><?php endforeach; ?><th class="right" title="<?= e(__('Working days with no punch, no leave and no mission, up to today')) ?>"><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days')) ?></th></tr></thead>
   <tbody>
   <?php foreach ($rows as $r): ?>
-    <tr><td><a href="<?= e(url('/employees/' . $r['employee']['id'])) ?>"><?= e(full_name($r['employee'])) ?></a></td>
+    <tr><td><a href="<?= e(employee_url($r['employee']['id'])) ?>"><?= e(full_name($r['employee'])) ?></a></td>
       <?php foreach (\App\Services\LeaveService::display($r['balances']) as $c): $b = $c['pool'] ?? $c['balance']; ?>
         <td class="right num<?= $c['pool'] ? ' cell-total' : '' ?>" title="<?= e(__('Used')) ?> <?= e((float) $b['used']) ?> · <?= e(__('Pending')) ?> <?= e((float) $b['pending']) ?>">
           <?php if ($b['entitled'] === null): ?><?= e((float) $b['used']) ?> <small class="muted"><?= e(__('used')) ?></small>

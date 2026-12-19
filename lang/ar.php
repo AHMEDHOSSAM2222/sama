@@ -1548,4 +1548,7 @@ return [
     'See payroll' => 'مشاهدة الرواتب',
     'the monthly payroll and payslips, without preparing or approving them' => 'الرواتب الشهرية والقسائم، من غير ما يجهزها أو يعتمدها',
     'sees attendance, payroll, core staff\'s requests and the complaints; HR decides' => 'بيشوف الحضور والرواتب وطلبات موظفين الأقسام الأساسية والشكاوى؛ والقرار للموارد البشرية',
+    'See leaves' => 'مشاهدة الإجازات',
+    'everyone\'s leave requests and leave balances, without deciding or adding them' => 'طلبات الإجازات وأرصدتها لكل الموظفين، من غير ما يوافق أو يرفض أو يضيف',
+    'sees attendance, leaves, payroll, core staff\'s requests and the complaints; HR decides' => 'بيشوف الحضور والإجازات والرواتب وطلبات موظفين الأقسام الأساسية والشكاوى؛ والقرار للموارد البشرية',
 ];

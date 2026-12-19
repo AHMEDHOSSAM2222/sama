@@ -772,7 +772,7 @@ function role_label(string $role, bool $long = false): string
         $long && $role === 'admin' => $label . ' — ' . __('everything, and gives users their permissions'),
         $long && $role === 'hr' => $label . ' — ' . __('HR pages'),
         $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
-        $long && $role === 'ceo' => $label . ' — ' . __('sees attendance, payroll, core staff\'s requests and the complaints; HR decides'),
+        $long && $role === 'ceo' => $label . ' — ' . __('sees attendance, leaves, payroll, core staff\'s requests and the complaints; HR decides'),
         $long && $role === 'employee' => $label . ' — ' . __('self-service only'),
         default => $label,
     };
@@ -799,7 +799,7 @@ function home_path(array $user): string
     if (!empty($user['employee_id'])) {
         return '/me';
     }
-    $first = ['employees' => '/employees', 'requests' => '/leaves', 'payroll' => '/payroll', 'payroll_approve' => '/payroll', 'payroll_view' => '/payroll',
+    $first = ['employees' => '/employees', 'requests' => '/leaves', 'payroll' => '/payroll', 'payroll_approve' => '/payroll', 'payroll_view' => '/payroll', 'leaves_view' => '/leaves',
               'devices' => '/devices', 'import' => '/import', 'organization' => '/companies', 'settings' => '/settings'];
     foreach (\App\Core\Auth::permissions($user) as $perm) {
         if (isset($first[$perm])) {
