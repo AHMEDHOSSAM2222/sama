@@ -91,6 +91,7 @@
     </div>
   </div>
   <div class="form-actions"><button class="btn btn-primary"><?= e(__('Save settings')) ?></button></div>
+  <p class="hint" style="text-align:end;margin:8px 0 0" data-version><?= e(__('System version')) ?>: <span class="mono"><?= e(app_version()) ?></span></p>
 </form>
 
 <?php if ($browserPunch): ?>

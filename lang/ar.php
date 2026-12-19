@@ -1567,4 +1567,6 @@ return [
     'Punches downloaded' => 'الحركات اللي نزلت',
     'The next download carries on from there, by itself every 5 minutes.' => 'التنزيل الجاي بيكمّل من هنا، لوحده كل 5 دقايق.',
     ':done of :total punches downloaded' => 'نزل :done من :total حركة',
+    'System version' => 'نسخة السيستم',
+    'database :n' => 'قاعدة البيانات :n',
 ];

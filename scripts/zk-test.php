@@ -2,14 +2,15 @@
 declare(strict_types=1);
 
 /**
- * Checks the connection to a ZKTeco terminal by IP (port 4370) and shows every step and packet.
+ * Checks the connection to a ZKTeco terminal by IP (port 4370) and reads it the way "Download punches now" does.
  * Needs only PHP. Run it on the machine the HR system runs on:
  *
- *   php scripts/zk-test.php --ip=10.10.10.29 [--port=4370] [--key=0] [--timeout=5]
+ *   php scripts/zk-test.php --ip=10.10.10.29 [--port=4370] [--key=0] [--timeout=5] [--transport=tcp|udp] [--verbose]
  *   Windows (XAMPP): C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\zk-test.php --ip=10.10.10.29 --key=0
  *
- * It tries TCP and then UDP and, when a connection works, reads the terminal's details, its users and all
- * its punches (nothing is changed on the terminal), like "Download punches now" does.
+ * It tries TCP and then UDP (or only --transport) and, when a connection works, reads the terminal's details, its
+ * users and all its punches. Nothing is changed on the terminal. It prints each step and, when something fails, the
+ * last packets before it (--verbose prints every packet). Copy all of it and send it to whoever supports the system.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -24,45 +25,76 @@ foreach ([__DIR__ . '/ZkClient.php', dirname(__DIR__) . '/app/Services/ZkClient.
 
 use App\Services\ZkClient;
 
-$o = getopt('', ['ip:', 'port::', 'key::', 'timeout::']);
+$o = getopt('', ['ip:', 'port::', 'key::', 'timeout::', 'transport::', 'verbose']);
 if (empty($o['ip'])) {
-    exit("Usage: php zk-test.php --ip=TERMINAL_IP [--port=4370] [--key=0]\n");
+    exit("Usage: php zk-test.php --ip=TERMINAL_IP [--port=4370] [--key=0] [--transport=tcp|udp] [--verbose]\n");
 }
 $port = (int) ($o['port'] ?? 4370);
 $key = (int) ($o['key'] ?? 0);
 $timeout = (float) ($o['timeout'] ?? 5);
+$verbose = isset($o['verbose']);
+$transports = in_array($o['transport'] ?? '', ['tcp', 'udp'], true) ? [$o['transport']] : ['tcp', 'udp'];
 $start = microtime(true);
-$log = static function (string $line) use ($start): void {
-    printf("%6.2fs %s\n", microtime(true) - $start, $line);
+$recent = [];   // the last packets, shown when something fails
+$log = static function (string $line) use ($start, $verbose, &$recent): void {
+    $line = sprintf('%7.2fs %s', microtime(true) - $start, $line);
+    if (!$verbose && preg_match('/^\s*\S+s\s+[<>] /', $line)) {
+        $recent[] = $line;
+        if (count($recent) > 25) {
+            array_shift($recent);
+        }
+        return;
+    }
+    echo $line, "\n";
 };
 
-echo "PHP " . PHP_VERSION . ' on ' . PHP_OS_FAMILY . ", terminal {$o['ip']}:$port, Comm Key $key\n\n";
+echo 'PHP ' . PHP_VERSION . ' on ' . PHP_OS_FAMILY . ", terminal {$o['ip']}:$port, Comm Key $key"
+    . (function_exists('socket_import_stream') ? '' : ' (PHP sockets extension off: UDP receive buffer stays small)') . "\n\n";
 $ok = false;
-foreach (['tcp', 'udp'] as $t) {
+foreach ($transports as $t) {
+    $recent = [];
+    $read = 0;
+    $total = 0;
     try {
         $zk = (new ZkClient($o['ip'], $port, $key, $t, $timeout))->onLog($log)->connect();
         $log('-- connected and logged in; reading the terminal details');
         $info = $zk->info();
+        $total = (int) $info['records'];
+        $log("-- {$info['users']} users, {$info['fingers']} fingerprints, $total punches on the terminal");
         $log('-- reading users');
         $users = $zk->users();
         $log('-- reading punches');
-        $punches = $zk->attendance();
+        $last = [];
+        $step = max(1, intdiv($total, 20));
+        $shown = 0;
+        $zk->punches(0, null, static function (array $rows, int $next) use (&$read, &$last, &$shown, $step, $total, $log): void {
+            $read = $next;
+            if ($rows) {
+                $last = array_slice(array_merge($last, $rows), -3);
+            }
+            if ($next - $shown >= $step || $next >= $total) {
+                $shown = $next;
+                $log(sprintf('   punches %d / %d', $next, $total));
+            }
+        });
         $zk->disconnect();
         echo "\n" . strtoupper($t) . " WORKS\n";
         foreach ($info as $k => $v) {
             printf("  %-9s %s\n", $k, $v);
         }
-        printf("  %-9s %d read\n  %-9s %d read\n", 'users', count($users), 'punches', count($punches));
-        usort($punches, static fn ($a, $b) => strcmp($a['time'], $b['time']));
-        foreach (array_slice($punches, -3) as $p) {
+        printf("  %-9s %d read\n  %-9s %d of %d read\n", 'users', count($users), 'punches', $read, $total);
+        foreach ($last as $p) {
             echo "  last      PIN {$p['pin']}  {$p['time']}\n";
         }
         $ok = true;
     } catch (Throwable $e) {
-        echo "\n" . strtoupper($t) . ' FAILED: ' . $e->getMessage() . "\n";
+        if (!$verbose && $recent) {
+            echo "  ... the last packets before it stopped:\n  " . implode("\n  ", $recent) . "\n";
+        }
+        echo "\n" . strtoupper($t) . ' FAILED: ' . $e->getMessage() . ($total ? " (punches read: $read of $total)" : '') . "\n";
     }
     echo "\n";
 }
 echo $ok ? "OK: use the protocol that works in the terminal's settings.\n"
-    : "Not connected. Copy everything above and send it to whoever supports the system.\n";
+    : "Not done. Copy everything above and send it to whoever supports the system.\n";
 exit($ok ? 0 : 1);

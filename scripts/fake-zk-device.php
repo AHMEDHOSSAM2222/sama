@@ -21,6 +21,7 @@ declare(strict_types=1);
  * ACK of the next N UDP data blocks, like a lost packet), chunk_limit (N = answers only the next N blocks of a table,
  * then stops answering them, like a terminal that stalls half way), lossy_over (N = over UDP every block bigger than
  * N bytes loses a packet, like a busy link), chunk_log (the blocks asked for, [start, size], the latest 100),
+ * claim_extra (N = says the punch table is N bytes bigger than it is, and sends what it has),
  * users[], attendance[].
  */
 
@@ -197,7 +198,7 @@ function handle(Conn $c, string $packet, string $stateFile): array
             $out = match (true) {
                 !empty($s['rwb_stream']) => $stream($c->pending),
                 strlen($c->pending) <= 64 => [$reply(Zk::CMD_DATA, $c->pending)],   // small tables come back at once
-                default => [$reply(Zk::ACK_OK, "\0" . pack('V', strlen($c->pending)) . pack('V', 0))],
+                default => [$reply(Zk::ACK_OK, "\0" . pack('V', strlen($c->pending) + (int) ($s['claim_extra'] ?? 0)) . pack('V', 0))],
             };
             break;
         case Zk::CMD_READ_CHUNK:

@@ -1581,6 +1581,21 @@ test('pull terminal: a big punch log that stops half way is saved as far as it g
     }
 });
 
+test('ZK client: a terminal that announces a bigger punch table than it sends: what it has is read, without an error', function () use ($zkDir) {
+    $att = array_map(static fn ($i) => ['pin' => (string) (300 + $i), 'time' => date('Y-m-d H:i:s', strtotime('2026-09-01 08:00:00') + $i * 60), 'state' => 0, 'verify' => 1], range(0, 699));
+    $fake = start_fake_zk("$zkDir/claims.json", ['serial' => 'CLAIMS01', 'users' => [], 'attendance' => $att, 'claim_extra' => 40000]);
+    try {
+        foreach (['udp', 'tcp'] as $t) {
+            $zk = (new ZkClient('127.0.0.1', $fake['port'], 0, $t, 1, 2))->connect();
+            $rows = $zk->attendance();
+            $zk->disconnect();
+            assert_eq([700, '999'], [count($rows), end($rows)['pin']], $t);
+        }
+    } finally {
+        stop_server($fake);
+    }
+});
+
 test('ZK client: when big UDP blocks keep losing a packet, smaller blocks are asked for and every punch arrives', function () use ($zkDir) {
     $att = array_map(static fn ($i) => ['pin' => (string) (100 + $i), 'time' => date('Y-m-d H:i:s', strtotime('2026-10-01 08:00:00') + $i * 60), 'state' => 0, 'verify' => 1], range(0, 1199));
     $lossy = start_fake_zk("$zkDir/lossy.json", ['serial' => 'LOSSY01', 'tcp' => false, 'users' => [], 'attendance' => $att, 'lossy_over' => 4096]);
@@ -1647,7 +1662,12 @@ test('scripts/pull-devices.php downloads from every IP terminal', function () us
     $out = [];
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=2 2>&1", $out, $rc);
     $text = implode("\n", $out);
-    assert_true($rc === 0 && str_contains($text, 'TCP WORKS') && str_contains($text, '> cmd 1000') && str_contains($text, 'K14ALEX01'), $text);
+    assert_true($rc === 0 && str_contains($text, 'TCP WORKS') && str_contains($text, 'punches   5 of 5 read') && str_contains($text, 'K14ALEX01'), $text);
+    assert_true(!str_contains($text, '> cmd 1000'), 'packets only with --verbose');
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=2 --transport=tcp --verbose 2>&1", $out, $rc);
+    $text = implode("\n", $out);
+    assert_true($rc === 0 && str_contains($text, 'TCP WORKS') && str_contains($text, '> cmd 1000') && !str_contains($text, 'UDP WORKS'), $text);
 });
 
 test('web: add a terminal by IP address, test the connection and download from the page', function () use ($base, $fake) {

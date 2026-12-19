@@ -24,6 +24,33 @@ function url(string $path = '/', array $query = []): string
     return App::basePath() . '/' . ltrim($path, '/') . ($q ? '?' . http_build_query($q) : '');
 }
 
+/** The code's version: the git commit it runs (short), so support can see that an update reached this server. */
+function app_version(): string
+{
+    static $v = null;
+    if ($v !== null) {
+        return $v;
+    }
+    $git = BASE_PATH . '/.git';
+    $head = is_file("$git/HEAD") ? trim((string) @file_get_contents("$git/HEAD")) : '';
+    $hash = '';
+    if (preg_match('#^ref: (refs/\S+)$#', $head, $m)) {
+        $ref = $m[1];
+        if (is_file("$git/$ref")) {
+            $hash = trim((string) @file_get_contents("$git/$ref"));
+        } elseif (is_file("$git/packed-refs") && preg_match('/^([0-9a-f]{40}) ' . preg_quote($ref, '/') . '$/m', (string) @file_get_contents("$git/packed-refs"), $p)) {
+            $hash = $p[1];
+        }
+    } elseif (preg_match('/^[0-9a-f]{40}$/', $head)) {
+        $hash = $head;
+    }
+    $parts = preg_match('/^[0-9a-f]{7,40}$/', $hash) ? [substr($hash, 0, 7)] : [];
+    if (($schema = (string) \App\Core\Settings::get('schema_version', '')) !== '') {
+        $parts[] = __('database :n', [':n' => $schema]);
+    }
+    return $v = implode(' · ', $parts) ?: '—';
+}
+
 function asset(string $path): string
 {
     $file = BASE_PATH . '/public/assets/' . $path;

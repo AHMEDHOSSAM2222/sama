@@ -57,6 +57,7 @@ final class ZkClient
     private bool $dirty = false;   // users changed: the terminal needs CMD_REFRESHDATA
     private int $block = 0;        // bytes asked for per block of a table: smaller after a block got lost on the way
     private int $packets = 0;      // packets received so far (tells a block that came incomplete from one that got no answer)
+    private ?int $announced = null; // bytes the terminal said the answer has (PREPARE_DATA), null = one DATA packet
     /** @var (\Closure(string $line): void)|null */
     private ?\Closure $log = null;
 
@@ -731,8 +732,23 @@ final class ZkClient
             $this->block = $this->maxBlock();
         }
         $out = '';
+        $short = false;
         for ($pos = $start; $pos < $end;) {
-            $bytes = $this->readBlock($pos, min($this->block, $end - $pos));
+            $want = min($this->block, $end - $pos);
+            try {
+                $bytes = $this->readBlock($pos, $want);
+            } catch (\RuntimeException $e) {
+                if (!$short) {
+                    throw $e;
+                }
+                $this->log("  nothing more after $pos: the table ends there");
+                break;   // the block before was the last the terminal has, though it announced a bigger table
+            }
+            if ($bytes === '') {
+                $this->log("  nothing more after $pos: the table ends there");
+                break;
+            }
+            $short = strlen($bytes) < $want;
             $pos += strlen($bytes);
             if ($each) {
                 $each($bytes);
@@ -771,6 +787,11 @@ final class ZkClient
             if ($data !== null && strlen($data) >= $size) {
                 return substr($data, 0, $size);
             }
+            if ($data !== null && ($this->announced === null || strlen($data) === $this->announced)) {
+                // All of what the terminal said it would send arrived, only less than asked: that is what it has here.
+                $this->log("  block $start:$size: the terminal sent " . strlen($data) . ' bytes');
+                return $data;
+            }
             if ($this->transport === 'udp') {
                 $this->log("  block $start:$size incomplete, asking again");
                 $this->drain();   // drop what is left of this answer before asking again
@@ -792,12 +813,14 @@ final class ZkClient
     {
         [$code, , $reply, $data] = $this->receive($this->dataTimeout);
         $this->reply = $reply;
+        $this->announced = null;
         if ($code === self::CMD_DATA) {
             return $data;
         }
         if ($code !== self::CMD_PREPARE_DATA) {
             throw new \RuntimeException('the terminal refused to send data (code ' . $code . ')');
         }
+        $this->announced = strlen($data) >= 4 ? unpack('V', $data)[1] : null;
         return $this->collectStream();
     }
 
