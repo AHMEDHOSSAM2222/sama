@@ -47,6 +47,9 @@ final class IclockController
                 'log_count'  => isset($info[3]) && is_numeric($info[3]) ? (int) $info[3] : null,
             ], 'id = ?', [$device['id']]);
         }
+        if (!empty($device['attendance_only'])) {
+            $this->reply('OK');
+        }
         $commands = DB::all(
             "SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 30",
             [$device['id']]

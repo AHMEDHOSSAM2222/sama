@@ -254,6 +254,14 @@ php scripts/fake-zk-device.php --state=fake-zk.json --punch=1,2
 
 Add it by IP `127.0.0.1`. The second command stores punches for PINs 1 and 2; the next download picks them up. The JSON file is the terminal's memory (users, punches, Comm Key, record format).
 
+### Attendance only and live monitoring
+
+For employees enrolled on an IP terminal, tick **Attendance only** on its details page and save. Existing terminals keep their previous mode on upgrade. New IP terminals in the add dialog start with this box checked. The download reads punches without pushing users, executing queued commands, adjusting the clock or downloading fingerprint templates. Review pending commands before disabling this mode, since they can then run again.
+
+A linked Device PIN takes priority. Otherwise a new punch can match an active employee's exact code, including leading zeroes. Unknown IDs remain in the punch log for manual linking. Use consistent IDs across terminals. Check the terminal clock and time zone.
+
+With terminal and attendance permissions, open **Attendance → Daily** for today and select the terminal in **Live attendance**. The page checks again ten seconds after each refresh while visible. It shows attendance from all sources using the current filters. The selected terminal controls which one to poll. The first punch in the shift window is arrival, the last is departure. A single punch leaves checkout open until the window closes. A day with no punches follows the usual schedule, leave and absence rules. Use **Punch log** for individual events. For unattended polling run one scheduled worker as described above, or use `php scripts/pull-devices.php --loop=10` instead of the scheduled task.
+
 ## Linking terminal numbers to employees (ربط أرقام البصمة)
 
 Every person on a terminal has a number (user ID / "AC-No"). The employee whose **Device PIN** is that number gets its punches. When the terminal was in use before the system, its numbers are usually not the system's: open **Fingerprint terminals → Link terminal numbers**.

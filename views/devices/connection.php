@@ -11,3 +11,8 @@
       <option value="<?= $v ?>"<?= ($device['transport'] ?? 'auto') === $v ? ' selected' : '' ?>><?= e($label) ?></option>
     <?php endforeach; ?>
   </select></div>
+<div data-case="mode:pull">
+  <label class="check"><input type="checkbox" name="attendance_only" value="1"<?= checked($device['attendance_only'] ?? true) ?>>
+    <b><?= e(__('Attendance only')) ?></b></label>
+  <small class="muted"><?= e(__('Register fingers on the terminal. Download punches without sending commands or changing its clock. Pending commands stay paused.')) ?></small>
+</div>

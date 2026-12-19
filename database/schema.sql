@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS devices (
   port          INT UNSIGNED NULL,
   comm_key      INT UNSIGNED NULL,
   transport     ENUM('auto','tcp','udp') NOT NULL DEFAULT 'auto',
+  attendance_only TINYINT(1) NOT NULL DEFAULT 0,
   last_pull_at  DATETIME NULL,
   last_error    VARCHAR(255) NULL,
   approved      TINYINT(1)   NOT NULL DEFAULT 0,

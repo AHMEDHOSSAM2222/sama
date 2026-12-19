@@ -99,6 +99,7 @@ final class DeviceController
                 'location' => mb_substr((string) input('location', ''), 0, 120) ?: null,
                 'branch_id' => $this->branchInput(),
                 'mode' => $pull ? 'pull' : 'push',
+                'attendance_only' => (int) ($pull && input('attendance_only')),
             ] + ($pull ? $this->connectionInput('/devices/' . $id) : []), 'id = ?', [$device['id']]);
             flash('success', __('Terminal updated.'));
         }
@@ -128,6 +129,9 @@ final class DeviceController
         Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         $action = (string) input('action', '');
+        if (!empty($device['attendance_only']) && !in_array($action, ['test', 'download', 'pull', 'clear_pending'], true)) {
+            abort(400, __('Attendance only'));
+        }
         if ($device['mode'] === 'pull') {
             $this->pullCommand($device, $action);
             back('/devices/' . $id);
@@ -240,14 +244,14 @@ final class DeviceController
             $message = $busy
                 ? __('Another operation is using this terminal. No second download started. Refresh to check progress.')
                 : DevicePull::explain($e->getMessage(), $device);
-            if (DB::val("SELECT 1 FROM device_commands WHERE device_id = ? AND status = 'pending' LIMIT 1", [$device['id']])) {
+            if (empty($device['attendance_only']) && DB::val("SELECT 1 FROM device_commands WHERE device_id = ? AND status = 'pending' LIMIT 1", [$device['id']])) {
                 $message .= ' ' . __('Queued changes will be sent the next time it connects.');
             }
             flash($busy ? 'warning' : 'error', $prefix . $message);
         }
     }
 
-    /** @return array{ip_address:string, port:int, comm_key:int, transport:string} */
+    /** @return array{attendance_only:int,ip_address:string, port:int, comm_key:int, transport:string} */
     private function connectionInput(string $back): array
     {
         $ip = trim((string) input('ip_address', ''));
@@ -258,7 +262,7 @@ final class DeviceController
             redirect($back);
         }
         $transport = (string) input('transport', 'auto');
-        return ['ip_address' => $ip, 'port' => $port, 'comm_key' => $key, 'transport' => in_array($transport, ['tcp', 'udp'], true) ? $transport : 'auto'];
+        return ['attendance_only' => (int) (bool) input('attendance_only'), 'ip_address' => $ip, 'port' => $port, 'comm_key' => $key, 'transport' => in_array($transport, ['tcp', 'udp'], true) ? $transport : 'auto'];
     }
 
     /** Temporary serial number for a terminal added by IP; replaced by the real one after the first connection. */
@@ -276,6 +280,36 @@ final class DeviceController
     {
         $id = input_int('branch_id');
         return $id && DB::val('SELECT id FROM branches WHERE id = ?', [$id]) ? $id : null;
+    }
+
+    public function live(string $id): void
+    {
+        Auth::requirePermission('devices');
+        Auth::requirePermission(...Auth::SEE_ATTENDANCE);
+        $d = $this->find((int) $id);
+        if (!$d['approved'] || $d['mode'] !== 'pull' || !$d['attendance_only']) {
+            abort(400, __('Attendance only'));
+        }
+        session_write_close();
+        if (DevicePull::inProgress($d)) {
+            json_response(['message' => __('Terminal in use')]);
+        }
+        try {
+            if (!$d['last_pull_at'] || strtotime($d['last_pull_at']) <= time() - 9) {
+                DevicePull::run($d, null, true);
+                $d = $this->find((int) $id);
+            }
+        } catch (TerminalBusyException) {
+            json_response(['message' => __('Terminal in use')]);
+        } catch (\Throwable $e) {
+            error_log($e->getMessage());
+            json_response(['message' => __('Download failed. Check the terminal page.')], 502);
+        }
+        if ($d['last_error']) {
+            json_response(['message' => __('Download failed. Check the terminal page.')], 502);
+        }
+        $unknown = DB::val("SELECT COUNT(DISTINCT device_pin) FROM attendance_logs WHERE device_id = ? AND employee_id IS NULL AND punch_time >= ?", [$id, today() . ' 00:00:00']);
+        json_response(['message' => __('Last successful download') . ' ' . $d['last_pull_at'] . ' · ' . __('Not linked') . ' ' . (int) $unknown]);
     }
 
     private function find(int $id): array

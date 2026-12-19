@@ -36,7 +36,7 @@
         <?php if (!$punches): ?><tr><td class="muted"><?= e(__('No punches yet')) ?></td></tr><?php endif; ?>
         <?php foreach ($punches as $p): ?>
           <tr><td class="num nowrap"><?= e(substr($p['punch_time'], 0, 16)) ?></td>
-            <td><?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<a class="badge badge-late" href="' . e(url('/devices/link', ['q' => $p['device_pin']])) . '" title="' . e(__('Link terminal numbers')) . '">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</a>' ?></td>
+            <td><span class="mono"><?= e($p['device_pin']) ?></span> · <?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<a class="badge badge-late" href="' . e(url('/devices/link', ['q' => $p['device_pin']])) . '" title="' . e(__('Link terminal numbers')) . '">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</a>' ?></td>
             <td><?= e(__(ucfirst((string) $p['verify_mode']))) ?></td></tr>
         <?php endforeach; ?>
         </tbody>
@@ -84,17 +84,22 @@
       <div class="card-body stack" style="gap:8px">
         <?php $cmd = static fn (string $action, string $label, string $confirm = '') => '<form method="post" action="' . e(url('/devices/' . $device['id'] . '/command')) . '"' . ($confirm ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="' . $action . '"><button class="btn" style="width:100%">' . e($label) . '</button></form>'; ?>
         <?php if ($pull): ?>
+          <?php if ($device['attendance_only'] && App\Core\Auth::can(App\Core\Auth::SEE_ATTENDANCE)): ?>
+          <a class="btn btn-primary" href="<?= e(url('/attendance')) ?>"><?= e(__('Live attendance')) ?></a>
+          <?php endif; ?>
           <?= $cmd('test', __('Test connection')) ?>
           <?= $cmd('download', __('Download punches now')) ?>
-          <?= $cmd('sync', __('Upload all employees')) ?>
+          <?php if (!$device['attendance_only']): ?><?= $cmd('sync', __('Upload all employees')) ?><?php endif; ?>
         <?php else: ?>
           <?= $cmd('sync', __('Upload all employees & fingerprints')) ?>
         <?php endif; ?>
         <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>" class="row"><?= csrf_field() ?><input type="hidden" name="action" value="pull">
           <input type="date" name="from" value="<?= e(add_days(today(), -30)) ?>" style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
         <?php if (!$pull): ?><?= $cmd('info', __('Refresh device info')) ?><?php endif; ?>
+        <?php if (!$device['attendance_only']): ?>
         <?= $cmd('reboot', __('Reboot terminal'), __('Reboot the terminal now?')) ?>
         <?= $cmd('clear_log', __('Clear punches stored on terminal'), __('Delete all punches stored in the terminal memory? Make sure they were uploaded first.')) ?>
+        <?php endif; ?>
       </div>
     </div>
     <?php endif; ?>

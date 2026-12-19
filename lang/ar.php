@@ -1575,4 +1575,11 @@ return [
     'Another operation is using this terminal. No second download started. Refresh to check progress.' => 'فيه عملية شغالة على الماكينة. ما بدأناش تنزيل تاني. حدّث الصفحة لمتابعة التقدم.',
     'System version' => 'نسخة السيستم',
     'database :n' => 'قاعدة البيانات :n',
+    'Attendance only' => 'قراءة الحضور فقط',
+    'Register fingers on the terminal. Download punches without sending commands or changing its clock. Pending commands stay paused.' => 'سجّل البصمة على الماكينة. النظام هيسحب الحركات من غير ما يبعت أوامر أو يغيّر الساعة. الأوامر المعلّقة هتفضل متوقفة.',
+    'Live attendance' => 'متابعة الحضور المباشرة',
+    'Every 10 seconds while visible. First punch in, last punch out.' => 'تحديث كل ١٠ ثواني طول ما الصفحة ظاهرة. أول بصمة دخول وآخر بصمة خروج.',
+    'Reading punches…' => 'جاري قراءة الحركات…',
+    'Download failed. Check the terminal page.' => 'التنزيل فشل. راجع صفحة جهاز البصمة.',
+    'Matched by employee code' => 'تطابق تلقائي بكود الموظف',
 ];

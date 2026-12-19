@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 30;
+    public const SCHEMA_VERSION = 31;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -333,6 +333,9 @@ final class Installer
 
         if ($version < 30) {
             self::addColumn('leave_requests', 'days_by_year', 'TEXT NULL AFTER days');
+        }
+        if ($version < 31) {
+            self::addColumn('devices', 'attendance_only', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER transport');
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

@@ -124,23 +124,29 @@ final class DevicePull
      * @return array{read:int, new:int, records:int, done:int, failed:int, clock:?string}
      *         read = punches downloaded this time (the ones after those read before), records = punches on the terminal
      */
-    public static function run(array $device, ?string $from = null): array
+    public static function run(array $device, ?string $from = null, bool $forceReadOnly = false): array
     {
         $zk = self::connect($device);
         $id = (int) $device['id'];
         $result = ['read' => 0, 'new' => 0, 'records' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
         $step = 'reading its details';
         try {
+            // Refresh after taking the terminal lock: a scheduled worker may have an old snapshot.
+            $current = DB::one('SELECT attendance_only, att_next, att_mark FROM devices WHERE id = ?', [$id]);
+            $readOnly = $forceReadOnly || !empty($current['attendance_only']);
+            if ($readOnly) {
+                $device = $current + $device;
+            }
             $info = $zk->info() + ['transport' => $zk->transport()];
             DB::update('devices', ['log_count' => $info['records']], 'id = ?', [$id]);   // shown with how many were downloaded so far
             $step = 'setting its clock';
-            if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
+            if (!$readOnly && Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
                 $result['clock'] = $info['time'];
             }
 
             // First contact with a terminal just added: the employees are uploaded only if nobody is on it yet.
             // A terminal that already has people keeps them as they are, so their numbers can be linked first.
-            if (empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
+            if (!$readOnly && empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
                 $step = 'reading the people on it';
                 try {
                     $people = count(array_filter($zk->users(true), static fn ($u) => (int) $u['privilege'] === 0));
@@ -159,7 +165,7 @@ final class DevicePull
             }
 
             $reboot = $commands = [];
-            foreach (DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
+            foreach ($readOnly ? [] : DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
                 $command = (string) $c['command'];
                 if (str_starts_with($command, 'DATA QUERY ATTLOG')) {   // "Re-download punches since …"
                     preg_match('/StartTime=(\d{4}-\d{2}-\d{2})/', $command, $m);
@@ -222,8 +228,8 @@ final class DevicePull
             $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
 
             // The list of people on the terminal (for linking its numbers to employees): when it may have changed.
-            if ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
-                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600) {
+            if (!$readOnly && ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
+                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600)) {
                 try {
                     self::storeUsers($id, $zk->users(true));
                 } catch (\RuntimeException $e) {

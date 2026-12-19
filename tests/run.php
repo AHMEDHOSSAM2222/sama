@@ -1964,6 +1964,52 @@ test('automatic download: every 5 minutes while the system is in use, one at a t
         Settings::set('device_auto_pull', '0');
     }
 });
+test('attendance only: live read by exact code, missing punch, checkout, pending commands and duplicates', function () use ($zkDir, $base) {
+    $d = add_days(today(), -7);
+    $person = DB::insert('employees', ['code' => '846321', 'first_name' => 'Live', 'last_name' => 'Test', 'hire_date' => '2025-01-01']);
+    $terminal = start_fake_zk("$zkDir/live.json", ['serial' => 'LIVE628', 'users' => [], 'attendance' => [
+        ['pin' => '846321', 'time' => "$d 09:03:00", 'state' => 0, 'verify' => 1],
+        ['pin' => '989898', 'time' => "$d 09:04:00", 'state' => 0, 'verify' => 1],
+    ]]);
+    $id = DB::insert('devices', ['serial_number' => 'LIVE628', 'name' => 'Live TX628', 'mode' => 'pull', 'approved' => 1,
+        'ip_address' => '127.0.0.1', 'port' => $terminal['port'], 'transport' => 'tcp', 'attendance_only' => 1]);
+    try {
+        DB::insert('device_commands', ['device_id' => $id, 'command' => 'CLEAR LOG', 'created_at' => now()]);
+        $hr = web_login($base, 'zk.hr', 'zkhr1234');
+        [, $page] = http('GET', "$base/attendance", '', 'text/plain', [$hr]);
+        assert_true(str_contains($page, 'Live TX628') && str_contains($page, 'data-live-device'));
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        $post = static fn ($path, $args = []) => http('POST', "$base/devices/$id/$path", http_build_query(['_csrf' => $m[1]] + $args), 'application/x-www-form-urlencoded', [$hr]);
+        assert_eq(400, $post('command', ['action' => 'clear_log'])[0]);
+        assert_eq(200, $post('live')[0]);
+        $day = static fn () => AttendanceEngine::compute($d, $d, ['employee_id' => $person])[$person]['days'][$d];
+        assert_eq(["$d 09:03:00", null, true], [$day()['in'], $day()['out'], $day()['incomplete']]);
+        fake_zk_state($terminal, static function ($s) use ($d) {
+            $s['attendance'][] = ['pin' => '846321', 'time' => "$d 17:04:00", 'state' => 1, 'verify' => 1];
+            return $s;
+        });
+        DB::update('devices', ['last_pull_at' => null], 'id = ?', [$id]);
+        assert_eq(200, $post('live')[0]);
+        assert_eq("$d 17:04:00", $day()['out']);
+        $links = array_column(PinLink::build()['rows'], null, 'pin');
+        assert_eq('linked', $links['846321']['state']);
+        assert_true($links['846321']['by_code']);
+        $device = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+        assert_eq(0, DevicePull::run($device, $d)['new']);
+        assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM attendance_logs WHERE device_id = ? AND employee_id IS NULL", [$id]));
+        assert_eq('pending', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$id]));
+        assert_eq([], fake_zk_state($terminal)['users']);
+        assert_eq(3, count(fake_zk_state($terminal)['attendance']));
+        [, $page] = http('GET', "$base/devices/$id", '', 'text/plain', [$hr]);
+        assert_true(str_contains($page, '846321') && !str_contains($page, 'value="clear_log"'));
+    } finally {
+        stop_server($terminal);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        DB::run('DELETE FROM employees WHERE id = ?', [$person]);
+    }
+});
+
 stop_server($fake);
 array_map('unlink', glob("$zkDir/*") ?: []);
 @rmdir($zkDir);
