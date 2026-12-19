@@ -17,10 +17,16 @@ final class DevicePull
     /** Minutes between automatic downloads from IP terminals. */
     public const EVERY = 5;
 
+    public static function workerActive(): bool
+    {
+        $age = time() - Settings::int('terminal_worker_seen');
+        return $age >= 0 && $age < 35;
+    }
+
     /** True when the automatic download is due (checked on every page load, so it only reads a setting). */
     public static function isDue(?int $now = null): bool
     {
-        return Settings::bool('device_auto_pull') && (int) Settings::get('device_pull_next', '0') <= ($now ?? time());
+        return !self::workerActive() && Settings::bool('device_auto_pull') && (int) Settings::get('device_pull_next', '0') <= ($now ?? time());
     }
 
     /**
@@ -321,7 +327,7 @@ final class DevicePull
             ]);
         }
         $where = [':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error];
-        $only = ($device['transport'] ?? 'auto') !== 'auto'
+        $only = ($device['transport'] ?? 'auto') !== 'auto' && !str_contains($error, ' / TCP:')
             ? ' ' . __('Protocol on this page is set to :p only: set it to "Automatic (TCP, then UDP)", save and try again.', [':p' => strtoupper((string) $device['transport'])])
             : '';
         if (str_contains($error, 'closed it without answering') || str_contains($error, 'connected, but the terminal did not answer')) {
@@ -349,7 +355,19 @@ final class DevicePull
             throw new TerminalBusyException('another download from this terminal is still running');   // not saved as the terminal's error
         }
         try {
-            $zk = self::client($device)->connect();
+            try {
+                $zk = self::client($device)->connect();
+            } catch (\RuntimeException $udp) {
+                // Only retry a silent UDP handshake. Never retry authentication or replay commands.
+                if ($device['transport'] !== 'udp' || $udp->getMessage() !== 'UDP: no answer (timeout)') {
+                    throw $udp;
+                }
+                try {
+                    $zk = self::client(['transport' => 'tcp'] + $device)->connect();
+                } catch (\RuntimeException $tcp) {
+                    throw new \RuntimeException($udp->getMessage() . ' / ' . $tcp->getMessage(), 0, $tcp);
+                }
+            }
             DB::update('devices', ['last_contact_at' => now()], 'id = ?', [$device['id']]);   // it answers: address and Comm Key are right
             return $zk;
         } catch (\RuntimeException $e) {

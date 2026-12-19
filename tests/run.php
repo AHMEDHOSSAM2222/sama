@@ -1438,6 +1438,31 @@ test('pull terminal: an employee who leaves is removed at the next download; old
     assert_eq(1, DevicePull::run($d)['new']);
 });
 
+test('IP terminal: silent UDP handshake falls back to TCP without changing the saved preference', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    fake_zk_state($fake, static fn ($s) => ['mute_once' => [ZkClient::CMD_CONNECT]] + $s);
+    $info = DevicePull::test(['transport' => 'udp'] + $d);
+    assert_eq('tcp', $info['transport']);
+    assert_eq('K14ALEX01', $info['serial']);
+    assert_eq($d['transport'], DB::val('SELECT transport FROM devices WHERE id = ?', [$d['id']]));
+    $error = 'UDP: no answer (timeout) / TCP: cannot reach the address';
+    assert_true(!str_contains(DevicePull::explain($error, ['transport' => 'udp'] + $d), 'UDP only'));
+});
+
+test('background worker suppresses web polling until its heartbeat expires', function () {
+    Settings::set('device_auto_pull', '1');
+    Settings::set('device_pull_next', '0');
+    try {
+        Settings::set('terminal_worker_seen', (string) time());
+        assert_true(DevicePull::workerActive() && !DevicePull::isDue());
+        Settings::set('terminal_worker_seen', (string) (time() - 40));
+        assert_true(!DevicePull::workerActive() && DevicePull::isDue());
+    } finally {
+        Settings::set('device_auto_pull', '0');
+        Settings::set('terminal_worker_seen', '0');
+    }
+});
+
 test('pull terminal: optional model timeout recovers, a failed details test saves its error', function () use ($fake) {
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
     $d['transport'] = 'tcp';

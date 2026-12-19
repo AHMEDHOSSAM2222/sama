@@ -291,11 +291,11 @@ final class DeviceController
             abort(400, __('Attendance only'));
         }
         session_write_close();
-        if (DevicePull::inProgress($d)) {
+        if (!DevicePull::workerActive() && DevicePull::inProgress($d)) {
             json_response(['message' => __('Terminal in use')]);
         }
         try {
-            if (!$d['last_pull_at'] || strtotime($d['last_pull_at']) <= time() - 9) {
+            if (!DevicePull::workerActive() && (!$d['last_pull_at'] || strtotime($d['last_pull_at']) <= time() - 9)) {
                 DevicePull::run($d, null, true);
                 $d = $this->find((int) $id);
             }

@@ -67,6 +67,10 @@
           <dt><?= e(__($pull ? 'Protocol' : 'Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
           <?php if (!$pull): ?><dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd><?php endif; ?>
           <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
+          <?php if ($pull): ?>
+            <dt><?= e(__('Background polling')) ?></dt>
+            <dd><?= e(App\Services\DevicePull::workerActive() ? __('Running every 10 seconds') : __('No recent 10-second worker signal')) ?></dd>
+          <?php endif; ?>
           <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e($device['last_contact_at'] ?? '—') ?></dd><?php endif; ?>
           <?php if ($pull && $device['log_count'] !== null && (int) $device['att_next'] < (int) $device['log_count']): ?>
           <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format((int) $device['att_next'])) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>

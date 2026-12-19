@@ -213,11 +213,15 @@ For terminals **without Cloud Server / ADMS**, for example older **TX628**, **K1
    The server connects right away, reads the list of people on the terminal and downloads the stored punches. **Test connection** shows the model, serial number, counts and the terminal's clock.
    * A terminal with **nobody on it** yet gets all active employees (Device PIN = user ID on the terminal).
    * A terminal that **already has people** (enrolled before the system) is left as it is: open **Link terminal numbers** and choose the employee of each number (see below). **Upload all employees** on the terminal's page uploads them anyway; a number that the terminal has under someone else's name is skipped, so nobody there is renamed.
-3. The download runs **every 5 minutes by itself while the system is in use** (after a page outside the Fingerprint terminals section is sent, so opening a terminal for manual testing does not start a competing download; Settings → *Download punches from IP terminals every 5 minutes…*). To download even when nobody has the system open, schedule it (the online installer already did this):
-   * Linux: `*/5 * * * * www-data php /var/www/sama/scripts/pull-devices.php`
-   * Windows (XAMPP): right-click `scripts\windows-tasks.bat` → **Run as administrator**, once. It adds two Windows scheduled tasks, every 5 minutes: the terminal download and the email queue. Or by hand: Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
-   The page **Fingerprint terminals** warns when a terminal has not been downloaded from for 20 minutes. Only one download runs at a time (a database lock shared by the web server and the script).
+3. **Run the 10-second worker at startup** on the computer that can reach the terminal and the HR database. Install it once after updating the code. A browser, Apache and a signed-in desktop are not needed for the worker. The computer must stay awake and the database must be running.
+   * **Windows 10/11 with XAMPP**. Right-click `scripts\windows-attendance.bat` and choose **Run as administrator**. This replaces the old five-minute **Sama HR - terminals** task, starts it now and triggers it at boot under Local Service. Give that account read access to the application and configuration. For local MySQL, verify that the correct MySQL/MariaDB instance runs as an automatic Windows service. The worker retries if the database starts late. To install the separate five-minute email task too, use `scripts\windows-tasks.bat` instead.
+   * **Ubuntu/Debian with systemd**. The server installer includes the service. For an existing install run `sudo bash scripts/install-attendance.sh` from the project. For the default folder check `systemctl status sama-terminals`. The script retires the old project cron entry. Remove any duplicate schedules you added manually.
+   * After future code updates restart the task/service to load the new PHP code. To stop Windows polling, end and disable **Sama HR - terminals** in Task Scheduler. On Linux use `sudo systemctl disable --now sama-terminals` for the default folder.
+   * **Verify**. On the terminal page check Background polling and Last successful download separately. The first shows a worker heartbeat within 35 seconds, even if a terminal is unreachable. The second confirms actual communication. Close the browser, make a test punch, and reopen the log. The interval targets ten seconds between starts. Long downloads and other terminals can delay the next pass. There is no overlapping second run.
+   * The web-triggered five-minute download remains a fallback when the worker is absent. The **Attendance only** checkbox keeps employee and clock changes off that terminal. With the worker active the live page reads the latest saved results.
 4. Enrol fingerprints on the terminal itself, with the employee's Device PIN as the user ID.
+
+**UDP timeout on port 4370**. A successful ping only confirms ICMP reachability. A silent UDP connection attempt now gets one TCP fallback on the same configured port. Prefer **Automatic (TCP, then UDP)** to try TCP first. If both fail, check the terminal port, network path and firewall from the computer running the worker and close competing ZKTeco polling software. Avoid exposing port 4370 to the public Internet.
 
 **Terminal in use** means a Sama HR worker holds the database lock for that terminal. A manual attempt waits up to two seconds for the lock. If the terminal is still in use, no second connection starts. Refresh the terminal page to check the last reply and the downloaded punch count. Once the operation finishes, retry the test or download. A requested date range for a re-download is not queued. The scheduled job skips busy terminals. If progress never changes, check for overlapping Task Scheduler, cron or loop jobs and review the running job's output. Keep one scheduled download per installation. Do not clear the terminal log to release a lock.
 
@@ -484,10 +488,10 @@ lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
 scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco push simulator),
-                 pull-devices.php (reads IP terminals, run every 5 min), zk-bridge.php (branch PC bridge),
+                 pull-devices.php (reads IP terminals, --loop=10 for continuous polling), zk-bridge.php (branch PC bridge),
                  zk-test.php (connection diagnostic for an IP terminal),
                  fake-zk-device.php (fake IP terminal), send-emails.php (email queue worker),
-                 windows-tasks.bat (schedules the terminal download and the emails on Windows)
+                 windows-attendance.bat (attendance at boot), windows-tasks.bat (also schedules emails), install-attendance.sh (systemd)
 storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```

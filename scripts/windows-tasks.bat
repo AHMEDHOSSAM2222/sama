@@ -1,6 +1,6 @@
 @echo off
-rem Sama HR on Windows (XAMPP): downloads punches from the IP fingerprint terminals and sends the queued
-rem emails every 5 minutes, even when nobody has the system open (Windows Task Scheduler).
+rem Windows 10/11 or Server with the ScheduledTasks PowerShell module.
+rem Run as administrator once. Use /attendance to leave the email task untouched.
 rem Right-click this file and choose "Run as administrator". Run it again after moving the folder.
 rem To remove the tasks:  schtasks /delete /tn "Sama HR - terminals" /f   and   schtasks /delete /tn "Sama HR - emails" /f
 setlocal
@@ -12,25 +12,33 @@ if not exist "%PHP%" (
   pause
   exit /b 1
 )
-net session >nul 2>&1
-if errorlevel 1 (
-  echo Right-click this file and choose "Run as administrator".
-  pause
-  exit /b 1
-)
 echo PHP: %PHP%
 echo App: %APP%
-schtasks /create /f /tn "Sama HR - terminals" /sc minute /mo 5 /ru SYSTEM /tr "\"%PHP%\" \"%APP%\scripts\pull-devices.php\""
+if not exist "%APP%\scripts\pull-devices.php" goto failed
+rem Keep paths in environment variables so spaces and apostrophes survive quoting.
+powershell.exe -NoProfile -NonInteractive -Command ^
+  "$ErrorActionPreference='Stop';" ^
+  "$name='Sama HR - terminals';" ^
+  "$script=Join-Path $env:APP 'scripts\pull-devices.php';" ^
+  "$argsLine=([char]34).ToString()+$script+[char]34+' --loop=10';" ^
+  "$action=New-ScheduledTaskAction -Execute $env:PHP -Argument $argsLine -WorkingDirectory $env:APP;" ^
+  "$trigger=New-ScheduledTaskTrigger -AtStartup;" ^
+  "$settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1);" ^
+  "$principal=New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount;" ^
+  "Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null;" ^
+  "Start-ScheduledTask -TaskName $name; Start-Sleep -Seconds 3;" ^
+  "if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { throw 'Worker did not stay running. Check PHP, Local Service permissions and Task Scheduler history.' }"
 if errorlevel 1 goto failed
+echo Attendance started. Windows will start it at boot, even before login.
+echo MySQL must also start automatically. Check Background polling on the terminal page.
+if /i "%~1"=="/attendance" goto done
 schtasks /create /f /tn "Sama HR - emails" /sc minute /mo 5 /ru SYSTEM /tr "\"%PHP%\" \"%APP%\scripts\send-emails.php\""
 if errorlevel 1 goto failed
-echo.
-echo Done: every 5 minutes Windows downloads the punches and sends the emails (MySQL in XAMPP must be running).
-echo Downloading once now:
-"%PHP%" "%APP%\scripts\pull-devices.php"
+echo Emails scheduled every 5 minutes.
+:done
 pause
 exit /b 0
 :failed
-echo Windows did not accept the scheduled task. Use Task Scheduler by hand (see README).
+echo Check the error above. Run as administrator and verify the task in Task Scheduler.
 pause
 exit /b 1

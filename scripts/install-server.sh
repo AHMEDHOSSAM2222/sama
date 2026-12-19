@@ -247,12 +247,17 @@ cat > "/etc/cron.d/$NAME-backup" <<CRON
 CRON
 chmod 644 "/etc/cron.d/$NAME-backup"
 
-step "Fingerprint terminals added by IP address: download punches every 5 minutes"
-cat > "/etc/cron.d/$NAME-terminals" <<CRON
-# Sama HR in $APP: read the terminals added by IP address (port 4370) every 5 minutes (written by scripts/install-server.sh)
-*/5 * * * * www-data php $APP/scripts/pull-devices.php >> /tmp/$NAME-terminals.log 2>&1
+step "Fingerprint terminals: start the 10-second worker at boot"
+if [ "$HAS_SYSTEMD" -eq 1 ]; then
+  bash "$APP/scripts/install-attendance.sh"
+else
+  cat > "/etc/cron.d/$NAME-terminals" <<CRON
+# Fallback for systems without systemd. A second instance exits immediately.
+@reboot www-data php "$APP/scripts/pull-devices.php" --loop=10 >/dev/null 2>&1
+* * * * * www-data php "$APP/scripts/pull-devices.php" --loop=10 >/dev/null 2>&1
 CRON
-chmod 644 "/etc/cron.d/$NAME-terminals"
+  chmod 644 "/etc/cron.d/$NAME-terminals"
+fi
 step "Emails: send waiting emails every 5 minutes (and the morning attendance emails)"
 cat > "/etc/cron.d/$NAME-emails" <<CRON
 # Sama HR in $APP: send queued emails, retry failures, attendance emails from 08:00 (written by scripts/install-server.sh)

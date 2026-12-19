@@ -1582,4 +1582,7 @@ return [
     'Reading punches…' => 'جاري قراءة الحركات…',
     'Download failed. Check the terminal page.' => 'التنزيل فشل. راجع صفحة جهاز البصمة.',
     'Matched by employee code' => 'تطابق تلقائي بكود الموظف',
+    'Background polling' => 'السحب في الخلفية',
+    'Running every 10 seconds' => 'شغّال كل ١٠ ثواني',
+    'No recent 10-second worker signal' => 'مفيش إشارة حديثة من مهمة السحب كل ١٠ ثواني',
 ];
