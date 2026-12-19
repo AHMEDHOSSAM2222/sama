@@ -21,6 +21,8 @@ $isNew = !isset($emp['id']);
         <div class="<?= $cls('email') ?>"><label><?= e(__('Email')) ?></label><input type="email" name="email" value="<?= $v('email') ?>" maxlength="160"><?= $err('email') ?></div>
         <div class="field"><label><?= e(__('Phone')) ?></label><input type="tel" name="phone" value="<?= $v('phone') ?>" maxlength="40"></div>
         <div class="field"><label><?= e(__('National ID')) ?></label><input type="text" name="national_id" value="<?= $v('national_id') ?>" maxlength="40"></div>
+        <div class="field"><label><?= e(__('Reference number')) ?></label><input type="text" name="reference_number" value="<?= $v('reference_number') ?>" maxlength="60"></div>
+        <div class="field full"><label><?= e(__('Address')) ?></label><input type="text" name="address" value="<?= $v('address') ?>" maxlength="255"></div>
       </div>
     </fieldset>
 
@@ -32,10 +34,10 @@ $isNew = !isset($emp['id']);
           <select name="department_id"><option value="">—</option>
             <?php foreach ($departments as $d): $set = LoginRole::fromRow($d); ?><option value="<?= (int) $d['id'] ?>"<?= selected($emp['department_id'] ?? '', $d['id']) ?><?= $set ? ' data-login="' . e(LoginRole::label($set)) . '"' : '' ?>><?= e($d['name']) ?></option><?php endforeach; ?>
           </select><?= $err('department_id') ?></div>
-        <div class="<?= $cls('company_id') ?>"><label><?= e(__('Company / bank')) ?> <span class="hint"><?= e(__('empty = our own staff')) ?></span></label>
+        <div class="<?= $cls('company_id') ?>"><label><?= e(__('Client')) ?> <span class="hint"><?= e(__('empty = our own staff')) ?></span></label>
           <select name="company_id" data-company-select><option value="">—</option><?= company_options($companies, $emp['company_id'] ?? '') ?></select><?= $err('company_id') ?>
-          <?php if (!$companies): ?><small class="hint"><a href="<?= e(url('/companies')) ?>"><?= e(__('Add companies and banks')) ?></a></small><?php endif; ?></div>
-        <div class="<?= $cls('team_id') ?>"><label><?= e(__('Team')) ?> <span class="hint"><?= e(__('inside the company / bank, e.g. Active')) ?></span></label>
+          <?php if (!$companies): ?><small class="hint"><a href="<?= e(url('/companies')) ?>"><?= e(__('Add clients')) ?></a></small><?php endif; ?></div>
+        <div class="<?= $cls('team_id') ?>"><label><?= e(__('Team')) ?> <span class="hint"><?= e(__('inside the client, e.g. Active')) ?></span></label>
           <select name="team_id" data-follows-company><option value="">—</option><?= team_options($teams, $emp['team_id'] ?? '') ?></select><?= $err('team_id') ?>
           <?php if (!$teams): ?><small class="hint"><a href="<?= e(url('/teams')) ?>"><?= e(__('Add teams')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('branch_id') ?>"><label><?= e(__('Branch')) ?> <span class="hint"><?= e(__('the office where they work')) ?></span></label>
@@ -84,7 +86,7 @@ $isNew = !isset($emp['id']);
         <div class="field"><label><?= e(__('Role')) ?></label>
           <select name="role">
             <option value="dept"<?= selected($emp['role'] ?? 'dept', 'dept') ?>><?= e(__('From their department')) ?></option>
-            <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'dept', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+            <?php foreach (\App\Services\LoginRole::ALL as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'dept', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
           </select></div>
         <?php endif; ?>
       </div>

@@ -12,7 +12,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
   <input type="search" name="q" value="<?= e($q) ?>" placeholder="<?= e(__('Search by name, code or username')) ?>">
   <select name="role" data-autosubmit aria-label="<?= e(__('Role')) ?>">
     <option value=""><?= e(__('All roles')) ?></option>
-    <?php foreach (['admin', 'hr', 'finance', 'employee'] as $r): ?><option value="<?= $r ?>"<?= selected($role, $r) ?>><?= e(role_label($r)) ?></option><?php endforeach; ?>
+    <?php foreach (\App\Services\LoginRole::ALL as $r): ?><option value="<?= $r ?>"<?= selected($role, $r) ?>><?= e(role_label($r)) ?></option><?php endforeach; ?>
   </select>
   <button class="btn"><?= e(__('Search')) ?></button>
   <span class="spacer"></span>
@@ -57,7 +57,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
       <div class="field"><label><?= e(__('Password')) ?> <span class="hint"><?= e(__('empty = keep current')) ?></span></label><input type="password" name="password" autocomplete="new-password"></div>
       <div class="field"><label><?= e(__('Role')) ?> <span class="hint"><?= e(__('fills in its usual pages')) ?></span></label>
         <select name="role" data-role-select data-presets="<?= e(json_encode($presets)) ?>">
-          <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+          <?php foreach (\App\Services\LoginRole::ALL as $r): ?><option value="<?= $r ?>"><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
         </select></div>
       <div class="field"><label><?= e(__('Link to employee')) ?> <span class="hint"><?= e(__('new users only')) ?></span></label>
         <select name="employee_id"><option value="">—</option><?php foreach ($employees as $e): ?><option value="<?= (int) $e['id'] ?>"><?= e(full_name($e)) ?> (<?= e($e['code']) ?>)</option><?php endforeach; ?></select></div>

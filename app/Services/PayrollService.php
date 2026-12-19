@@ -10,7 +10,7 @@ use App\Core\Settings;
  * Monthly payroll from attendance:
  *   daily rate   = base salary / day divisor (30 by default)
  *   minute rate  = daily rate / shift length in minutes
- *   + overtime   = overtime minutes × minute rate × overtime rate
+ *   + overtime   = overtime days (days off or holidays worked) × daily rate × overtime rate
  *   − absence    = absent days × daily rate × absence rate
  *   − lateness   = (late + early-leave minutes) × minute rate × late rate
  *   − unpaid     = unpaid leave days × daily rate
@@ -77,7 +77,7 @@ final class PayrollService
             $daily = $base / $divisor;
             $minute = $daily / max(1, $emp['shift']['minutes']);
 
-            $overtimePay = round($t['overtime'] * $minute * $otRate, 2);
+            $overtimePay = round($t['overtime'] * $daily * $otRate, 2);
             $absence = round($t['absent'] * $daily * $absRate, 2);
             $late = round(($t['late'] + $t['early']) * $minute * $lateRate, 2);
             $unpaid = round($t['unpaid_leave'] * $daily, 2);
@@ -91,7 +91,7 @@ final class PayrollService
                 'base_salary' => $base, 'daily_rate' => round($daily, 4), 'earned_base' => $earned, 'allowances' => $allowances,
                 'working_days' => $t['scheduled'], 'present_days' => $t['present'] + $t['mission'], 'absent_days' => $t['absent'],
                 'paid_leave_days' => $t['paid_leave'], 'unpaid_leave_days' => $t['unpaid_leave'],
-                'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => $t['overtime'],
+                'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => 0, 'overtime_days' => $t['overtime'],
                 'overtime_pay' => $overtimePay, 'absence_deduction' => $absence, 'late_deduction' => $late,
                 'unpaid_leave_deduction' => $unpaid, 'bonus' => $bonus, 'other_deductions' => $other,
                 'gross_pay' => $gross, 'total_deductions' => $deductions, 'net_pay' => round($gross - $deductions, 2),

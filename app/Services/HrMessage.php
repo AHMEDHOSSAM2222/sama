@@ -35,7 +35,7 @@ final class HrMessage
         $in = $ids ? DB::in($ids) : '';
         [$where, $names, $label] = match ($target) {
             'all' => ['1 = 1', [], __('All employees')],
-            'company' => ["e.company_id IN ($in)", DB::all("SELECT name FROM companies WHERE id IN ($in) ORDER BY name", $ids), __('Company')],
+            'company' => ["e.company_id IN ($in)", DB::all("SELECT name FROM companies WHERE id IN ($in) ORDER BY name", $ids), __('Client')],
             'branch' => ["e.branch_id IN ($in)", DB::all("SELECT name FROM branches WHERE id IN ($in) ORDER BY name", $ids), __('Branch')],
             'department' => ["e.department_id IN ($in)", DB::all("SELECT name FROM departments WHERE id IN ($in) ORDER BY name", $ids), __('Department')],
             // a team includes the teams inside it

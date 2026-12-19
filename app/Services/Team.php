@@ -15,7 +15,7 @@ final class Team
 {
     /**
      * Core staff (e = the employee): no team and leading none — Legal, Accounts, HR, Head Collection, IT…
-     * Everyone else is a collector (in a team, or the leader of one). Core staff's requests go to HR, then the CEO.
+     * Everyone else is a collector (in a team, or the leader of one). HR decides core staff's requests; the CEO is told.
      */
     public const CORE = '(e.team_id IS NULL AND NOT EXISTS (SELECT 1 FROM teams lt WHERE lt.team_leader_id = e.id))';
 

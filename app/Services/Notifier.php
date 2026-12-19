@@ -35,6 +35,18 @@ final class Notifier
         }
     }
 
+    /** A core staff member's or a head of collection's request → the CEO sees it (HR decides it). */
+    public static function ceoInformed(string $type, int $requestId, int $ceo): void
+    {
+        $info = self::requestInfo($type, $requestId);
+        if (!$info) {
+            return;
+        }
+        foreach (DB::all('SELECT id FROM users WHERE active = 1 AND employee_id = ?', [$ceo]) as $u) {
+            self::notify((int) $u['id'], 'request_fyi', $type, $requestId, self::data($type, $info), '/approvals');
+        }
+    }
+
     /** The request was approved / rejected → tell the employee. */
     public static function decided(string $type, int $requestId, string $status): void
     {
@@ -176,7 +188,7 @@ final class Notifier
                         __('Absent') => (int) $s['absent_days'],
                         __('Leave') => __('Paid') . ' ' . (float) $s['paid_leave_days'] . ' · ' . __('Unpaid') . ' ' . (float) $s['unpaid_leave_days'],
                         __('Late / early leave') => (fmt_minutes((int) $s['late_minutes']) ?: '0:00') . ' / ' . (fmt_minutes((int) $s['early_leave_minutes']) ?: '0:00'),
-                        __('Overtime') => fmt_minutes((int) $s['overtime_minutes']) ?: '0:00',
+                        __('Overtime days') => fmt_overtime($s['overtime_days'] ?? 0) === '—' ? '0' : fmt_overtime($s['overtime_days']),
                     ];
                     foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
                         $rows[__('Deductions (days)') . ': ' . __($label)] = fmt_days(deduction_days($s, $f));
@@ -321,6 +333,12 @@ final class Notifier
         $type = (string) $n['request_type'];
         $typeName = self::typeName($type);
         $summary = self::summary($type, $d);
+        if ($n['kind'] === 'request_fyi') {
+            return [
+                'title' => __('New :type request from :name', [':type' => $typeName, ':name' => $d['name'] ?? '']),
+                'body' => $summary . ' · ' . __('HR decides it; this is for your information.'),
+            ];
+        }
         if ($n['kind'] === 'approval_needed') {
             return [
                 'title' => __('New :type request from :name', [':type' => $typeName, ':name' => $d['name'] ?? '']),

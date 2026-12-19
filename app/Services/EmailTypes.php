@@ -30,7 +30,7 @@ final class EmailTypes
         'monthly'  => ['Monthly attendance', 'Last month\'s attendance summary, on the 1st of the month.', ['employee', 'team_leader', 'hr'], true, true, '08:00'],
         'decision' => ['Request decided', 'Their leave, permission or mission was approved or rejected.', ['employee'], false, true, ''],
         'team_day' => ['Team hours changed', 'Their team works or is off on a special day.', ['employee'], false, true, ''],
-        'approval' => ['Request waiting for approval', 'A request reached someone who approves it (team leader, head of collection, manager, HR, CEO).', ['approver'], false, false, ''],
+        'approval' => ['Request waiting for approval', 'A request reached someone who approves it (team leader, head of collection, manager, HR).', ['approver'], false, false, ''],
     ];
 
     public const RECIPIENTS = [

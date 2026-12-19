@@ -28,7 +28,7 @@ final class TeamController
         }
         if (input('export')) {
             excel_download("team-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status', 'Note'],
+                ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Status', 'Note'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
@@ -62,7 +62,7 @@ final class TeamController
         }
         if (input('export')) {
             excel_download("team-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Leave', 'Missions', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Leave', 'Missions', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['total']['scheduled'], $r['total']['present'],
                     $r['total']['late_days'], $r['total']['absent'], $r['total']['paid_leave'] + $r['total']['unpaid_leave'], $r['total']['mission'],

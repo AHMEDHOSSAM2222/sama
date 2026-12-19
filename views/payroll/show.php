@@ -85,7 +85,7 @@ $base = '/payroll/' . $run['id'];
       <td class="right num"><?= e(money($s['earned_base'], false)) ?></td>
       <td class="right num"><?= e(money($s['allowances'], false)) ?></td>
       <td class="right num nowrap" title="<?= e(__('Present')) ?> / <?= e(__('Working days')) ?> · <?= e(__('Absent')) ?>"><?= (int) $s['present_days'] ?>/<?= (int) $s['working_days'] ?><?= $s['absent_days'] ? ' <small style="color:var(--danger)">−' . (int) $s['absent_days'] . '</small>' : '' ?></td>
-      <td class="right num"><?= e(money($s['overtime_pay'], false)) ?><br><small class="muted"><?= e(fmt_minutes((int) $s['overtime_minutes'])) ?></small></td>
+      <td class="right num"><?= e(money($s['overtime_pay'], false)) ?><?php if ((float) $s['overtime_days']): ?><br><small class="muted"><?= e(__(':n days', [':n' => fmt_overtime($s['overtime_days'])])) ?></small><?php endif; ?></td>
       <td class="right num"><?= e(money($s['bonus'], false)) ?></td>
       <td class="right num"><?= e(money($s['absence_deduction'], false)) ?></td>
       <td class="right num"><?= e(money($s['late_deduction'], false)) ?><br><small class="muted"><?= e(fmt_minutes((int) $s['late_minutes'] + (int) $s['early_leave_minutes'])) ?></small></td>

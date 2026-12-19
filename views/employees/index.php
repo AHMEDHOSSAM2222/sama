@@ -4,7 +4,7 @@ $path ??= '/employees';
 $groups ??= [];
 $chosen ??= null;
 $keep = array_filter($filters, static fn ($v) => $v !== null && $v !== '');
-$cols = 8;
+$cols = 7;
 // the department (core staff) or team (collectors) each row sits under; a header row starts each one
 $groupOf = static fn (array $e): string => match ($group) {
     'core' => 'd' . ($e['department_id'] ?? ''),
@@ -58,8 +58,8 @@ $header = static function (array $e) use ($group, $counts): string {
 
 <?php if ($group): ?>
 <p class="hint" style="margin:0 0 10px"><?= e($group === 'core'
-    ? __('Employees with no team: Legal, Accounts, HR, Head Collection, IT… Their requests go to HR, then the CEO.')
-    : __('Employees who work in a team at a bank or company, and the team leaders. Their requests go to the team leader, then the head of collection, then HR.')) ?></p>
+    ? __('Employees with no team: Legal, Accounts, HR, Head Collection, IT… HR decides their requests; the CEO is told.')
+    : __('Employees who work in a team at a client, and the team leaders. Their requests go to the team leader, then the head of collection, then HR.')) ?></p>
 <?php if ($groups): $param = $group === 'core' ? 'department_id' : 'team_id'; $base = array_diff_key($keep, [$param => 1, 'page' => 1]); ?>
 <div class="chips" style="margin-bottom:14px">
   <a class="chip<?= $chosen === null ? ' active' : '' ?>" href="<?= e(url($path, $base)) ?>"><?= e(__('All')) ?> <b><?= (int) array_sum(array_column($groups, 'count')) ?></b></a>
@@ -80,10 +80,11 @@ $header = static function (array $e) use ($group, $counts): string {
   <?php else: ?>
   <div class="table-wrap"><table>
     <thead><tr>
+      <th><?= e(__('Code')) ?></th>
       <th><?= e(__('Employee')) ?></th>
-      <?php if ($group): ?><th><?= e(__('Branch')) ?></th><?php else: ?><th><?= e(__('Department')) ?></th><?php endif; ?>
       <th><?= e(__('Job title')) ?></th>
-      <th><?= e(__('Shift')) ?></th><th><?= e(__('Device PIN')) ?></th><th><?= e(__('Fingerprint')) ?></th>
+      <?php if ($group === 'collectors'): ?><th><?= e(__('Branch')) ?></th><?php else: ?><th><?= e(__('Department')) ?></th><?php endif; ?>
+      <th><?= e(__('Hire date')) ?></th>
       <th><?= e(__('Login')) ?></th><th><?= e(__('Status')) ?></th>
     </tr></thead>
     <tbody>
@@ -92,22 +93,17 @@ $header = static function (array $e) use ($group, $counts): string {
       <tr class="group-row"><td colspan="<?= $cols ?>"><div class="group-label"><?= $header($e) ?></div></td></tr>
       <?php endif; ?>
       <tr>
+        <td class="mono"><?= e($e['code']) ?></td>
         <td><div class="person"><span class="avatar"><?= e(mb_strtoupper(mb_substr($e['first_name'], 0, 1) . mb_substr($e['last_name'], 0, 1))) ?></span>
-          <div><a href="<?= e(url('/employees/' . $e['id'])) ?>"><b><?= e(full_name($e)) ?></b></a><small><?= e($e['code']) ?></small>
+          <div><a href="<?= e(url('/employees/' . $e['id'])) ?>"><b><?= e(full_name($e)) ?></b></a>
           <?php if ($group === 'collectors' && (int) $e['group_leader_id'] === (int) $e['id']): ?> <span class="badge badge-info"><?= e(__('Team leader')) ?></span><?php endif; ?></div></div></td>
-        <?php if ($group): ?>
+        <td><?= e($e['job_title'] ?? '—') ?></td>
+        <?php if ($group === 'collectors'): ?>
         <td><?= e($e['branch'] ?? '—') ?></td>
         <?php else: ?>
-        <td><?= e($e['department'] ?? '—') ?><?= $e['company'] || $e['team'] || $e['branch'] ? '<br><small class="muted">' . icon('pin') . ' ' . e(org_label($e['company'], $e['branch'], $e['team'])) . '</small>' : '' ?></td>
+        <td><?= e($e['department'] ?? '—') ?><?= $group === null && ($e['company'] || $e['team'] || $e['branch']) ? '<br><small class="muted">' . icon('pin') . ' ' . e(org_label($e['company'], $e['branch'], $e['team'])) . '</small>' : '' ?></td>
         <?php endif; ?>
-        <td><?= e($e['job_title'] ?? '—') ?></td>
-        <td><?= e($e['shift_name'] ?? __('Default')) ?></td>
-        <td class="mono"><?= e($e['device_pin'] ?? '—') ?></td>
-        <td>
-          <?php if ($e['templates']): ?><span class="badge badge-info" title="<?= e(__('Fingerprints stored from terminals')) ?>"><?= icon('device') ?> <?= (int) $e['templates'] ?></span><?php endif; ?>
-          <?php if ($e['passkeys']): ?><span class="badge badge-present" title="<?= e(__('Phone / laptop fingerprints')) ?>"><?= icon('fingerprint') ?> <?= (int) $e['passkeys'] ?></span><?php endif; ?>
-          <?php if (!$e['templates'] && !$e['passkeys']): ?><span class="muted">—</span><?php endif; ?>
-        </td>
+        <td class="nowrap"><?= $e['hire_date'] ? e(fmt_date($e['hire_date'])) : '<span class="muted">—</span>' ?></td>
         <td><?= $e['username'] ? e($e['username']) . ' <small class="muted">' . e(role_label($e['role'])) . '</small>' : '<span class="muted">—</span>' ?></td>
         <td><?= status_badge($e['status'] === 'active' ? 'active' : 'left') ?><?php if ($e['status'] !== 'active' && ($e['left_on'] || $e['left_reason'])): ?>
           <br><small class="muted nowrap"><?= e(trim(($e['left_on'] ? fmt_date($e['left_on']) : '') . ' ' . ($e['left_reason'] ? __(App\Controllers\EmployeeController::LEFT_REASONS[$e['left_reason']] ?? '') : ''))) ?></small><?php endif; ?></td>

@@ -27,7 +27,7 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Status'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Status'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
@@ -148,7 +148,7 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],

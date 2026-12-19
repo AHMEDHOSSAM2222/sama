@@ -49,7 +49,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
       <div class="card-header"><h2><?= icon('users') ?> <?= e(__('My team')) ?></h2></div>
       <div class="card-body">
         <dl class="dl">
-          <?php if ($org['company']): ?><dt><?= e(__('Company')) ?></dt><dd><?= e($org['company']) ?></dd><?php endif; ?>
+          <?php if ($org['company']): ?><dt><?= e(__('Client')) ?></dt><dd><?= e($org['company']) ?></dd><?php endif; ?>
           <dt><?= e(__('Team')) ?></dt><dd><b><?= e($org['team'] ? ($org['parent_team'] ? $org['parent_team'] . ' / ' : '') . $org['team'] : '—') ?></b></dd>
           <dt><?= e(__('Team leader')) ?></dt><dd><?= e($org['team_leader'] ?: '—') ?></dd>
           <?php if ($org['head']): ?><dt><?= e(__('Head of collection')) ?></dt><dd><?= e($org['head']) ?></dd><?php endif; ?>
@@ -82,7 +82,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
           <dt><?= e(__('Late days')) ?></dt><dd><?= $month['late_days'] ?> (<?= e(fmt_minutes($month['late'])) ?>)</dd>
           <dt><?= e(__('Absent')) ?></dt><dd><?= $month['absent'] ?></dd>
           <dt><?= e(__('Worked hours')) ?></dt><dd><?= e(fmt_minutes($month['worked'])) ?></dd>
-          <dt><?= e(__('Overtime')) ?></dt><dd><?= e(fmt_minutes($month['overtime'])) ?></dd>
+          <dt><?= e(__('Overtime days')) ?></dt><dd><?= e(fmt_overtime($month['overtime'])) ?></dd>
         </dl>
       </div>
     </div>

@@ -10,7 +10,7 @@ declare(strict_types=1);
  *
  * Demo logins: admin / admin123 (if no admin existed), hr / hr123456, ahmed / ahmed123,
  *              omar / omar1234 (Engineering team leader, head of collection for CIB), laila / laila123 (Sales team leader),
- *              youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager)
+ *              youssef / youssef123 (Operations team leader), mahmoud / mahmoud123 (administrative manager, and the CEO)
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -110,6 +110,7 @@ foreach ($people as $i => [$code, $first, $last, $d, $title, $salary, $allow, $s
         'email' => strtolower($first) . '.' . strtolower($last) . '@example.com',
         'phone' => '010' . str_pad((string) mt_rand(10000000, 99999999), 8, '0'),
         'national_id' => '2' . (90 - $i) . '0315' . '01' . sprintf('%04d', 1001 + $i * 7) . '5', // demo IDs; E010 Dina: 28103150110645
+        'reference_number' => 'INS-' . (40211 + $i * 13), 'address' => ['12 Tahrir St, Dokki, Giza', '5 Abbas El Akkad St, Nasr City, Cairo', '33 Corniche El Nil, Maadi, Cairo', '8 Gomhoreya St, Assiut', '21 Fouad St, Alexandria'][$i % 5],
         'job_title' => $title, 'department_id' => $dept[$d], 'shift_id' => $shift,
         'company_id' => isset($placement[$code]) ? $company[$placement[$code][0]] : null,
         'team_id' => isset($placement[$code]) ? $team[$placement[$code][1]] : null,
@@ -124,7 +125,7 @@ DB::insert('users', ['username' => 'hr', 'password_hash' => password_hash('hr123
 DB::insert('users', ['username' => 'ahmed', 'password_hash' => password_hash('ahmed123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[0]['id']]);
 DB::insert('users', ['username' => 'omar', 'password_hash' => password_hash('omar1234', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[2]['id']]);
 DB::insert('users', ['username' => 'nour', 'password_hash' => password_hash('nour1234', PASSWORD_DEFAULT), 'role' => 'finance', 'employee_id' => $emps[5]['id']]);
-DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('mahmoud123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[10]['id']]);
+DB::insert('users', ['username' => 'mahmoud', 'password_hash' => password_hash('mahmoud123', PASSWORD_DEFAULT), 'role' => 'ceo', 'employee_id' => $emps[10]['id']]);
 
 DB::insert('users', ['username' => 'laila', 'password_hash' => password_hash('laila123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[7]['id']]);
 DB::insert('users', ['username' => 'youssef', 'password_hash' => password_hash('youssef123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emps[4]['id']]);
@@ -206,10 +207,11 @@ foreach ($emps as $k => $e) {
     for ($back = 45; $back >= 0; $back--) {
         $date = add_days(today(), -$back);
         $dow = (int) gmdate('w', wall_ts("$date 00:00:00"));
-        if ($date < $hire || in_array($dow, $sh['weekend'], true) || isset($holidays[$date]) || isset($leaveDays[$e['id']][$date])) {
-            continue;
+        $offday = in_array($dow, $sh['weekend'], true) || isset($holidays[$date]);
+        if ($date < $hire || isset($leaveDays[$e['id']][$date]) || ($offday && !(in_array($k, [4, 8], true) && mt_rand(1, 100) <= 30))) {
+            continue; // Youssef and Hany sometimes come in on a day off: an overtime day
         }
-        if (mt_rand(1, 100) <= 6) {
+        if (!$offday && mt_rand(1, 100) <= 6) {
             continue; // absent
         }
         $start = wall_ts("$date 00:00:00") + $sh['start'] * 60;
@@ -235,7 +237,7 @@ RequestService::createPermission($emps[3]['id'], add_days(today(), 2), '11:00', 
 RequestService::createMission($emps[4]['id'], add_days(today(), -3), add_days(today(), -3), null, null, 'Alexandria port', 'Receive shipment', true);
 RequestService::createMission($emps[0]['id'], add_days(today(), 5), add_days(today(), 5), '10:00', '14:00', 'Client office — Nasr City', 'System installation');
 RequestService::createMission($emps[7]['id'], add_days(today(), 7), add_days(today(), 8), null, null, 'Cairo ICT exhibition', 'Sales booth');
-// Ahmed's annual leave (core staff): HR already approved, now waiting for the CEO
+// Ahmed's annual leave (core staff): HR approves it, and that is the last step (the CEO only sees it)
 $ahmedLeave = (int) DB::val("SELECT id FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$emps[0]['id']]);
 Workflow::act('leave', $ahmedLeave, DB::one("SELECT * FROM users WHERE username = 'hr'"), true, 'OK from HR');
 

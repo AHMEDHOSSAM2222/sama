@@ -363,7 +363,7 @@ final class AttendanceEngine
 
             if ($offday) {
                 $r['status'] = 'present';
-                $r['overtime'] = $r['worked'] >= $otMin ? $r['worked'] : 0;
+                $r['overtime'] = $last !== null && $r['worked'] >= max(1, $otMin) ? 1 : 0; // a day worked on a day off or a holiday: one overtime day
             } else {
                 $lateSeconds = $first - $start;
                 if ($lateSeconds > 0) {
@@ -372,9 +372,7 @@ final class AttendanceEngine
                 $r['late'] = $lateSeconds > $s['grace'] * 60 ? intdiv($lateSeconds, 60) : 0;
                 if ($last !== null) {
                     $earlySeconds = $last < $end ? $end - $last - self::covered($last, $end, $windows) : 0;
-                    $r['early'] = max(0, intdiv($earlySeconds, 60));
-                    $ot = $last > $end ? intdiv($last - $end, 60) : 0;
-                    $r['overtime'] = $ot >= $otMin ? $ot : 0;
+                    $r['early'] = max(0, intdiv($earlySeconds, 60)); // staying after the shift is not overtime: only days off are
                 }
                 $r['status'] = $r['late'] > 0 ? 'late' : 'present';
             }

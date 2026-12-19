@@ -14,8 +14,9 @@ use App\Core\Settings;
  *   2. the head of collection of the employee's team; for a team with none, the administrative manager
  *      (department manager, or the company-wide one from Settings)
  *   3. HR
- * Core staff (no team: Legal, Accounts, HR, Head Collection, IT…) and heads of collection: HR, then the CEO
- * (Settings → Approval chain). A team leader set on the employee themself still comes first.
+ * Core staff (no team: Legal, Accounts, HR, Head Collection, IT…) and heads of collection: HR, who decides; the CEO
+ * is told and sees them on the Approvals page, but does not approve. A team leader set on the employee themself still
+ * comes first.
  * Steps that don't apply (nobody set, the person left the company, approver is the requester, step disabled in
  * Settings) are left out, and nobody approves the same request twice. When the administrative manager in Settings
  * is "heads of collection", the manager step can be approved by any of them (whoever acts first).
@@ -44,6 +45,9 @@ final class Workflow
             ]);
         }
         Notifier::stepPending($type, $requestId);
+        if ($ceo = self::informedCeo($employeeId)) {
+            Notifier::ceoInformed($type, $requestId, $ceo);
+        }
     }
 
     /**
@@ -60,24 +64,19 @@ final class Workflow
         ); // the employee's own team leader, otherwise their team's (e.g. CIB "Active" or a team inside it), otherwise the department's
         // Only people still at the company approve: a team leader or head who left is skipped until a new one is chosen.
         $active = self::active([$emp['team_leader_id'] ?? 0, $emp['head_id'] ?? 0, $emp['manager_id'] ?? 0, $emp['own_leader'] ?? 0,
-            Settings::get('admin_manager_id'), Settings::get('ceo_id')]);
+            Settings::get('admin_manager_id')]);
         $id = static fn ($v) => in_array((int) $v, $active, true) ? (int) $v : 0;
         $heads = Team::headIds();
-        $ceo = $id(Settings::get('ceo_id'));
-        $ceo = $ceo !== $employeeId ? $ceo : 0;
-        $top = static function (array $chain) use ($ceo): array { // HR, then the CEO (core staff and heads of collection)
-            if (Settings::bool('approval_hr') || (!$chain && !$ceo)) {
+        $top = static function (array $chain): array { // HR decides (core staff and heads of collection); the CEO is only told
+            if (Settings::bool('approval_hr') || !$chain) {
                 $chain[] = ['hr', null];
-            }
-            if ($ceo) {
-                $chain[] = ['ceo', $ceo];
             }
             return $chain;
         };
         if (in_array($employeeId, $heads, true)) {
-            return $top([]); // a head of collection's own requests: HR then the CEO, never through the other head
+            return $top([]); // a head of collection's own requests: HR, never through the other head
         }
-        if (!$emp['team_id'] && !$emp['leads']) { // core staff: straight to HR, then the CEO
+        if (!$emp['team_id'] && !$emp['leads']) { // core staff: straight to HR
             $own = $id($emp['own_leader']);
             return $top(Settings::bool('approval_team_leader') && $own && $own !== $employeeId ? [['team_leader', $own]] : []);
         }
@@ -117,10 +116,47 @@ final class Workflow
         ), 'id')) : [];
     }
 
-    /** The CEO (Settings → Approval chain) when still at the company, else 0. */
+    /** The CEO (the login made with the CEO role) when still at the company, else 0. */
     public static function ceo(): int
     {
         return self::active([Settings::get('ceo_id')])[0] ?? 0;
+    }
+
+    /** Core staff (no team, leading no team) and heads of collection: HR decides their requests and the CEO sees them. */
+    private const CORE_OR_HEAD = "((e.team_id IS NULL AND NOT EXISTS(SELECT 1 FROM teams lt WHERE lt.team_leader_id = e.id))
+                                   OR EXISTS(SELECT 1 FROM teams ht WHERE ht.head_id = e.id))";
+
+    /** The CEO, when this employee's requests are shown to them (core staff and heads of collection), else 0. */
+    public static function informedCeo(int $employeeId): int
+    {
+        $ceo = self::ceo();
+        return $ceo && $ceo !== $employeeId && DB::val('SELECT 1 FROM employees e WHERE e.id = ? AND ' . self::CORE_OR_HEAD, [$employeeId]) ? $ceo : 0;
+    }
+
+    /**
+     * What the CEO sees: the requests of core staff and heads of collection sent in the last :days days, newest first,
+     * whatever HR decided. Each item looks like an inbox item, with the request's 'status'.
+     * @return list<array>
+     */
+    public static function ceoFeed(int $ceo, int $days = 30): array
+    {
+        $out = [];
+        foreach (self::TABLES as $type => $table) {
+            $rows = DB::all(
+                "SELECT r.id AS request_id, r.employee_id, r.status, r.created_at, e.code, e.first_name, e.last_name, d.name AS department
+                   FROM `$table` r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
+                  WHERE r.status <> 'cancelled' AND r.created_at >= NOW() - INTERVAL ? DAY AND r.employee_id <> ? AND " . self::CORE_OR_HEAD,
+                [$days, $ceo]
+            );
+            $details = self::details($type, array_map(static fn ($r) => (int) $r['request_id'], $rows));
+            foreach ($rows as $r) {
+                if (isset($details[(int) $r['request_id']])) {
+                    $out[] = ['request_type' => $type, 'request' => $details[(int) $r['request_id']]] + $r;
+                }
+            }
+        }
+        usort($out, static fn ($a, $b) => strcmp((string) $b['created_at'], (string) $a['created_at']));
+        return $out;
     }
 
     /**

@@ -20,9 +20,11 @@ final class Importer
         'email'       => ['email', 'e-mail', 'mail', 'البريد', 'البريد الإلكتروني', 'الإيميل'],
         'phone'       => ['phone', 'mobile', 'telephone', 'tel', 'phone number', 'الهاتف', 'الموبايل', 'رقم الهاتف', 'التليفون', 'المحمول', 'رقم الموبايل'],
         'national_id' => ['national id', 'nid', 'id number', 'national number', 'الرقم القومي', 'رقم البطاقة'],
+        'reference_number' => ['reference number', 'reference no', 'reference', 'ref no', 'ref number', 'ref', 'الرقم المرجعي', 'رقم مرجعي', 'الرقم المرجعى'],
+        'address'     => ['address', 'home address', 'العنوان', 'عنوان', 'عنوان السكن', 'السكن'],
         'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
         'department'  => ['department', 'dept', 'القسم', 'الإدارة'],
-        'company'     => ['company', 'company / bank', 'company name', 'bank', 'client', 'الشركة', 'البنك', 'الشركة / البنك', 'العميل', 'جهة العمل'],
+        'company'     => ['company', 'company / bank', 'company name', 'bank', 'client', 'clients', 'client name', 'الشركة', 'البنك', 'الشركة / البنك', 'العميل', 'العملاء', 'جهة العمل'],
         'team'        => ['team', 'team name', 'portfolio', 'التيم', 'تيم', 'الفريق', 'اسم التيم', 'المحفظة'],
         'branch'      => ['branch', 'branch name', 'location', 'site', 'office', 'الفرع', 'فرع', 'اسم الفرع', 'المكتب'],
         'shift'       => ['shift', 'الوردية', 'الشيفت'],
@@ -116,9 +118,9 @@ final class Importer
                     $data['first_name'] = mb_substr($first, 0, 80);
                     $data['last_name'] = mb_substr($last, 0, 80);
                 }
-                foreach (['email', 'phone', 'national_id', 'job_title', 'card_number'] as $f) {
+                foreach (['email', 'phone', 'national_id', 'reference_number', 'address', 'job_title', 'card_number'] as $f) {
                     if ($get($f) !== '') {
-                        $data[$f] = mb_substr($get($f), 0, ['email' => 160, 'job_title' => 120][$f] ?? 40);
+                        $data[$f] = mb_substr($get($f), 0, ['email' => 160, 'job_title' => 120, 'reference_number' => 60, 'address' => 255][$f] ?? 40);
                     }
                 }
                 if ($get('department') !== '') {
@@ -143,7 +145,7 @@ final class Importer
                             $data['company_id'] = $companyId = $owner;
                         }
                     } elseif ($teamCompany === null && count($known) > 1) {
-                        $result['errors'][] = ['row' => $line, 'message' => __('Team ":t" exists in more than one company — add a "Company / bank" column.', [':t' => $team])];
+                        $result['errors'][] = ['row' => $line, 'message' => __('Team ":t" exists at more than one client — add a "Client" column.', [':t' => $team])];
                     } else {
                         $key = ($teamCompany ?? 0) . '|' . self::norm($team);
                         if (!isset($teams[$key])) {
@@ -168,7 +170,7 @@ final class Importer
                             $data['company_id'] = $owner;
                         }
                     } elseif ($companyId === null && count($known) > 1) {
-                        $result['errors'][] = ['row' => $line, 'message' => __('Branch ":b" exists in more than one company — add a "Company / bank" column.', [':b' => $branch])];
+                        $result['errors'][] = ['row' => $line, 'message' => __('Branch ":b" exists at more than one client — add a "Client" column.', [':b' => $branch])];
                     } else {
                         $key = ($companyId ?? 0) . '|' . $bn;
                         if (!isset($branches[$key])) {
@@ -531,7 +533,7 @@ final class Importer
             ]]];
         }
         return [['name' => 'Employees', 'headers' => [
-            'Code', 'Name', 'Department', 'Company / bank', 'Team', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
+            'Code', 'Name', 'Department', 'Client', 'Team', 'Branch', 'Job title', 'Hire date', 'Base salary', 'Allowances', 'Phone', 'Email',
             'National ID', 'Device PIN', 'Shift', 'Team leader code',
         ], 'rows' => [
             ['E001', 'Ahmed Hassan', 'Engineering', '', '', 'Cairo', 'Software Engineer', '2025-01-15', '24000', '2000', '01012345678', 'ahmed@example.com', '29801011234567', '1', 'General', ''],

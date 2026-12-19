@@ -15,7 +15,9 @@ final class ApprovalController
     {
         $user = Auth::requireLogin();
         $inbox = Workflow::inbox($user);
-        $all = array_merge($inbox['mine'], $inbox['others']);
+        $ceo = Workflow::ceo();
+        $fyi = $ceo && $ceo === (int) ($user['employee_id'] ?? 0) ? Workflow::ceoFeed($ceo) : []; // the CEO sees what HR decides
+        $all = array_merge($inbox['mine'], $inbox['others'], $fyi);
         $steps = [];
         foreach (array_keys(Workflow::TABLES) as $type) {
             $ids = array_values(array_unique(array_map(static fn ($r) => (int) $r['request_id'], array_filter($all, static fn ($r) => $r['request_type'] === $type))));
@@ -38,6 +40,8 @@ final class ApprovalController
             'title' => __('Approvals'),
             'mine' => $inbox['mine'],
             'others' => $inbox['others'],
+            'fyi' => $fyi,
+            'isCeo' => $ceo && $ceo === (int) ($user['employee_id'] ?? 0),
             'steps' => $steps,
             'balances' => $balances,
         ]);

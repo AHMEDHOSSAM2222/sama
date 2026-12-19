@@ -13,7 +13,7 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
         <span><?= e(fmt_date($r['start_date'])) ?> → <?= e(fmt_date($r['end_date'])) ?></span>
         <span><b><?= e(days_label($r['days'])) ?></b></span>
         <?php if (!empty($r['attachment'])): ?><span><?= leave_attachment($r) ?></span><?php endif; ?>
-        <?php foreach ($balances[$item['employee_id']] ?? [] as $b): if ((int) $b['type']['id'] !== (int) $r['leave_type_id'] || $b['remaining'] === null) continue; ?>
+        <?php foreach (empty($readOnly) ? $balances[$item['employee_id']] ?? [] : [] as $b): if ((int) $b['type']['id'] !== (int) $r['leave_type_id'] || $b['remaining'] === null) continue; ?>
           <span><?= e(__('Balance after approval')) ?>: <b><?= e((float) $b['remaining']) ?></b></span>
         <?php endforeach; ?>
       <?php elseif ($type === 'permission'): ?>
@@ -30,7 +30,9 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
     <?php $reason = $type === 'mission' ? $r['purpose'] : $r['reason']; if ($reason): ?><div style="margin-top:6px">“<?= e($reason) ?>”</div><?php endif; ?>
     <?= approval_steps($steps[$type][(int) $item['request_id']] ?? []) ?>
   </div>
-  <?php if (!App\Services\Workflow::canAct($item, App\Core\Auth::user())): ?>
+  <?php if (!empty($readOnly)): ?>
+  <div class="decide"><?= request_status(['status' => $item['status']]) ?><small class="muted"><?= e(__('Sent :date', [':date' => fmt_date(substr((string) $item['created_at'], 0, 10))])) ?></small></div>
+  <?php elseif (!App\Services\Workflow::canAct($item, App\Core\Auth::user())): ?>
   <div class="decide"><small class="muted"><?= e(__('Waiting for')) ?>: <b><?= e(App\Services\Workflow::stepLabel($item)) ?></b></small>
     <small class="muted"><?= e(__('Only the CEO (or the admin) decides this step.')) ?></small></div>
   <?php else: ?>

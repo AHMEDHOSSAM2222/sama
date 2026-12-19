@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Core\Settings;
 
 /**
  * The role and pages that come with a department (Departments page, set by the admin): Finance approves payroll,
@@ -15,6 +16,36 @@ use App\Core\DB;
 final class LoginRole
 {
     public const ROLES = ['employee', 'finance', 'hr'];
+    /** Every role a login can have, as the role lists show them. */
+    public const ALL = ['employee', 'finance', 'hr', 'ceo', 'admin'];
+
+    /**
+     * The CEO is the employee whose login has the CEO role, one at a time (the ceo_id setting keeps who). Call after a
+     * login is saved: giving the role to someone takes it from the CEO before them (their login becomes an employee
+     * login), and taking it away leaves no CEO. @return ?string the name of the CEO before, when someone else took it
+     */
+    public static function ceoSaved(?int $employeeId, string $role, ?string $oldRole): ?string
+    {
+        $current = (int) Settings::get('ceo_id');
+        if ($role === 'ceo' && $employeeId) {
+            DB::run("UPDATE users SET role = 'employee', permissions = NULL WHERE role = 'ceo' AND (employee_id IS NULL OR employee_id <> ?)", [$employeeId]);
+            Settings::set('ceo_id', (string) $employeeId);
+            $before = $current && $current !== $employeeId ? DB::one('SELECT first_name, last_name FROM employees WHERE id = ?', [$current]) : null;
+            return $before ? full_name($before) : null;
+        }
+        if ($oldRole === 'ceo' && $employeeId && $current === $employeeId) {
+            Settings::set('ceo_id', '');
+        }
+        return null;
+    }
+
+    /** Flash message after a login took the CEO role from someone else. */
+    public static function ceoReplaced(?string $before): void
+    {
+        if ($before !== null) {
+            flash('info', __(':name is no longer the CEO; their login is now an employee login.', [':name' => $before]));
+        }
+    }
 
     /** @return ?array{role:string,permissions:string} the department's setting, null when it has none */
     public static function ofDepartment(int|string|null $departmentId): ?array
@@ -68,7 +99,7 @@ final class LoginRole
     public static function follow(int $employeeId, int|string|null $oldDepartment = null, ?array $actor = null): string
     {
         $user = DB::one('SELECT * FROM users WHERE employee_id = ?', [$employeeId]);
-        if (!$user || $user['role'] === 'admin') {
+        if (!$user || in_array($user['role'], ['admin', 'ceo'], true)) { // the admin and the CEO keep their role
             return 'unchanged';
         }
         $dept = DB::val('SELECT department_id FROM employees WHERE id = ?', [$employeeId]);

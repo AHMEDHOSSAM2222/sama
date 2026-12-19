@@ -1,10 +1,10 @@
 <form class="toolbar" method="get" action="<?= e(url('/branches')) ?>">
   <?php if ($companies): ?>
-  <select name="company_id" data-autosubmit aria-label="<?= e(__('Company / bank')) ?>">
-    <option value=""><?= e(__('All companies and banks')) ?></option><?= company_options($companies, $company) ?>
+  <select name="company_id" data-autosubmit aria-label="<?= e(__('Client')) ?>">
+    <option value=""><?= e(__('All clients')) ?></option><?= company_options($companies, $company) ?>
   </select>
   <?php endif; ?>
-  <span class="hint"><?= e(__('Your offices, e.g. Cairo, Assiut and Alexandria (a bank can have branches of its own too). Each employee and fingerprint terminal belongs to a branch; staff of any bank can work in your offices.')) ?></span>
+  <span class="hint"><?= e(__('Your offices, e.g. Cairo, Assiut and Alexandria (a client can have branches of its own too). Each employee and fingerprint terminal belongs to a branch; staff of any client can work in your offices.')) ?></span>
   <span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="branch-dialog" data-action="<?= e(url('/branches')) ?>" data-title="<?= e($companyName ? __('New branch of :company', [':company' => $companyName]) : __('New branch')) ?>" data-values="<?= e(json_encode(['company_id' => $company ?: ''])) ?>"><?= icon('plus') ?> <?= e(__('New branch')) ?></button></form>
 <?php if ($branches && $unassigned > 0): ?>
@@ -14,7 +14,7 @@
 <div class="card">
   <?php if (!$branches): ?><div class="empty-state"><?= e(__('No branches yet. Add your first branch, e.g. "Head office".')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Name')) ?></th><?php if ($companies): ?><th><?= e(__('Company / bank')) ?></th><?php endif; ?><th class="right"><?= e(__('Active employees')) ?></th><th class="right"><?= e(__('Inactive employees')) ?> <span class="hint"><?= e(__('left the company')) ?></span></th><th class="right"><?= e(__('Terminals')) ?></th><th></th></tr></thead>
+    <thead><tr><th><?= e(__('Name')) ?></th><?php if ($companies): ?><th><?= e(__('Client')) ?></th><?php endif; ?><th class="right"><?= e(__('Active employees')) ?></th><th class="right"><?= e(__('Inactive employees')) ?> <span class="hint"><?= e(__('left the company')) ?></span></th><th class="right"><?= e(__('Terminals')) ?></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($branches as $b): ?>
       <tr><td><a href="<?= e(url('/employees', ['branch_id' => $b['id']] + ($b['company_id'] ? ['company_id' => $b['company_id']] : []))) ?>"><b><?= e($b['name']) ?></b></a>

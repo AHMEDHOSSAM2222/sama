@@ -18,10 +18,10 @@ $shownBranches = $forCompany($branches, true); // anyone can work in our own off
 $shownTeams = $forCompany($teams, false);      // a team belongs to one company
 ?>
 <?php if ($companies): ?>
-  <select name="company_id" data-autosubmit aria-label="<?= e(__('Company / bank')) ?>">
-    <option value=""><?= e(__('All companies and banks')) ?></option>
+  <select name="company_id" data-autosubmit aria-label="<?= e(__('Client')) ?>">
+    <option value=""><?= e(__('All clients')) ?></option>
     <?= company_options($companies, $filter['company_id']) ?>
-    <?php if ($none): ?><option value="none"<?= selected($filter['company_id'], 'none') ?>><?= e(__('Our own staff (no company)')) ?></option><?php endif; ?>
+    <?php if ($none): ?><option value="none"<?= selected($filter['company_id'], 'none') ?>><?= e(__('Our own staff (no client)')) ?></option><?php endif; ?>
   </select>
 <?php endif; ?>
 <?php if ($shownTeams): ?>

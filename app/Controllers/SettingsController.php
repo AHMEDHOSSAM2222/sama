@@ -22,6 +22,7 @@ final class SettingsController
             's' => Settings::all(),
             'shifts' => DB::all('SELECT id, name FROM shifts ORDER BY name'),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
+            'ceo' => ($ceo = \App\Services\Workflow::ceo()) ? DB::one('SELECT id, code, first_name, last_name FROM employees WHERE id = ?', [$ceo]) : null,
             'kioskUrl' => App::origin() . url('/kiosk', ['key' => Settings::get('kiosk_key')]),
             'secure' => App::isHttps() || App::rpId() === 'localhost',
         ]);
@@ -60,8 +61,6 @@ final class SettingsController
         $manager = input_int('admin_manager_id');
         Settings::set('admin_manager_id', input('admin_manager_id') === \App\Services\Workflow::ANY_HEAD ? \App\Services\Workflow::ANY_HEAD
             : ($manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : ''));
-        $ceo = input_int('ceo_id');
-        Settings::set('ceo_id', $ceo && DB::val("SELECT id FROM employees WHERE id = ? AND status = 'active'", [$ceo]) ? (string) $ceo : '');
         flash('success', __('Settings saved.'));
         redirect('/settings');
     }
@@ -210,7 +209,7 @@ final class SettingsController
     public function users(): void
     {
         Auth::requireRole('admin');
-        $role = in_array(input('role'), ['admin', 'hr', 'finance', 'employee'], true) ? (string) input('role') : '';
+        $role = in_array(input('role'), \App\Services\LoginRole::ALL, true) ? (string) input('role') : '';
         $q = trim((string) input('q', ''));
         $where = ['1 = 1'];
         $params = [];
@@ -261,8 +260,10 @@ final class SettingsController
             $error = __('This username is taken.');
         } elseif ((!$existing || $password !== '') && strlen($password) < 8) {
             $error = __('Password must be at least 8 characters.');
-        } elseif (!in_array($role, ['admin', 'hr', 'finance', 'employee'], true)) {
+        } elseif (!in_array($role, \App\Services\LoginRole::ALL, true)) {
             $error = __('Invalid role.');
+        } elseif ($role === 'ceo' && !$emp && !($existing && (int) $existing['id'] === (int) $me['id'])) {
+            $error = __('Link the CEO\'s login to their employee.');
         }
         if ($error) {
             flash('error', $error);
@@ -290,6 +291,8 @@ final class SettingsController
             DB::insert('users', $data);
         }
         flash('success', __('User saved.'));
+        $saved = DB::one('SELECT employee_id, role FROM users WHERE username = ?', [$username]);
+        \App\Services\LoginRole::ceoReplaced(\App\Services\LoginRole::ceoSaved($saved && $saved['employee_id'] ? (int) $saved['employee_id'] : null, (string) ($saved['role'] ?? ''), $existing['role'] ?? null));
         redirect('/users');
     }
 
@@ -299,7 +302,11 @@ final class SettingsController
         if ((int) $id === (int) $me['id']) {
             flash('error', __('You cannot delete your own account.'));
         } else {
+            $gone = DB::one('SELECT employee_id, role FROM users WHERE id = ?', [(int) $id]);
             DB::run('DELETE FROM users WHERE id = ?', [(int) $id]);
+            if ($gone) {
+                \App\Services\LoginRole::ceoSaved($gone['employee_id'] ? (int) $gone['employee_id'] : null, '', $gone['role']); // deleting the CEO's login leaves no CEO
+            }
             flash('success', __('User deleted.'));
         }
         redirect('/users');

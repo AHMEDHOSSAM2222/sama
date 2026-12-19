@@ -78,7 +78,7 @@ final class SetupController
     {
         Auth::requirePermission('organization');
         view('setup/companies', [
-            'title' => __('Companies and banks'),
+            'title' => __('Clients'),
             'companies' => DB::all(
                 "SELECT c.id, c.name, c.kind,
                         (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id) AS branches,
@@ -100,7 +100,7 @@ final class SetupController
         }
         $data = ['name' => $name, 'kind' => input('kind') === 'bank' ? 'bank' : 'company']; // just the name and the type
         if (DB::val('SELECT id FROM companies WHERE name = ? AND id <> ?', [$name, (int) $id])) {
-            flash('error', __('A company or bank with this name already exists.'));
+            flash('error', __('A client with this name already exists.'));
             redirect('/companies');
         }
         $id ? DB::update('companies', $data, 'id = ?', [(int) $id]) : DB::insert('companies', $data);
@@ -113,7 +113,7 @@ final class SetupController
         Auth::requirePermission('organization');
         $active = (int) DB::val("SELECT COUNT(*) FROM employees WHERE company_id = ? AND status = 'active'", [(int) $id]);
         if ($active > 0) {
-            flash('error', __('This company still has :n active employees. Move them to another company first.', [':n' => $active]));
+            flash('error', __('This client still has :n active employees. Move them to another client first.', [':n' => $active]));
             redirect('/companies');
         }
         DB::run('DELETE FROM companies WHERE id = ?', [(int) $id]); // its branches go too; former employees keep their record
@@ -237,7 +237,7 @@ final class SetupController
             }
         }
         if (DB::val('SELECT id FROM teams WHERE name = ? AND company_id <=> ? AND id <> ?', [$name, $company, (int) $id])) {
-            flash('error', __('This company already has a team with this name.'));
+            flash('error', __('This client already has a team with this name.'));
             redirect($back);
         }
         $employee = static fn (?int $id) => $id && DB::val('SELECT id FROM employees WHERE id = ?', [$id]) ? $id : null;

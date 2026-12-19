@@ -8,7 +8,7 @@
     <dt><?= e(__('Working days')) ?></dt><dd><?= (int) $slip['working_days'] ?> · <?= e(__('Present')) ?> <?= (int) $slip['present_days'] ?> · <?= e(__('Absent')) ?> <?= (int) $slip['absent_days'] ?></dd>
     <dt><?= e(__('Leave')) ?></dt><dd><?= e(__('Paid')) ?> <?= e((float) $slip['paid_leave_days']) ?> · <?= e(__('Unpaid')) ?> <?= e((float) $slip['unpaid_leave_days']) ?></dd>
     <dt><?= e(__('Late / early leave')) ?></dt><dd><?= e(fmt_minutes((int) $slip['late_minutes'])) ?> / <?= e(fmt_minutes((int) $slip['early_leave_minutes'])) ?></dd>
-    <dt><?= e(__('Overtime')) ?></dt><dd><?= e(fmt_minutes((int) $slip['overtime_minutes'])) ?></dd>
+    <dt><?= e(__('Overtime days')) ?></dt><dd><?= e(fmt_overtime($slip['overtime_days'])) ?></dd>
   </dl>
   <div class="<?= $seesPay ? 'grid grid-2' : '' ?>">
     <?php if ($seesPay): ?>

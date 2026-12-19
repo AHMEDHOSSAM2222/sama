@@ -21,7 +21,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--info)"></span><?= e(__('Leave')) ?></div><div class="stat-value"><?= $total['paid_leave'] + $total['unpaid_leave'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $total['mission'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['worked'])) ?></div></div>
-  <div class="stat"><div class="stat-label"><?= e(__('Overtime')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['overtime'])) ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($total['overtime'])) ?></div></div>
 </div>
 
 <div class="card card-body" style="margin-bottom:16px">
@@ -33,7 +33,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
         <div class="row" style="justify-content:space-between"><span class="d"><?= (int) substr($date, 8) ?></span><?= in_array($d['status'], ['upcoming', 'not_hired'], true) ? '' : status_badge($d['status']) ?></div>
         <?php if ($d['in']): ?><span class="t"><?= e(fmt_time($d['in'])) ?> → <?= e($d['out'] ? fmt_time($d['out']) : ($d['open'] ? '…' : '?')) ?></span><?php endif; ?>
         <?php if ($d['late']): ?><small style="color:var(--warn)"><?= e(__('Late')) ?> <?= e(fmt_minutes($d['late'])) ?></small><?php endif; ?>
-        <?php if ($d['overtime']): ?><small style="color:var(--ok)">OT <?= e(fmt_minutes($d['overtime'])) ?></small><?php endif; ?>
+        <?php if ($d['overtime']): ?><small style="color:var(--ok)"><?= e(__('Overtime day')) ?></small><?php endif; ?>
         <?php if ($d['holiday']): ?><small class="muted"><?= e($d['holiday']) ?></small><?php elseif ($d['leave'] && !$d['punches']): ?><small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
         <?php if ($d['mission']): ?><small style="color:var(--info)"><?= icon('globe') ?> <?= e($d['mission']) ?></small><?php endif; ?>
         <?php if ($d['permission']): ?><small class="muted"><?= e(__('Permission')) ?> <?= e(fmt_minutes($d['permission'])) ?></small><?php endif; ?>

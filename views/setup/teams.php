@@ -1,17 +1,17 @@
 <form class="toolbar" method="get" action="<?= e(url('/teams')) ?>">
   <?php if ($companies): ?>
-  <select name="company_id" data-autosubmit aria-label="<?= e(__('Company / bank')) ?>">
-    <option value=""><?= e(__('All companies and banks')) ?></option><?= company_options($companies, $company) ?>
-    <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no company)')) ?></option>
+  <select name="company_id" data-autosubmit aria-label="<?= e(__('Client')) ?>">
+    <option value=""><?= e(__('All clients')) ?></option><?= company_options($companies, $company) ?>
+    <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no client)')) ?></option>
   </select>
   <?php endif; ?>
-  <span class="hint"><?= e(__('Teams inside a bank or company, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first, then the head of collection, then HR. Both see the team under "My team"; the leader and head of the outer team also see the teams inside it.')) ?></span>
+  <span class="hint"><?= e(__('Teams inside a client, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first, then the head of collection, then HR. Both see the team under "My team"; the leader and head of the outer team also see the teams inside it.')) ?></span>
   <span class="spacer"></span>
   <button type="button" class="btn btn-primary" data-open="team-dialog" data-action="<?= e(url('/teams')) ?>" data-title="<?= e(__('New team')) ?>" data-values="<?= e(json_encode(['company_id' => is_int($company) ? $company : ''])) ?>"><?= icon('plus') ?> <?= e(__('New team')) ?></button></form>
 <div class="card">
   <?php if (!$teams): ?><div class="empty-state"><?= e(__('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Company / bank')) ?></th><th><?= e(__('Team leader')) ?></th><th><?= e(__('Head of collection')) ?></th><th><?= e(__('Hours')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
+    <thead><tr><th><?= e(__('Team')) ?></th><th><?= e(__('Client')) ?></th><th><?= e(__('Team leader')) ?></th><th><?= e(__('Head of collection')) ?></th><th><?= e(__('Hours')) ?></th><th class="right"><?= e(__('Active employees')) ?></th><th></th></tr></thead>
     <tbody>
     <?php foreach ($teams as $t): $org = ['team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : ['company_id' => 'none']); ?>
       <tr<?= $t['parent_id'] ? ' class="subteam-row"' : '' ?>><td<?= $t['parent_id'] ? ' class="subteam"' : '' ?>>
@@ -44,8 +44,8 @@
     <?= csrf_field() ?>
     <div class="card-header"><h2 data-dialog-title><?= e(__('New team')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body stack" style="gap:12px">
-      <div class="field"><label><?= e(__('Company / bank')) ?></label>
-        <select name="company_id" data-company-select><?= company_options($companies, '') ?><option value=""><?= e(__('Our own staff (no company)')) ?></option></select></div>
+      <div class="field"><label><?= e(__('Client')) ?></label>
+        <select name="company_id" data-company-select><?= company_options($companies, '') ?><option value=""><?= e(__('Our own staff (no client)')) ?></option></select></div>
       <?php if ($parents): ?>
       <div class="field"><label><?= e(__('Inside team')) ?> <span class="hint"><?= e(__('optional: put this team inside another team, e.g. "PIL Active" inside "Active"')) ?></span></label>
         <select name="parent_id" data-follows-company><option value="">— <?= e(__('A team on its own')) ?></option><?= team_options($parents, '') ?></select></div>

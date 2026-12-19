@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 23;
+    public const SCHEMA_VERSION = 24;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -92,6 +92,31 @@ final class Installer
                              AND (name LIKE '%annual%' OR name LIKE '%اعتياد%' OR name LIKE '%سنوي%' OR name LIKE '%سنويه%')");
         if (count($casual) === 1 && count($annual) === 1 && $casual[0]['id'] !== $annual[0]['id']) {
             DB::update('leave_types', ['counts_from_id' => $annual[0]['id']], 'id = ?', [$casual[0]['id']]);
+        }
+    }
+
+    /**
+     * HR now decides the requests of core staff and heads of collection; the CEO only sees them. A request still waiting
+     * for the CEO's step: with no HR step before it, HR takes the step over; HR not decided yet: HR's decision is the
+     * last; HR already approved: the request is approved.
+     */
+    private static function hrDecidesForCeo(): void
+    {
+        foreach (DB::all("SELECT * FROM approval_steps WHERE role = 'ceo' AND status IN ('pending','waiting') ORDER BY id") as $s) {
+            $key = [$s['request_type'], $s['request_id'], $s['step_order']];
+            $hr = DB::one("SELECT * FROM approval_steps WHERE request_type = ? AND request_id = ? AND step_order < ? AND role = 'hr' ORDER BY step_order DESC LIMIT 1", $key);
+            if (!$hr) {
+                DB::update('approval_steps', ['role' => 'hr', 'approver_id' => null], 'id = ?', [$s['id']]);
+            } elseif ($s['status'] === 'waiting') {
+                DB::run('DELETE FROM approval_steps WHERE id = ?', [$s['id']]);
+            } else {
+                DB::update('approval_steps', ['status' => 'skipped'], 'id = ?', [$s['id']]);
+                $table = Workflow::TABLES[$s['request_type']] ?? null;
+                $data = ['status' => 'approved'] + ($s['request_type'] === 'leave' ? ['reviewed_by' => $hr['acted_by'], 'reviewed_at' => $hr['acted_at'] ?? now()] : []);
+                if ($table && DB::update($table, $data, "id = ? AND status = 'pending'", [$s['request_id']])) {
+                    Notifier::decided($s['request_type'], (int) $s['request_id'], 'approved');
+                }
+            }
         }
     }
 
@@ -267,6 +292,18 @@ final class Installer
                                WHERE a.days_per_year = 21 AND c.days_per_year = 6') as $r) {
                 DB::update('leave_types', ['days_per_year' => 14], 'id = ?', [$r['annual']]);
                 DB::update('leave_types', ['days_per_year' => 7], 'id = ?', [$r['casual']]);
+            }
+        }
+
+        if ($version < 24) { // the employee's address and reference number; overtime in days (days off and holidays worked)
+            self::addColumn('employees', 'reference_number', 'VARCHAR(60) NULL AFTER national_id');
+            self::addColumn('employees', 'address', 'VARCHAR(255) NULL AFTER reference_number');
+            self::addColumn('payslips', 'overtime_days', 'DECIMAL(5,1) NOT NULL DEFAULT 0 AFTER overtime_minutes');
+            self::hrDecidesForCeo();
+            // the CEO is now a login role: the CEO chosen in Settings gets it when theirs is an employee login
+            DB::pdo()->exec("ALTER TABLE users MODIFY role ENUM('admin','hr','finance','employee','ceo') NOT NULL DEFAULT 'employee'");
+            if ($ceo = (int) Settings::get('ceo_id')) {
+                DB::run("UPDATE users SET role = 'ceo', permissions = NULL WHERE employee_id = ? AND role = 'employee'", [$ceo]);
             }
         }
 

@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS employees (
   email            VARCHAR(160) NULL,
   phone            VARCHAR(40)  NULL,
   national_id      VARCHAR(40)  NULL,
+  reference_number VARCHAR(60)  NULL,               -- the employee's reference number (e.g. insurance or file number)
+  address          VARCHAR(255) NULL,
   job_title        VARCHAR(120) NULL,
   department_id    INT UNSIGNED NULL,
   company_id       INT UNSIGNED NULL,
@@ -113,7 +115,7 @@ CREATE TABLE IF NOT EXISTS users (
   id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   username      VARCHAR(60)  NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
-  role          ENUM('admin','hr','finance','employee') NOT NULL DEFAULT 'employee',
+  role          ENUM('admin','hr','finance','employee','ceo') NOT NULL DEFAULT 'employee', -- ceo: the CEO (also the ceo_id setting)
   permissions   VARCHAR(500) NULL,                  -- pages the user may open, comma separated (NULL = the role's defaults; admin opens everything)
   employee_id   INT UNSIGNED NULL UNIQUE,
   active        TINYINT(1) NOT NULL DEFAULT 1,
@@ -311,7 +313,8 @@ CREATE TABLE IF NOT EXISTS payslips (
   unpaid_leave_days      DECIMAL(5,1) NOT NULL DEFAULT 0,
   late_minutes           INT NOT NULL DEFAULT 0,
   early_leave_minutes    INT NOT NULL DEFAULT 0,
-  overtime_minutes       INT NOT NULL DEFAULT 0,
+  overtime_minutes       INT NOT NULL DEFAULT 0,             -- payslips before overtime was counted in days
+  overtime_days          DECIMAL(5,1) NOT NULL DEFAULT 0,    -- days off and holidays worked
   overtime_pay           DECIMAL(12,2) NOT NULL DEFAULT 0,
   absence_deduction      DECIMAL(12,2) NOT NULL DEFAULT 0,
   late_deduction         DECIMAL(12,2) NOT NULL DEFAULT 0,

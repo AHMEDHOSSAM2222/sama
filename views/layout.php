@@ -72,7 +72,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($can('organization', 'settings') || Auth::isAdmin()): ?>
         <div class="nav-section"><?= e(__('Organization')) ?></div>
         <?php if ($can('organization')): ?>
-          <?= $nav('/companies', 'Companies and banks', 'bank') ?>
+          <?= $nav('/companies', 'Clients', 'bank') ?>
           <?= $nav('/teams', 'Teams', 'users') ?>
           <?= $nav('/branches', 'Branches', 'pin') ?>
           <?= $nav('/departments', 'Departments', 'building') ?>

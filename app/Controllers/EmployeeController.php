@@ -18,7 +18,7 @@ use App\Services\Workflow;
 
 final class EmployeeController
 {
-    private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'job_title',
+    private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'reference_number', 'address', 'job_title',
         'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
 
     /** Why someone left the company. */
@@ -96,9 +96,7 @@ final class EmployeeController
             default => '',
         };
         $employees = DB::all(
-            'SELECT e.*, d.name AS department, c.name AS company, tm.name AS team, b.name AS branch, s.name AS shift_name, u.username, u.role,
-                    (SELECT COUNT(*) FROM webauthn_credentials c WHERE c.employee_id = e.id) AS passkeys,
-                    (SELECT COUNT(*) FROM fingerprint_templates t WHERE t.employee_id = e.id) AS templates' . $teamCols . '
+            'SELECT e.*, d.name AS department, c.name AS company, tm.name AS team, b.name AS branch, s.name AS shift_name, u.username, u.role' . $teamCols . '
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
@@ -134,8 +132,8 @@ final class EmployeeController
         }
         if (input('export')) {
             excel_download(($group ?? 'employees') . '.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Job title', 'Department', 'Company / bank', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
-                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['job_title'],
+                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Reference number', 'Address', 'Job title', 'Department', 'Client', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
+                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['reference_number'], $e['address'], $e['job_title'],
                     $e['department'], $e['company'], $e['team'] ?? ($e['group_team'] ?? null), $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
                     __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees));
         }
@@ -182,6 +180,7 @@ final class EmployeeController
                     $login['username'] = Username::forEmployee(DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$id]));
                 }
                 DB::insert('users', $login + ['employee_id' => $id]);
+                LoginRole::ceoReplaced(LoginRole::ceoSaved($id, $login['role'], null));
             }
             return $id;
         });
@@ -293,12 +292,13 @@ final class EmployeeController
         excel_download_sheets('employee-' . preg_replace('/[^A-Za-z0-9_-]/', '', $emp['code']) . "-$year.xlsx", [
             ['name' => 'Profile', 'headers' => ['Field', 'Value'], 'rows' => [
                 [__('Employee code'), $emp['code']], [__('Name'), full_name($emp)], [__('Job title'), $emp['job_title']],
-                [__('Department'), $emp['department']], [__('Company / bank'), $emp['company']], [__('Branch'), $emp['branch']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
+                [__('Department'), $emp['department']], [__('Client'), $emp['company']], [__('Branch'), $emp['branch']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
                 [__('Hire date'), $emp['hire_date']], [__('Base salary'), $emp['base_salary']], [__('Allowances'), $emp['allowances']],
                 [__('Phone'), $emp['phone']], [__('Email'), $emp['email']], [__('National ID'), $emp['national_id']],
+                [__('Reference number'), $emp['reference_number']], [__('Address'), $emp['address']],
                 [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
             ]],
-            ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Note'],
+            ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Note'],
                 'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), $d['in'] ? fmt_time($d['in']) : '',
                     $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'],
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
@@ -477,7 +477,7 @@ final class EmployeeController
         }
         $waiting = (int) DB::val("SELECT COUNT(*) FROM approval_steps WHERE approver_id = ? AND status = 'pending'", [$eid]);
         if ($waiting) {
-            flash('warn', __(':n request(s) are waiting for their approval. HR can decide them on the Approvals page (the CEO step: the admin).', [':n' => $waiting]));
+            flash('warn', __(':n request(s) are waiting for their approval. HR can decide them on the Approvals page.', [':n' => $waiting]));
         }
     }
 
@@ -507,7 +507,7 @@ final class EmployeeController
             $out[] = __('the administrative manager in Settings');
         }
         if ((int) Settings::get('ceo_id') === $eid) {
-            $out[] = __('the CEO in Settings');
+            $out[] = __('the CEO');
         }
         return $out;
     }
@@ -561,6 +561,7 @@ final class EmployeeController
             DB::insert('users', $login + ['employee_id' => $emp['id']]);
         }
         flash('success', __('Login account saved.'));
+        LoginRole::ceoReplaced(LoginRole::ceoSaved((int) $emp['id'], $login['role'], $user['role'] ?? null));
         if ($fromDept) {
             $this->loginFollows((int) $emp['id'], null);
         }
@@ -692,6 +693,8 @@ final class EmployeeController
             $v = input($f, '');
             $d[$f] = is_string($v) ? $v : '';
         }
+        $d['reference_number'] = mb_substr(trim($d['reference_number']), 0, 60);
+        $d['address'] = mb_substr(trim($d['address']), 0, 255);
         $e = [];
         if ($d['code'] === '') {
             $e['code'] = __('Employee code is required.');
@@ -735,7 +738,7 @@ final class EmployeeController
             if ($teamCompany !== '' && $d['company_id'] === '') {
                 $d['company_id'] = $teamCompany;
             } elseif ($teamCompany !== $d['company_id']) {
-                $e['team_id'] = __('This team belongs to another company or bank.');
+                $e['team_id'] = __('This team belongs to another client.');
             }
         }
         if ($d['branch_id'] !== '' && !isset($e['branch_id'])) { // our own offices fit anyone; a bank's own branch only its staff
@@ -743,7 +746,7 @@ final class EmployeeController
             if ($branchCompany !== '' && $d['company_id'] === '') {
                 $d['company_id'] = $branchCompany;
             } elseif ($branchCompany !== '' && $branchCompany !== $d['company_id']) {
-                $e['branch_id'] = __('This branch belongs to another company or bank.');
+                $e['branch_id'] = __('This branch belongs to another client.');
             }
         }
         $d['status'] = $d['status'] === 'inactive' ? 'inactive' : 'active';
@@ -751,7 +754,7 @@ final class EmployeeController
         $d += $d['status'] === 'inactive'
             ? self::leftInput(valid_date($d['hire_date']) ? $d['hire_date'] : null, $wasLeft, $e)
             : ['left_on' => null, 'left_reason' => null, 'left_note' => null];
-        foreach (['email', 'phone', 'national_id', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
+        foreach (['email', 'phone', 'national_id', 'reference_number', 'address', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;
             }
@@ -796,7 +799,7 @@ final class EmployeeController
         } elseif ($role === 'dept') {
             $role = $existing['role'] ?? 'employee';
             $fromDept = true;
-        } elseif (!in_array($role, ['employee', 'finance', 'hr', 'admin'], true)) {
+        } elseif (!in_array($role, LoginRole::ALL, true)) {
             $role = 'employee';
         }
         $data = ['username' => $username, 'role' => $role];

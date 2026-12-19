@@ -14,8 +14,8 @@ final class Settings
         'absence_streak_days'    => '3',    // working days absent in a row that count as انقطاع on the dashboard
         // Payroll
         'day_divisor'            => '30',   // daily rate = monthly salary / divisor
-        'overtime_rate'          => '1.5',  // overtime minute = minute rate × this
-        'overtime_min_minutes'   => '30',   // overtime below this many minutes per day is ignored
+        'overtime_rate'          => '1.5',  // an overtime day = daily rate × this
+        'overtime_min_minutes'   => '30',   // less work than this on a day off is not an overtime day
         'late_deduction_rate'    => '1',    // late / early-leave minute deduction multiplier
         'absence_deduction_rate' => '1',    // absent day deduction multiplier
         'payroll_finance_approval' => '1',  // HR sends the month's payroll to Finance, which approves it before payslips are released
@@ -38,7 +38,7 @@ final class Settings
         'approval_manager'       => '1',
         'approval_hr'            => '1',
         'admin_manager_id'       => '',     // company-wide administrative manager (employee id) when a department has none
-        'ceo_id'                 => '',     // approves core staff's requests (no team) after HR; empty = HR is the last step
+        'ceo_id'                 => '',     // the CEO: the employee whose login has the CEO role (set from the login, not the Settings page)
         // Permissions (إذن)
         'permission_max_per_month'   => '0', // 0 = no limit
         'permission_max_hours_month' => '0', // 0 = no limit

@@ -177,12 +177,12 @@ final class PayrollController
         Auth::requirePermission(...self::VIEW);
         $run = $this->run((int) $id);
         excel_download('payroll-' . $run['period'] . '.xlsx',
-            ['Code', 'Employee', 'Department', 'Company / bank', 'Team', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
-             'Late (min)', 'Early leave (min)', 'Overtime (min)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
+            ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
+             'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
              'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],
             array_map(static fn ($s) => [
                 $s['code'], full_name($s), $s['department'], $s['company'], $s['team'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
-                $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], $s['overtime_minutes'],
+                $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'],
                 $s['overtime_pay'], $s['bonus'], $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
                 $s['gross_pay'], $s['total_deductions'], $s['net_pay'], $s['note'],
             ], $this->slips((int) $run['id'], org_filter())));

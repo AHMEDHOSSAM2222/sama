@@ -22,7 +22,7 @@ final class Auth
         'messages'        => ['Messages to employees', 'write messages and emails to employees, a team, a department or everyone'],
         'devices'         => ['Fingerprint terminals', 'add terminals and send them commands'],
         'import'          => ['Import from Excel', 'import employees and attendance'],
-        'organization'    => ['Organization', 'companies and banks, teams, branches, departments, shifts, holidays, leave types'],
+        'organization'    => ['Organization', 'clients, teams, branches, departments, shifts, holidays, leave types'],
         'settings'        => ['Settings', 'company settings, payroll rules, approval chain, kiosk'],
     ];
 
@@ -30,6 +30,7 @@ final class Auth
     public const ROLE_DEFAULTS = [
         'hr'       => ['employees', 'attendance', 'requests', 'complaints', 'payroll', 'messages', 'devices', 'import', 'organization', 'settings'],
         'finance'  => ['payroll_approve'],
+        'ceo'      => [], // sees core staff's requests (Approvals) and the complaints by being the CEO; the admin can add pages
         'employee' => [],
     ];
 

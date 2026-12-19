@@ -156,7 +156,7 @@ final class AttendanceMail
             $headers = match ($type) {
                 'late' => [__('Employee'), __('Team / department'), __('Shift starts'), __('Check in'), __('Late')],
                 'absent' => [__('Employee'), __('Team / department')],
-                default => [__('Employee'), __('Present'), __('Late days'), __('Absent'), __('Leave') . ' (' . __('Paid') . ' / ' . __('Unpaid') . ')', __('Overtime')],
+                default => [__('Employee'), __('Present'), __('Late days'), __('Absent'), __('Leave') . ' (' . __('Paid') . ' / ' . __('Unpaid') . ')', __('Overtime days')],
             };
             $row = static function (array $p) use ($type): array {
                 $e = $p['employee'];
@@ -167,7 +167,7 @@ final class AttendanceMail
                     'late' => [$who, $where, $d['start'], (string) $d['in'], fmt_minutes($d['late'])],
                     'absent' => [$who, $where],
                     default => [$who, $d['present'] . ' / ' . $d['scheduled'], $d['late_days'] . ' (' . (fmt_minutes((int) $d['late']) ?: '0:00') . ')',
-                        $d['absent'], $d['paid_leave'] . ' / ' . $d['unpaid_leave'], fmt_minutes((int) $d['overtime']) ?: '0:00'],
+                        $d['absent'], $d['paid_leave'] . ' / ' . $d['unpaid_leave'], (int) $d['overtime']],
                 };
             };
             $link = $type === 'monthly' ? '/attendance/monthly?month=' . $when['month'] : '/attendance?date=' . $when['date'];
@@ -211,7 +211,7 @@ final class AttendanceMail
                     __('Leave') => __('Paid') . ' ' . $data['paid_leave'] . ' · ' . __('Unpaid') . ' ' . $data['unpaid_leave'],
                     __('Mission') => $data['mission'],
                     __('Worked hours') => fmt_minutes((int) $data['worked']),
-                    __('Overtime') => fmt_minutes((int) $data['overtime']),
+                    __('Overtime days') => (int) $data['overtime'],
                 ];
             }
             $intro = $kind === 'attendance_month' ? '' : Mailer::paragraph($text['body']);

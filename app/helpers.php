@@ -402,6 +402,13 @@ function deduction_days(array $slip, string $field): ?float
     return $rate > 0 ? round((float) ($slip[$field] ?? 0) / $rate, 2) : null;
 }
 
+/** Overtime days (a day worked on a day off or a holiday) as "2", none as "—". */
+function fmt_overtime(float|int|string|null $days): string
+{
+    $d = (float) $days;
+    return $d < 0.05 ? '—' : rtrim(rtrim(number_format($d, 1, '.', ''), '0'), '.');
+}
+
 /** Days taken off as "−0.5" (none: "0", no salary: "—"). */
 function fmt_days(?float $days): string
 {
@@ -760,11 +767,12 @@ function time_ago(string $datetime): string
 /** Role names; "long" adds what the role opens by default, for role pickers. */
 function role_label(string $role, bool $long = false): string
 {
-    $label = __(['admin' => 'Admin', 'hr' => 'HR', 'finance' => 'Finance', 'employee' => 'Employee'][$role] ?? ucfirst($role));
+    $label = __(['admin' => 'Admin', 'hr' => 'HR', 'finance' => 'Finance', 'ceo' => 'CEO', 'employee' => 'Employee'][$role] ?? ucfirst($role));
     return match (true) {
         $long && $role === 'admin' => $label . ' — ' . __('everything, and gives users their permissions'),
         $long && $role === 'hr' => $label . ' — ' . __('HR pages'),
         $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
+        $long && $role === 'ceo' => $label . ' — ' . __('sees the requests of core staff and the complaints; HR decides'),
         $long && $role === 'employee' => $label . ' — ' . __('self-service only'),
         default => $label,
     };

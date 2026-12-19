@@ -75,9 +75,9 @@ $dialogValues = static function (array $t): array {
   </select>
   <?php endif; ?>
   <?php if ($companies && !$branch): ?>
-  <select name="company_id" data-autosubmit aria-label="<?= e(__('Company / bank')) ?>">
-    <option value=""><?= e(__('All companies and banks')) ?></option><?= company_options($companies, $company) ?>
-    <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no company)')) ?></option>
+  <select name="company_id" data-autosubmit aria-label="<?= e(__('Client')) ?>">
+    <option value=""><?= e(__('All clients')) ?></option><?= company_options($companies, $company) ?>
+    <option value="none"<?= selected($company, 'none') ?>><?= e(__('Our own staff (no client)')) ?></option>
   </select>
   <?php endif; ?>
   <span class="spacer"></span>

@@ -75,11 +75,13 @@ if ($tab === 'access') {
       <div class="card-header"><h2><?= e(__('Profile')) ?></h2></div>
       <div class="card-body grid grid-2">
         <dl class="dl">
-          <dt><?= e(__('Email')) ?></dt><dd><?= e($emp['email'] ?: '—') ?></dd>
+          <dt><?= e(__('Email')) ?></dt><dd><bdi><?= e($emp['email'] ?: '—') ?></bdi></dd>
           <dt><?= e(__('Phone')) ?></dt><dd><?= e($emp['phone'] ?: '—') ?></dd>
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
+          <dt><?= e(__('Reference number')) ?></dt><dd><bdi><?= e($emp['reference_number'] ?: '—') ?></bdi></dd>
+          <dt><?= e(__('Address')) ?></dt><dd><bdi><?= e($emp['address'] ?: '—') ?></bdi></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>
-          <dt><?= e(__('Company / bank')) ?></dt><dd><?= e($emp['company'] ?: __('Our own staff')) ?></dd>
+          <dt><?= e(__('Client')) ?></dt><dd><?= e($emp['company'] ?: __('Our own staff')) ?></dd>
           <dt><?= e(__('Team')) ?></dt><dd><?= e($emp['team'] ? ($emp['parent_team'] ? $emp['parent_team'] . ' / ' : '') . $emp['team'] : '—') ?></dd>
           <dt><?= e(__('Branch')) ?></dt><dd><?= e($emp['branch'] ?: '—') ?></dd>
           <dt><?= e(__('Team leader')) ?></dt><dd><?= $emp['team_leader_name'] ? '<a href="' . e(url('/employees/' . $emp['effective_team_leader_id'])) . '">' . e($emp['team_leader_name']) . '</a>' . ($emp['team_leader_id'] ? '' : ' <small class="muted">(' . e(__('department')) . ')</small>') : '—' ?></dd>
@@ -107,7 +109,7 @@ if ($tab === 'access') {
           <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $summary['mission'] ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Permissions')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['permission'])) ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['worked'])) ?></div></div>
-          <div class="stat"><div class="stat-label"><?= e(__('Overtime')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['overtime'])) ?></div></div>
+          <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($summary['overtime'])) ?></div></div>
         </div>
       </div>
     </div>
@@ -323,7 +325,7 @@ if ($tab === 'access') {
       <div class="field"><label><?= e(__('Role')) ?></label>
         <select name="role">
           <option value="dept"<?= $user ? '' : ' selected' ?>><?= e(__('From their department')) ?><?= $deptLogin ? ' — ' . e(LoginRole::label($deptLogin)) : '' ?></option>
-          <?php foreach (['employee', 'finance', 'hr', 'admin'] as $r): ?><option value="<?= $r ?>"<?= $user ? selected($user['role'], $r) : '' ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+          <?php foreach (LoginRole::ALL as $r): ?><option value="<?= $r ?>"<?= $user ? selected($user['role'], $r) : '' ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
         </select>
         <?php if ($user && $user['role'] !== 'admin'): ?><span class="hint"><a href="<?= e(url('/users')) ?>"><?= e(__('Choose the pages this user can open on the Users page.')) ?></a></span><?php endif; ?></div>
       <?php elseif ($user): ?>

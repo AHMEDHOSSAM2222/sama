@@ -15,13 +15,13 @@ $sel = static fn (string $t) => $target === $t ? $selected : null;
     <div class="field"><label><?= e(__('To')) ?></label>
       <select name="target" data-switch="target">
         <option value="all"<?= selected($target, 'all') ?>><?= e(__('All employees')) ?></option>
-        <option value="company"<?= selected($target, 'company') ?>><?= e(__('A company or bank')) ?></option>
+        <option value="company"<?= selected($target, 'company') ?>><?= e(__('A client')) ?></option>
         <option value="branch"<?= selected($target, 'branch') ?>><?= e(__('A branch')) ?></option>
         <option value="department"<?= selected($target, 'department') ?>><?= e(__('A department')) ?></option>
         <option value="team"<?= selected($target, 'team') ?>><?= e(__('A team')) ?></option>
         <option value="employees"<?= selected($target, 'employees') ?>><?= e(__('Chosen employees')) ?></option>
       </select></div>
-    <div class="field" data-case="target:company"><label><?= e(__('Companies and banks')) ?> <span class="hint"><?= e(__('Ctrl + click to choose more than one')) ?></span></label>
+    <div class="field" data-case="target:company"><label><?= e(__('Clients')) ?> <span class="hint"><?= e(__('Ctrl + click to choose more than one')) ?></span></label>
       <select name="company_ids[]" multiple required><?= company_options($companies, $sel('company')) ?></select></div>
     <div class="field" data-case="target:branch"><label><?= e(__('Branches')) ?> <span class="hint"><?= e(__('Ctrl + click to choose more than one')) ?></span></label>
       <select name="branch_ids[]" multiple required><?= branch_options($branches, $sel('branch')) ?></select></div>
