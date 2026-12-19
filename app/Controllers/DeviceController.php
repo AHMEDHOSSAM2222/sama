@@ -8,6 +8,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\DevicePull;
 use App\Services\DeviceService;
+use App\Services\TerminalBusyException;
 
 final class DeviceController
 {
@@ -174,10 +175,15 @@ final class DeviceController
                 set_time_limit(120);
                 try {
                     $i = DevicePull::test($device);
+                    if (!empty($i['partial'])) {
+                        flash('warning', __('Connected after retry. Some model or clock details were unavailable. Check the download separately.'));
+                    }
                     flash('success', __('Connected over :t. :model, serial :sn, :users users, :fp fingerprints, :logs punches stored. Terminal clock: :time.', [
                         ':t' => strtoupper($i['transport']), ':model' => $i['name'] ?: $i['platform'] ?: __('Terminal'), ':sn' => $i['serial'] ?: '—',
                         ':users' => $i['users'], ':fp' => $i['fingers'], ':logs' => $i['records'], ':time' => $i['time'] ?? '—',
                     ]));
+                } catch (TerminalBusyException $e) {
+                    flash('warning', __('Test deferred. Another operation is using this terminal. Refresh to check progress, then test again.'));
                 } catch (\Throwable $e) {
                     flash('error', DevicePull::explain($e->getMessage(), $device));
                 }
@@ -230,8 +236,14 @@ final class DeviceController
             }
             flash($r['failed'] ? 'error' : 'success', $prefix . $msg);
         } catch (\Throwable $e) {
-            flash('error', $prefix . DevicePull::explain($e->getMessage(), $device) . ' '
-                . __('Queued changes will be sent the next time it connects.'));
+            $busy = $e instanceof TerminalBusyException;
+            $message = $busy
+                ? __('Another operation is using this terminal. No second download started. Refresh to check progress.')
+                : DevicePull::explain($e->getMessage(), $device);
+            if (DB::val("SELECT 1 FROM device_commands WHERE device_id = ? AND status = 'pending' LIMIT 1", [$device['id']])) {
+                $message .= ' ' . __('Queued changes will be sent the next time it connects.');
+            }
+            flash($busy ? 'warning' : 'error', $prefix . $message);
         }
     }
 

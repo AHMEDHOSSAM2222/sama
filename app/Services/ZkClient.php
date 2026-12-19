@@ -226,16 +226,20 @@ final class ZkClient
     public function info(): array
     {
         $sizes = $this->sizes(true);
-        return [
-            'firmware' => $this->firmware(),
-            'serial'   => $this->option('~SerialNumber'),
-            'name'     => $this->option('~DeviceName'),
-            'platform' => $this->option('~Platform'),
-            'users'    => $sizes['users'],
-            'fingers'  => $sizes['fingers'],
-            'records'  => $sizes['records'],
-            'time'     => $this->getTime(),
-        ];
+        $info = ['serial' => $this->option('~SerialNumber'), 'firmware' => '', 'name' => '', 'platform' => '', 'time' => null];
+        try {
+            $info['firmware'] = $this->firmware();
+            $info['name'] = $this->option('~DeviceName');
+            $info['platform'] = $this->option('~Platform');
+            $info['time'] = $this->getTime();
+        } catch (\RuntimeException $e) {
+            // Some terminals ignore optional queries. Discard any delayed reply and
+            // require a working new session before proceeding with attendance.
+            $this->log('Optional details unavailable: ' . $e->getMessage());
+            $sizes = $this->reconnect()->sizes(true);
+            $info['partial'] = true;
+        }
+        return $info + ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']];
     }
 
     public function firmware(): string

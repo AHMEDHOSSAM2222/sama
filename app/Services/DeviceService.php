@@ -211,7 +211,10 @@ final class DeviceService
             return self::isOnline($device['last_seen_at'] ?? null, 'push') ? 'online' : 'offline';
         }
         if (!empty($device['last_error'])) {
-            return self::isOnline($device['last_contact_at'] ?? null, 'pull') ? 'failing' : 'offline';
+            if (!self::isOnline($device['last_contact_at'] ?? null, 'pull')) {
+                return 'offline';
+            }
+            return str_contains($device['last_error'], 'wrong Comm Key') ? 'auth_failed' : 'failing';
         }
         return self::isOnline($device['last_seen_at'] ?? null, 'pull') ? 'online' : 'offline';
     }
@@ -219,8 +222,10 @@ final class DeviceService
     /** The status badge of a terminal (see status()). */
     public static function badge(array $device): string
     {
-        [$class, $label] = match (self::status($device)) {
+        [$class, $label] = match (isset($device['id']) && DevicePull::inProgress($device) ? 'busy' : self::status($device)) {
+            'busy' => ['badge-pending', __('Terminal in use')],
             'online' => ['badge-online', __('Online')],
+            'auth_failed' => ['badge-late', __('Responding, Comm Key rejected')],
             'failing' => ['badge-late', __('Answers, download failing')],
             default => ['badge-offline', __('Offline')],
         };

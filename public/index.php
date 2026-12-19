@@ -53,7 +53,8 @@ try {
         if (\App\Services\Mailer::isDue()) { // emails that waited for their time of day
             \App\Services\Mailer::afterResponse(null);
         }
-        if (\App\Services\DevicePull::isDue()) { // punches from IP terminals every few minutes, after this page is sent
+        // Opening a terminal to test or download must not start a competing background job.
+        if (!preg_match('~^/devices(?:/|$)~', $path) && \App\Services\DevicePull::isDue()) { // punches from IP terminals every few minutes, after this page is sent
             \App\Services\Mailer::afterResponse(static fn () => \App\Services\DevicePull::runDue());
         }
     }

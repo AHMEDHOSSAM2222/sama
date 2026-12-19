@@ -47,6 +47,10 @@ do {
     }
     foreach ($devices as $d) {
         $label = date('Y-m-d H:i:s') . " {$d['name']} ({$d['ip_address']})";
+        if (DevicePull::inProgress($d)) {
+            echo "$label: already in use, skipped\n";
+            continue;
+        }
         try {
             $r = DevicePull::run($d);
             echo "$label: {$r['new']} new punches ({$r['read']} read, {$r['records']} on terminal), {$r['done']} commands done"

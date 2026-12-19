@@ -1438,6 +1438,25 @@ test('pull terminal: an employee who leaves is removed at the next download; old
     assert_eq(1, DevicePull::run($d)['new']);
 });
 
+test('pull terminal: optional model timeout recovers, a failed details test saves its error', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    $d['transport'] = 'tcp';
+    try {
+        fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_GET_VERSION]] + $s);
+        assert_true(DevicePull::test($d)['partial']);
+        DevicePull::run($d);
+        fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_GET_FREE_SIZES]] + $s);
+        assert_throws(fn () => DevicePull::test($d), RuntimeException::class, 'reading its details');
+        $row = DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']]);
+        assert_eq('failing', DeviceService::status($row));
+        assert_true(str_contains($row['last_error'], 'reading its details'));
+    } finally {
+        fake_zk_state($fake, static fn ($s) => ['mute' => []] + $s);
+    }
+    DevicePull::test($d);
+    assert_eq('online', DeviceService::status(DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']])));
+});
+
 test('pull terminal: a terminal that stalls while sending punches says which step stopped; nothing else is lost', function () use ($fake) {
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
     DB::update('devices', ['transport' => 'tcp', 'att_next' => null, 'att_mark' => null], 'id = ?', [$d['id']]);   // read everything again
@@ -1606,6 +1625,7 @@ test('pull terminal: one connection per terminal: a second download waits for th
     $other = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']), $c['user'], $c['pass']);
     $name = 'sama_pull_' . substr(md5((string) $c['name']), 0, 12) . '_' . $d['id'];
     assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn());   // another process is downloading from it
+    $previousWait = DevicePull::$busyWait;
     DevicePull::$busyWait = 1;
     $before = DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]);
     try {
@@ -1619,7 +1639,7 @@ test('pull terminal: one connection per terminal: a second download waits for th
         assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn(), 'released after the download');
         $other->query("SELECT RELEASE_LOCK('$name')");
     } finally {
-        DevicePull::$busyWait = 90;
+        DevicePull::$busyWait = $previousWait;
     }
 });
 
@@ -1668,10 +1688,24 @@ test('web: add a terminal by IP address, test the connection and download from t
     assert_eq(302, $code);
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
     assert_true(str_contains($show, 'Connected over UDP') && str_contains($show, 'serial TX628ASY1'), 'test connection flash');
+    // Another worker owns the terminal. No duplicate download, false offline or fictitious queue.
+    $lock = 'sama_pull_' . substr(md5((string) App\Core\App::config('db')['name']), 0, 12) . '_' . $d['id'];
+    assert_true(DB::lock($lock));
+    try {
+        foreach (['test' => 'Test deferred', 'download' => 'No second download started'] as $action => $message) {
+            http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => $action]), 'application/x-www-form-urlencoded', [$hr]);
+            [, $page] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+            assert_true(str_contains($page, $message) && str_contains($page, 'Terminal in use'), $message);
+            assert_true(!str_contains($page, 'Queued changes will be sent'));
+        }
+    } finally {
+        DB::unlock($lock);
+    }
     // The terminal has a Comm Key: the page says so and what to do; typing it on the page fixes it.
     fake_zk_state($fake, static fn ($s) => ['comm_key' => 777] + $s);
     http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'Responding, Comm Key rejected'));
     assert_true(str_contains($show, 'has a Comm Key (communication password) and 0 is not it'), 'Comm Key advice');
     $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => '777', 'transport' => 'udp'];
     http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);

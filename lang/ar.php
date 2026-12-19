@@ -1568,4 +1568,9 @@ return [
     'The next download carries on from there, by itself every 5 minutes.' => 'التنزيل الجاي بيكمّل من هنا، لوحده كل 5 دقايق.',
     ':done of :total punches downloaded' => 'نزل :done من :total حركة',
     'Code and Device PIN must identify the same employee.' => 'كود الموظف ورقم البصمة لازم يخصّوا نفس الموظف.',
+    'Responding, Comm Key rejected' => 'الماكينة ردّت ورفضت مفتاح الاتصال',
+    'Connected after retry. Some model or clock details were unavailable. Check the download separately.' => 'الاتصال نجح بعد إعادة المحاولة. بعض بيانات الموديل أو الساعة غير متاحة. جرّب تنزيل الحركات للتأكد.',
+    'Terminal in use' => 'عملية جارية على الماكينة',
+    'Test deferred. Another operation is using this terminal. Refresh to check progress, then test again.' => 'الاختبار ما بدأش لأن فيه عملية شغالة على الماكينة. حدّث الصفحة لمتابعة التقدم، وبعد ما تخلص جرّب الاختبار تاني.',
+    'Another operation is using this terminal. No second download started. Refresh to check progress.' => 'فيه عملية شغالة على الماكينة. ما بدأناش تنزيل تاني. حدّث الصفحة لمتابعة التقدم.',
 ];
