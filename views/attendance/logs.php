@@ -8,7 +8,7 @@
   </select>
   <select name="source">
     <option value=""><?= e(__('All sources')) ?></option>
-    <?php foreach (['device', 'webauthn', 'kiosk', 'manual'] as $s): ?><option value="<?= $s ?>"<?= selected($filters['source'], $s) ?>><?= e(source_label($s)) ?></option><?php endforeach; ?>
+    <?php foreach (\App\Controllers\FingerprintController::enabled() || in_array($filters['source'], ['webauthn', 'kiosk'], true) ? ['device', 'webauthn', 'kiosk', 'manual'] : ['device', 'manual'] as $s): ?><option value="<?= $s ?>"<?= selected($filters['source'], $s) ?>><?= e(source_label($s)) ?></option><?php endforeach; ?>
   </select>
   <label class="check"><input type="checkbox" name="unmatched" value="1"<?= checked($filters['unmatched']) ?>> <?= e(__('Unknown PIN only')) ?></label>
   <button class="btn"><?= e(__('Filter')) ?></button>

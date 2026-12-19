@@ -63,6 +63,10 @@
 
       <div class="card"><div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprint')) ?></h2></div>
         <div class="card-body stack" style="gap:12px">
+          <label class="check"><input type="checkbox" name="browser_fingerprint" value="1" data-reveals="browser-fp"<?= $chk('browser_fingerprint') ?><?= $isAdmin ? '' : ' disabled' ?>> <span><?= e(__('Also punch with the fingerprint of a phone or laptop')) ?>
+            <small class="hint"><?= e(__('Off: attendance comes from the fingerprint terminals only. On: employees can also punch with their phone or laptop fingerprint, and a tablet or laptop at the entrance can be a kiosk.')) ?></small>
+            <?php if (!$isAdmin): ?><small class="hint"><?= e(__('Only the admin turns this on or off.')) ?></small><?php endif; ?></span></label>
+          <div class="stack<?= $browserPunch ? '' : ' hidden' ?>" style="gap:12px" data-revealed-by="browser-fp">
           <?php if (!$secure): ?><div class="alert alert-warn" style="margin:0"><?= e(__('Browser fingerprint needs HTTPS. It works on http://localhost for testing, but other devices must open the site over https://.')) ?></div><?php endif; ?>
           <label class="check"><input type="checkbox" name="allow_self_punch" value="1"<?= $chk('allow_self_punch') ?>> <span><?= e(__('Allow employees to punch with their own phone / laptop fingerprint')) ?></span></label>
           <div class="field"><label><?= e(__('Only allow punching from these networks')) ?> <span class="hint"><?= e(__('IPs or ranges, e.g. 192.168.1.0/24 — empty = anywhere')) ?></span></label>
@@ -73,6 +77,7 @@
               <option value="platform"<?= selected($s['webauthn_attachment'], 'platform') ?>><?= e(__('Built-in sensor only (Touch ID, Windows Hello, Android)')) ?></option>
               <option value="any"<?= selected($s['webauthn_attachment'], 'any') ?>><?= e(__('Also USB fingerprint keys and other phones')) ?></option>
             </select></div>
+          </div>
         </div></div>
 
       <div class="card"><div class="card-header"><h2><?= icon('device') ?> <?= e(__('Fingerprint terminals')) ?></h2></div>
@@ -88,6 +93,7 @@
   <div class="form-actions"><button class="btn btn-primary"><?= e(__('Save settings')) ?></button></div>
 </form>
 
+<?php if ($browserPunch): ?>
 <div class="card" style="margin-top:16px">
   <div class="card-header"><h2><?= e(__('Fingerprint kiosk')) ?></h2>
     <form method="post" action="<?= e(url('/settings/kiosk-key')) ?>" data-confirm="<?= e(__('Create a new link? Kiosks using the old link stop working.')) ?>"><?= csrf_field() ?><button class="btn btn-sm"><?= e(__('New link')) ?></button></form></div>
@@ -96,3 +102,4 @@
     <input type="text" readonly value="<?= e($kioskUrl) ?>" onclick="this.select()" class="mono">
   </div>
 </div>
+<?php endif; ?>

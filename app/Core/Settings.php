@@ -19,8 +19,9 @@ final class Settings
         'late_deduction_rate'    => '1',    // late / early-leave minute deduction multiplier
         'absence_deduction_rate' => '1',    // absent day deduction multiplier
         'payroll_finance_approval' => '1',  // HR sends the month's payroll to Finance, which approves it before payslips are released
-        // Browser fingerprint punching
-        'allow_self_punch'       => '1',
+        // Phone / laptop fingerprint (WebAuthn) and the kiosk: an extra the admin turns on. Off = attendance comes from the fingerprint terminals only
+        'browser_fingerprint'    => '0',
+        'allow_self_punch'       => '1',    // with it on: employees punch from their own phone / laptop (the kiosk works either way)
         'punch_allowed_ips'      => '',     // e.g. "192.168.1.0/24, 10.0.0.5" — empty = anywhere
         'min_punch_interval'     => '1',    // minutes between two punches of the same employee
         'webauthn_attachment'    => 'platform', // platform = built-in sensor only, any = also USB keys / phones

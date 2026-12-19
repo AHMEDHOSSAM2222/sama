@@ -90,7 +90,7 @@ $isNew = !isset($emp['id']);
           </select></div>
         <?php endif; ?>
       </div>
-      <p class="hint"><?= e(__('With a login the employee can punch with their phone fingerprint, request leave and see payslips.')) ?> <?= e(__('Type a password to make one: the username is their fingerprint number unless you type another.')) ?></p>
+      <p class="hint"><?= e(\App\Controllers\FingerprintController::enabled() ? __('With a login the employee can punch with their phone fingerprint, request leave and see payslips.') : __('With a login the employee can see their attendance, request leave and see payslips.')) ?> <?= e(__('Type a password to make one: the username is their fingerprint number unless you type another.')) ?></p>
       <p class="hint" data-dept-login data-none="<?= e(__('Their department gives no pages: an employee login (the admin can add pages on the Users page).')) ?>" data-some="<?= e(__('From their department, the login opens: :pages')) ?>"></p>
     </fieldset>
     <?php endif; ?>

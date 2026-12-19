@@ -24,9 +24,23 @@ final class FingerprintController
         return new WebAuthn(App::rpId(), (string) Settings::get('company_name'), [App::origin()]);
     }
 
+    /** Phone / laptop fingerprint and the kiosk are an extra the admin turns on in Settings; normally attendance comes from the terminals only. */
+    public static function enabled(): bool
+    {
+        return Settings::bool('browser_fingerprint');
+    }
+
+    public static function requireEnabled(): void
+    {
+        if (!self::enabled()) {
+            abort(403, __('Phone and laptop fingerprint is turned off. Attendance comes from the fingerprint terminals.'));
+        }
+    }
+
     public function registerOptions(): void
     {
         $user = Auth::requireLogin();
+        self::requireEnabled();
         $employeeId = input_int('employee_id') ?? Auth::employeeId();
         if (!$employeeId) {
             abort(400, __('Your account is not linked to an employee record.'));
@@ -60,6 +74,7 @@ final class FingerprintController
     public function registerVerify(): void
     {
         Auth::requireLogin();
+        self::requireEnabled();
         $ctx = $_SESSION['webauthn_register'] ?? null;
         unset($_SESSION['webauthn_register']);
         if (!$ctx || $ctx['expires'] < time()) {
@@ -141,6 +156,7 @@ final class FingerprintController
 
     public static function checkPunchAllowed(bool $kiosk = false): void
     {
+        self::requireEnabled();
         if (!$kiosk && !Settings::bool('allow_self_punch')) {
             abort(403, __('Punching from personal devices is disabled. Please use a fingerprint terminal.'));
         }

@@ -162,6 +162,14 @@
     sync();
   });
 
+  // A checkbox that shows a block while it is ticked: <input type=checkbox data-reveals="x"> … <div data-revealed-by="x">.
+  // The block's inputs stay enabled, so their values are kept when the box is unticked.
+  $$('input[type=checkbox][data-reveals]').forEach((box) => {
+    const sync = () => $$('[data-revealed-by="' + box.dataset.reveals + '"]').forEach((block) => block.classList.toggle('hidden', !box.checked));
+    box.addEventListener('change', sync);
+    sync();
+  });
+
   // A select that shows only the matching blocks: <select data-switch="mode"> … <div data-case="mode:pull">.
   // Inputs in hidden blocks are disabled, so they are neither required nor sent.
   $$('select[data-switch]').forEach((select) => {

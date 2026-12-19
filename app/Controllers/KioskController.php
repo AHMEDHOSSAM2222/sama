@@ -16,6 +16,7 @@ final class KioskController
 {
     public function show(): void
     {
+        FingerprintController::requireEnabled();
         $key = (string) ($_GET['key'] ?? '');
         $current = (string) Settings::get('kiosk_key');
         if ($key !== '' && $current !== '' && hash_equals($current, $key)) {

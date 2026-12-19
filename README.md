@@ -8,8 +8,8 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | Area | What you get |
 |---|---|
 | **Fingerprint terminals** | ZKTeco and compatible devices connect in one of two ways. **Cloud Server / ADMS (push)**: the terminal sends punches in real time; you can enrol a finger on a terminal from the web page, and fingerprints are copied automatically to every other push terminal. **By IP address (pull, port 4370)**: for terminals without Cloud Server (older TX628, K14, F18…) the server connects to the terminal every few minutes and downloads the punches, and a small bridge script covers branch terminals the server cannot reach. Either way employees are uploaded to terminals automatically, the terminal clock is kept right, and remote commands work: reboot, re-download punches, clear log. **Link terminal numbers** matches the numbers already on a terminal to employees (by name or code), and punches download every 5 minutes by themselves |
-| **Phone / laptop fingerprint** | Employees punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
-| **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed |
+| **Phone / laptop fingerprint** | An extra, **off by default**: normally attendance comes from the fingerprint terminals only. When the admin turns it on in **Settings**, employees can also punch with the fingerprint sensor of their own phone or laptop (Touch ID, Windows Hello, Android) using **WebAuthn**. You can restrict punching to the office network |
+| **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed. Part of the phone / laptop fingerprint extra, so it works only while that is on |
 | **Dashboard (لوحة التحكم)** | Number tiles on top: **total employees** and the **employee count of each branch** (a tile opens that branch's employees). Then the **employees in each branch** (head count, who came in today, who is absent, as a bar per branch that opens the branch's attendance, with a table view) and the **absence streak** list below. Works in Arabic, on phones and in dark mode |
 | **Absence streaks (الانقطاع عن العمل)** | Employees absent **3 working days in a row** or more are listed on the dashboard, longest first, with the first day of the streak and their last attendance. Weekends and holidays don't count, and a day at work, on leave or on a mission ends the streak. The number of days is set in Settings → Absence alerts |
 | **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime days (a day worked on a day off or a public holiday), missing check-outs, night shifts, weekends, manual punches. Public holidays can exclude departments and teams that work normally that day (a team includes the teams inside it) |
@@ -264,6 +264,8 @@ Every person on a terminal has a number (user ID / "AC-No"). The employee whose 
 
 ## Fingerprint option 2: phone, laptop or kiosk (WebAuthn)
 
+**This is an extra, off by default.** Normally the system takes attendance from the fingerprint terminals only (option 1). Only the **admin** turns it on: **Settings → Phone / laptop fingerprint → Also punch with the fingerprint of a phone or laptop** (HR sees the setting but cannot change it). While it is off, *My fingerprint*, the fingerprint button on *My day*, the kiosk and its link, and the enrolment on the employee page are hidden, and the fingerprint and kiosk addresses refuse. Fingerprints registered before stay stored and work again when it is turned back on. When an existing installation is upgraded, it stays on only if phone, laptop or kiosk punches were recorded in the last 30 days.
+
 * An employee opens **My fingerprint → Register fingerprint on this device**, then uses the big fingerprint button on **My day** to check in and out.
 * For a **kiosk**, open the kiosk link from **Settings** once on a tablet or laptop with a fingerprint sensor.
   Then, on that same device, open each employee's page as HR and click **Enrol on this device (kiosk)**.
@@ -274,7 +276,7 @@ Every person on a terminal has a number (user ID / "AC-No"). The employee whose 
 * Limitation: WebAuthn lets the *device* decide how to verify the user. Most phones and laptops use the fingerprint, but some fall back to face unlock or the device PIN.
   If you need strictly fingerprint-only punching, use the terminals (option 1).
 
-Settings let you turn off personal-device punching, limit it to office IP ranges (for example `192.168.1.0/24`), and set the minimum time between two punches.
+With it on, Settings let you turn off personal-device punching (the kiosk keeps working), limit punching to office IP ranges (for example `192.168.1.0/24`), and set the minimum time between two punches.
 
 ## How attendance is calculated
 

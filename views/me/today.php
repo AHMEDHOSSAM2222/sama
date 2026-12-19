@@ -1,6 +1,8 @@
 <?php
 use App\Core\Settings;
-push_script('js/fingerprint.js');
+if ($browserPunch) {
+    push_script('js/fingerprint.js');
+}
 $next = count($punches) % 2 === 0 ? 'in' : 'out';
 $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'active';
 ?>
@@ -9,6 +11,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
     <div class="card punch-card">
       <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(date('H:i:s')) ?></div>
       <div class="clock-date" id="clock-date"><?= e(fmt_date(today())) ?></div>
+      <?php if ($browserPunch): ?>
       <button type="button" class="fp-button<?= $next === 'out' ? ' out' : '' ?>" data-fp-punch <?= $canPunch ? '' : 'disabled' ?> aria-label="<?= e(__('Punch with fingerprint')) ?>"><?= icon('fingerprint') ?></button>
       <div class="punch-label"><?= e($next === 'in' ? __('Touch to check in') : __('Touch to check out')) ?></div>
       <div class="punch-result" data-fp-result></div>
@@ -20,6 +23,9 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
         <p><a class="btn btn-primary" href="<?= e(url('/me/fingerprint')) ?>"><?= icon('plus') ?> <?= e(__('Register your fingerprint first')) ?></a></p>
       <?php endif; ?>
       <div class="alert alert-warn hidden" data-fp-unsupported style="margin:12px 0 0"><?= e(__('Fingerprint needs HTTPS (or localhost).')) ?></div>
+      <?php else: ?>
+      <p class="muted" style="margin:16px 0 0" data-terminal-only><?= icon('device') ?> <?= e(__('Punch in and out at the fingerprint terminal. Your punches show here.')) ?></p>
+      <?php endif; ?>
     </div>
 
     <div class="card">

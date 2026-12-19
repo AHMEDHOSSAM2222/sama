@@ -3835,5 +3835,82 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     assert_eq('14.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), 'the rest of the type is kept');
 });
 
+test('web: phone and laptop fingerprint is an extra that only the admin turns on; normally attendance comes from the terminals', function () use ($base) {
+    DB::run("DELETE FROM settings WHERE `key` = 'browser_fingerprint'");
+    Settings::flush();
+    assert_true(!Settings::bool('browser_fingerprint'), 'off unless the admin turns it on');
+    $emp = DB::insert('employees', ['code' => 'BFP-1', 'first_name' => 'Terminal', 'last_name' => 'Only', 'hire_date' => '2024-01-01', 'base_salary' => 9000]);
+    DB::insert('users', ['username' => 'bfp.emp', 'password_hash' => password_hash('bfpemp123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $emp]);
+    DB::insert('users', ['username' => 'bfp.hr', 'password_hash' => password_hash('bfphr1234', PASSWORD_DEFAULT), 'role' => 'hr']);
+    DB::insert('users', ['username' => 'bfp.admin', 'password_hash' => password_hash('bfpadmin1', PASSWORD_DEFAULT), 'role' => 'admin']);
+    $employee = web_login($base, 'bfp.emp', 'bfpemp123');
+    $hr = web_login($base, 'bfp.hr', 'bfphr1234');
+    $admin = web_login($base, 'bfp.admin', 'bfpadmin1');
+    $get = static fn (string $cookie, string $path) => http('GET', "$base$path", '', 'text/plain', [$cookie]);
+    $token = static function (string $cookie, string $path) use ($get): string {
+        preg_match('/name="csrf-token" content="([^"]+)"/', $get($cookie, $path)[1], $m);
+        return $m[1] ?? '';
+    };
+    $api = static fn (string $path) => http('POST', "$base$path", '{}', 'application/json', [$employee, 'Accept: application/json', 'X-CSRF-Token: ' . $token($employee, '/me')])[0];
+    $kiosk = static fn () => http('GET', "$base/kiosk?key=" . Settings::get('kiosk_key'))[0];
+    $saveSettings = static function (string $cookie, array $change, array $drop = []) use ($get, $base): void {
+        $fields = array_diff_key(array_merge(form_fields($get($cookie, '/settings')[1], '/settings'), $change), array_flip($drop));
+        assert_eq(302, http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$cookie])[0], 'settings saved');
+        Settings::flush();
+    };
+
+    // off: the employee punches at the terminal only
+    [$code, $page] = $get($employee, '/me');
+    assert_eq(200, $code);
+    assert_true(!str_contains($page, 'data-fp-punch') && !str_contains($page, 'href="/me/fingerprint"') && !str_contains($page, 'fingerprint.js'), 'no fingerprint button and no My fingerprint');
+    assert_true(str_contains($page, 'data-terminal-only'), 'My day says to punch at the terminal');
+    assert_eq(404, $get($employee, '/me/fingerprint')[0]);
+    assert_eq(403, $api('/api/fingerprint/register/options'), 'no registering a phone');
+    assert_eq(403, $api('/api/fingerprint/punch/options'), 'no punching from a phone');
+    assert_eq(403, $kiosk(), 'no kiosk');
+    assert_true(!str_contains($get($hr, "/employees/$emp?tab=access")[1], 'data-fp-enroll'), 'no kiosk enrolment on the employee page');
+    [, $page] = $get($hr, '/settings');
+    assert_true((bool) preg_match('/name="browser_fingerprint"[^>]* disabled/', $page) && !str_contains($page, '/kiosk?key='), 'HR sees the setting, cannot change it, and no kiosk link');
+    $saveSettings($hr, ['browser_fingerprint' => '1']);
+    assert_true(!Settings::bool('browser_fingerprint'), 'HR cannot turn it on');
+
+    // the admin turns it on
+    [, $page] = $get($admin, '/settings');
+    assert_true(!(bool) preg_match('/name="browser_fingerprint"[^>]* disabled/', $page), 'the admin can tick it');
+    $saveSettings($admin, ['browser_fingerprint' => '1']);
+    assert_true(Settings::bool('browser_fingerprint'), 'on');
+    assert_true(Settings::bool('allow_self_punch'), 'the hidden options were kept');
+    [, $page] = $get($employee, '/me');
+    assert_true(str_contains($page, 'data-fp-punch') && str_contains($page, 'href="/me/fingerprint"') && !str_contains($page, 'data-terminal-only'), 'the fingerprint button and My fingerprint');
+    assert_eq(200, $get($employee, '/me/fingerprint')[0]);
+    assert_eq(400, $api('/api/fingerprint/punch/options'), 'punching asks to register a fingerprint first');
+    assert_eq(302, $kiosk(), 'the kiosk opens');
+    assert_true(str_contains($get($hr, "/employees/$emp?tab=access")[1], 'data-fp-enroll'), 'kiosk enrolment on the employee page');
+    assert_true(str_contains($get($hr, '/settings')[1], '/kiosk?key='), 'the kiosk link');
+    $saveSettings($hr, [], ['browser_fingerprint']); // a browser does not send a disabled box
+    assert_true(Settings::bool('browser_fingerprint'), 'HR saving the settings leaves it on');
+    $saveSettings($admin, [], ['browser_fingerprint']);
+    assert_true(!Settings::bool('browser_fingerprint'), 'the admin turns it off');
+
+    // an upgrade keeps it on only where phones, laptops or the kiosk punched this past month
+    DB::run("UPDATE attendance_logs SET source = 'manual' WHERE source IN ('webauthn','kiosk')"); // earlier tests' phone punches
+    $log = DB::insert('attendance_logs', ['employee_id' => $emp, 'punch_time' => date('Y-m-d H:i:s', strtotime('-60 days')), 'source' => 'webauthn']);
+    $upgrade = static function (): bool {
+        DB::run("DELETE FROM settings WHERE `key` = 'browser_fingerprint'");
+        Settings::flush();
+        Settings::set('schema_version', '26');
+        Installer::migrate();
+        Settings::flush();
+        assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+        return Settings::bool('browser_fingerprint');
+    };
+    assert_true(!$upgrade(), 'used two months ago: off');
+    DB::update('attendance_logs', ['punch_time' => date('Y-m-d H:i:s', strtotime('-3 days')), 'source' => 'kiosk'], 'id = ?', [$log]);
+    assert_true($upgrade(), 'used this month: stays on');
+    DB::update('attendance_logs', ['source' => 'device'], 'id = ?', [$log]);
+    assert_true(!$upgrade(), 'terminal punches only: off');
+    DB::run('DELETE FROM attendance_logs WHERE id = ?', [$log]);
+});
+
 stop_server($server);
 finish();

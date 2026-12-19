@@ -41,6 +41,7 @@ final class MeController
                 [$id, $winStart]
             ),
             'passkeys' => (int) DB::val('SELECT COUNT(*) FROM webauthn_credentials WHERE employee_id = ?', [$id]),
+            'browserPunch' => FingerprintController::enabled(),
             'selfPunch' => Settings::bool('allow_self_punch'),
             'ipAllowed' => ip_allowed(App::clientIp(), (string) Settings::get('punch_allowed_ips')),
             'month' => AttendanceEngine::summarize($monthData[$id]['days']),
@@ -285,6 +286,9 @@ final class MeController
     public function fingerprint(): void
     {
         $user = Auth::requireEmployee();
+        if (!FingerprintController::enabled()) {
+            abort(404);
+        }
         view('me/fingerprint', [
             'title' => __('My fingerprint'),
             'passkeys' => DB::all('SELECT * FROM webauthn_credentials WHERE employee_id = ? ORDER BY created_at', [$user['employee_id']]),

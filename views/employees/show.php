@@ -294,6 +294,7 @@ if ($tab === 'access') {
     </div>
   </div>
 
+  <?php if (\App\Controllers\FingerprintController::enabled()): ?>
   <div class="card">
     <div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprints')) ?></h2></div>
     <div class="card-body stack">
@@ -314,6 +315,7 @@ if ($tab === 'access') {
       <?php endif; ?>
     </div>
   </div>
+  <?php endif; ?>
 
   <div class="card">
     <div class="card-header"><h2><?= icon('user') ?> <?= e(__('Login account')) ?></h2></div>

@@ -1554,4 +1554,10 @@ return [
     'See leaves, permissions and missions' => 'مشاهدة الإجازات والأذونات والمأموريات',
     'everyone\'s leaves, permissions and missions and the leave balances, without deciding or adding them' => 'إجازات وأذونات ومأموريات كل الموظفين وأرصدة الإجازات، من غير ما يوافق أو يرفض أو يضيف',
     'sees attendance, leaves, permissions, missions, payroll and the complaints; HR decides' => 'بيشوف الحضور والإجازات والأذونات والمأموريات والرواتب والشكاوى؛ والقرار للموارد البشرية',
+    'Phone and laptop fingerprint is turned off. Attendance comes from the fingerprint terminals.' => 'بصمة الموبايل واللابتوب مقفولة. الحضور بيتسحب من جهاز البصمة.',
+    'Also punch with the fingerprint of a phone or laptop' => 'البصم كمان ببصمة الموبايل أو اللابتوب',
+    'Off: attendance comes from the fingerprint terminals only. On: employees can also punch with their phone or laptop fingerprint, and a tablet or laptop at the entrance can be a kiosk.' => 'لو مقفولة: الحضور بيتسحب من جهاز البصمة بس. لو مفتوحة: الموظفين يقدروا كمان يبصموا ببصمة الموبايل أو اللابتوب، وتابلت أو لابتوب على الباب يبقى كشك بصمة.',
+    'Only the admin turns this on or off.' => 'الأدمن بس هو اللي يفتحها أو يقفلها.',
+    'Punch in and out at the fingerprint terminal. Your punches show here.' => 'بصمة الحضور والانصراف بتبقى على جهاز البصمة، وبصماتك بتظهر هنا.',
+    'With a login the employee can see their attendance, request leave and see payslips.' => 'بالحساب ده الموظف يقدر يشوف حضوره ويطلب إجازة ويشوف قسائم راتبه.',
 ];

@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 26;
+    public const SCHEMA_VERSION = 27;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -314,6 +314,12 @@ final class Installer
         if ($version < 26) { // the CEO sees the leaves too: CEO logins whose pages were chosen get it added
             DB::run("UPDATE users SET permissions = NULL WHERE role = 'ceo' AND permissions = ''");
             DB::run("UPDATE users SET permissions = CONCAT(permissions, ',leaves_view') WHERE role = 'ceo' AND permissions IS NOT NULL AND FIND_IN_SET('leaves_view', permissions) = 0");
+        }
+
+        if ($version < 27) { // phone / laptop fingerprint is now an extra the admin turns on: it stays on only where it was used this past month
+            if (DB::val("SELECT 1 FROM attendance_logs WHERE source IN ('webauthn','kiosk') AND punch_time >= ? LIMIT 1", [date('Y-m-d H:i:s', strtotime('-30 days'))])) {
+                Settings::set('browser_fingerprint', '1');
+            }
         }
 
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

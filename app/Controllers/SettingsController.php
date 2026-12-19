@@ -25,6 +25,8 @@ final class SettingsController
             'ceo' => ($ceo = \App\Services\Workflow::ceo()) ? DB::one('SELECT id, code, first_name, last_name FROM employees WHERE id = ?', [$ceo]) : null,
             'kioskUrl' => App::origin() . url('/kiosk', ['key' => Settings::get('kiosk_key')]),
             'secure' => App::isHttps() || App::rpId() === 'localhost',
+            'browserPunch' => FingerprintController::enabled(),
+            'isAdmin' => Auth::isAdmin(),
         ]);
     }
 
@@ -54,6 +56,9 @@ final class SettingsController
         foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state', 'device_auto_pull',
                   'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
+        }
+        if (Auth::isAdmin()) { // phone / laptop fingerprint is the admin's to turn on
+            Settings::set('browser_fingerprint', input('browser_fingerprint') ? '1' : '0');
         }
         Settings::set('webauthn_attachment', input('webauthn_attachment') === 'any' ? 'any' : 'platform');
         $shift = input_int('default_shift_id');
