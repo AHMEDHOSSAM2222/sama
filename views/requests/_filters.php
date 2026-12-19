@@ -8,5 +8,5 @@
   <input type="month" name="month" value="<?= e($filters['month']) ?>" data-autosubmit>
   <span class="spacer"></span>
   <a class="btn" href="<?= e(url($base, $filters + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
-  <button type="button" class="btn btn-primary" data-open="<?= e($dialog) ?>"><?= icon('plus') ?> <?= e($newLabel) ?></button>
+  <?php if (App\Core\Auth::can('requests')): ?><button type="button" class="btn btn-primary" data-open="<?= e($dialog) ?>"><?= icon('plus') ?> <?= e($newLabel) ?></button><?php endif; ?>
 </form>

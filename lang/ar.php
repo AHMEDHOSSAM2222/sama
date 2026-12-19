@@ -1551,4 +1551,7 @@ return [
     'See leaves' => 'مشاهدة الإجازات',
     'everyone\'s leave requests and leave balances, without deciding or adding them' => 'طلبات الإجازات وأرصدتها لكل الموظفين، من غير ما يوافق أو يرفض أو يضيف',
     'sees attendance, leaves, payroll, core staff\'s requests and the complaints; HR decides' => 'بيشوف الحضور والإجازات والرواتب وطلبات موظفين الأقسام الأساسية والشكاوى؛ والقرار للموارد البشرية',
+    'See leaves, permissions and missions' => 'مشاهدة الإجازات والأذونات والمأموريات',
+    'everyone\'s leaves, permissions and missions and the leave balances, without deciding or adding them' => 'إجازات وأذونات ومأموريات كل الموظفين وأرصدة الإجازات، من غير ما يوافق أو يرفض أو يضيف',
+    'sees attendance, leaves, permissions, missions, payroll and the complaints; HR decides' => 'بيشوف الحضور والإجازات والأذونات والمأموريات والرواتب والشكاوى؛ والقرار للموارد البشرية',
 ];

@@ -7,7 +7,7 @@
     <tbody>
     <?php foreach ($rows as $r): ?>
       <tr>
-        <td><a href="<?= e(url('/employees/' . $r['employee_id'], ['tab' => 'missions'])) ?>"><?= e(full_name($r)) ?></a><br><small class="muted"><?= e($r['code']) ?><?= $r['department'] ? ' · ' . e($r['department']) : '' ?></small></td>
+        <td><a href="<?= e(employee_url($r['employee_id'], 'missions')) ?>"><?= e(full_name($r)) ?></a><br><small class="muted"><?= e($r['code']) ?><?= $r['department'] ? ' · ' . e($r['department']) : '' ?></small></td>
         <td><b><?= e($r['destination']) ?></b><?= leave_attachment($r, 'mission') ?></td>
         <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(fmt_date($r['end_date'])) : '' ?></td>
         <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
@@ -20,6 +20,7 @@
   <?= $pager ? pager($pager) : '' ?>
   <?php endif; ?>
 </div>
+<?php if (App\Core\Auth::can('requests')): ?>
 <dialog id="mission-dialog">
   <form method="post" action="<?= e(url('/missions')) ?>" enctype="multipart/form-data">
     <?= csrf_field() ?>
@@ -28,3 +29,4 @@
     <div class="card-footer form-actions" style="margin:0"><button type="button" class="btn btn-ghost" data-close><?= e(__('Cancel')) ?></button><button class="btn btn-primary"><?= e(__('Save')) ?></button></div>
   </form>
 </dialog>
+<?php endif; ?>

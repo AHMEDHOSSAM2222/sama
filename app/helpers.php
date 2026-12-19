@@ -772,16 +772,16 @@ function role_label(string $role, bool $long = false): string
         $long && $role === 'admin' => $label . ' — ' . __('everything, and gives users their permissions'),
         $long && $role === 'hr' => $label . ' — ' . __('HR pages'),
         $long && $role === 'finance' => $label . ' — ' . __('reviews and approves payroll'),
-        $long && $role === 'ceo' => $label . ' — ' . __('sees attendance, leaves, payroll, core staff\'s requests and the complaints; HR decides'),
+        $long && $role === 'ceo' => $label . ' — ' . __('sees attendance, leaves, permissions, missions, payroll and the complaints; HR decides'),
         $long && $role === 'employee' => $label . ' — ' . __('self-service only'),
         default => $label,
     };
 }
 
-/** Link to an employee: their page for those with the Employees page, else their attendance (e.g. the CEO). */
-function employee_url(int|string $id): string
+/** Link to an employee: their page (on a tab) for those with the Employees page, else their attendance (e.g. the CEO). */
+function employee_url(int|string $id, ?string $tab = null): string
 {
-    return url(\App\Core\Auth::can('employees') ? '/employees/' . $id : '/attendance/employee/' . $id);
+    return \App\Core\Auth::can('employees') ? url('/employees/' . $id, $tab ? ['tab' => $tab] : []) : url('/attendance/employee/' . $id);
 }
 
 /** Name of a page permission (see Auth::PERMISSIONS). */

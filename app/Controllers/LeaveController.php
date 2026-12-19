@@ -12,7 +12,7 @@ final class LeaveController
 {
     public function index(): void
     {
-        Auth::requirePermission(...Auth::SEE_LEAVES);
+        Auth::requirePermission(...Auth::SEE_REQUESTS);
         $status = (string) input('status', 'pending');
         $where = '1=1';
         $params = [];
@@ -103,7 +103,7 @@ final class LeaveController
 
     public function balances(): void
     {
-        Auth::requirePermission(...Auth::SEE_LEAVES);
+        Auth::requirePermission(...Auth::SEE_REQUESTS);
         $year = (int) (input_int('year') ?? date('Y'));
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         [$employees, $pager] = paginate(DB::all("SELECT id, code, first_name, last_name, hire_date FROM employees WHERE status = 'active' ORDER BY first_name, last_name"));

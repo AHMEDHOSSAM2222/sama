@@ -60,10 +60,10 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>
       <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
       <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>
-      <?php if ($can(...Auth::SEE_LEAVES) || $handlesComplaints): ?>
+      <?php if ($can(...Auth::SEE_REQUESTS) || $handlesComplaints): ?>
         <div class="nav-section"><?= e(__('Requests')) ?></div>
-        <?php if ($can(...Auth::SEE_LEAVES)): ?><?= $nav('/leaves', 'Leaves', 'leave') ?><?php endif; ?>
-        <?php if ($can('requests')): ?>
+        <?php if ($can(...Auth::SEE_REQUESTS)): ?>
+          <?= $nav('/leaves', 'Leaves', 'leave') ?>
           <?= $nav('/permissions', 'Permissions', 'clock') ?>
           <?= $nav('/missions', 'Missions', 'globe') ?>
         <?php endif; ?>

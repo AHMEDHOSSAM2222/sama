@@ -14,7 +14,7 @@ final class RequestController
 {
     public function permissions(): void
     {
-        Auth::requirePermission('requests');
+        Auth::requirePermission(...Auth::SEE_REQUESTS);
         [$status, $month, $where, $params] = $this->filters('r.permission_date');
         $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM permission_requests r WHERE $where", $params));
         $rows = DB::all(
@@ -55,7 +55,7 @@ final class RequestController
 
     public function missions(): void
     {
-        Auth::requirePermission('requests');
+        Auth::requirePermission(...Auth::SEE_REQUESTS);
         [$status, $month, $where, $params] = $this->filters('r.start_date');
         $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM missions r WHERE $where", $params));
         $rows = DB::all(

@@ -17,7 +17,7 @@ final class Auth
         'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches'],
         'attendance_view' => ['See attendance', 'dashboard, daily and monthly reports and the punch log, without changing anything'],
         'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
-        'leaves_view'     => ['See leaves', 'everyone\'s leave requests and leave balances, without deciding or adding them'],
+        'leaves_view'     => ['See leaves, permissions and missions', 'everyone\'s leaves, permissions and missions and the leave balances, without deciding or adding them'],
         'complaints'      => ['Complaints and private requests', 'read and answer employees\' complaints and private requests (the CEO reads them too)'],
         'payroll'         => ['Payroll', 'prepare the monthly payroll and send it to Finance'],
         'payroll_approve' => ['Approve payroll', 'Finance: approve the payroll or return it to HR'],
@@ -29,10 +29,10 @@ final class Auth
         'settings'        => ['Settings', 'company settings, payroll rules, approval chain, kiosk'],
     ];
 
-    /** Any of these opens the attendance reports / the payroll / the leaves; only 'attendance', 'payroll', 'payroll_approve' and 'requests' change them. */
+    /** Any of these opens the attendance reports / the payroll / the leaves, permissions and missions; only 'attendance', 'payroll', 'payroll_approve' and 'requests' change them. */
     public const SEE_ATTENDANCE = ['attendance', 'attendance_view'];
     public const SEE_PAYROLL = ['payroll', 'payroll_approve', 'payroll_view'];
-    public const SEE_LEAVES = ['requests', 'leaves_view'];
+    public const SEE_REQUESTS = ['requests', 'leaves_view']; // leaves_view: the leaves, permissions and missions pages
 
     /** What each role gets until the admin chooses this user's pages. */
     public const ROLE_DEFAULTS = [
