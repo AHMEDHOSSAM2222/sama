@@ -10,3 +10,4 @@
 /scripts/fake-zk*.json
 /scripts/zk-bridge-*.json
 /storage/messages/
+/zk-test-result.txt

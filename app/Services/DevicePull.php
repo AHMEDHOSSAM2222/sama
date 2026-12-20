@@ -174,6 +174,9 @@ final class DevicePull
                 })());
                 $cursor = [$next, $mark];
                 DB::update('devices', ['att_next' => $next, 'att_mark' => $mark], 'id = ?', [$id]);
+                if (PHP_SAPI !== 'cli') {
+                    @set_time_limit(300);   // each block saved gives it more time (on Windows the limit counts the waiting too)
+                }
             };
             for ($try = 1; ; $try++) {
                 $before = $cursor[0];

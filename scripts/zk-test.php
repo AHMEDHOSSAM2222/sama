@@ -6,7 +6,9 @@ declare(strict_types=1);
  * Needs only PHP. Run it on the machine the HR system runs on:
  *
  *   php scripts/zk-test.php --ip=10.10.10.29 [--port=4370] [--key=0] [--timeout=5] [--transport=tcp|udp] [--verbose]
- *   Windows (XAMPP): C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\zk-test.php --ip=10.10.10.29 --key=0
+ *   Windows (XAMPP): double-click scripts\zk-test.bat, or
+ *                    C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\zk-test.php --ip=10.10.10.29 --key=0
+ * --save=FILE also writes everything it prints to FILE (added to the end).
  *
  * It tries TCP and then UDP (or only --transport) and, when a connection works, reads the terminal's details, its
  * users and all its punches. Nothing is changed on the terminal. It prints each step and, when something fails, the
@@ -25,9 +27,15 @@ foreach ([__DIR__ . '/ZkClient.php', dirname(__DIR__) . '/app/Services/ZkClient.
 
 use App\Services\ZkClient;
 
-$o = getopt('', ['ip:', 'port::', 'key::', 'timeout::', 'transport::', 'verbose']);
+$o = getopt('', ['ip:', 'port::', 'key::', 'timeout::', 'transport::', 'verbose', 'save::']);
 if (empty($o['ip'])) {
-    exit("Usage: php zk-test.php --ip=TERMINAL_IP [--port=4370] [--key=0] [--transport=tcp|udp] [--verbose]\n");
+    exit("Usage: php zk-test.php --ip=TERMINAL_IP [--port=4370] [--key=0] [--transport=tcp|udp] [--verbose] [--save=FILE]\n");
+}
+if (!empty($o['save']) && ($copy = @fopen((string) $o['save'], 'ab'))) {
+    ob_start(static function (string $out) use ($copy): string {
+        fwrite($copy, $out);
+        return $out;
+    }, 1);   // every line goes to the screen and the file as it is printed
 }
 $port = (int) ($o['port'] ?? 4370);
 $key = (int) ($o['key'] ?? 0);

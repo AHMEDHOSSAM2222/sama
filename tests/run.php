@@ -1668,6 +1668,13 @@ test('scripts/pull-devices.php downloads from every IP terminal', function () us
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=2 --transport=tcp --verbose 2>&1", $out, $rc);
     $text = implode("\n", $out);
     assert_true($rc === 0 && str_contains($text, 'TCP WORKS') && str_contains($text, '> cmd 1000') && !str_contains($text, 'UDP WORKS'), $text);
+    // --save (what zk-test.bat uses on Windows): the same lines go to the file
+    $file = tempnam(sys_get_temp_dir(), 'zk');
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=2 --transport=udp --save=" . escapeshellarg($file) . ' 2>&1', $out, $rc);
+    $saved = (string) file_get_contents($file);
+    unlink($file);
+    assert_true($rc === 0 && str_contains($saved, 'UDP WORKS') && trim($saved) === trim(implode("\n", $out)), $saved);
 });
 
 test('web: add a terminal by IP address, test the connection and download from the page', function () use ($base, $fake) {
