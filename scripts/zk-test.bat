@@ -21,6 +21,9 @@ if "%KEY%"=="" set /p "KEY=Comm Key (press Enter for 0): "
 if "%KEY%"=="" set "KEY=0"
 set "OUT=%APP%\zk-test-result.txt"
 if exist "%OUT%" del "%OUT%"
+> "%OUT%" echo Sama HR terminal check  %DATE% %TIME%
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { $t=Get-ScheduledTask -TaskName 'Sama HR - terminals' -ErrorAction Stop; 'Download task (talks to the terminal too): '+$t.State } catch { 'Download task: not installed' }" >> "%OUT%" 2>nul
+>> "%OUT%" echo.
 echo.
 echo Checking %IP% ... with many punches this takes a few minutes. Leave this window open.
 echo.
