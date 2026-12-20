@@ -81,6 +81,7 @@ $badge = static function (array $r) use ($stateLabel): string {
             <input type="text" name="pin[<?= e($pin) ?>]" value="<?= e($code) ?>" list="emp-codes" data-emp-pick data-was="<?= e($code) ?>" autocomplete="off"
                    placeholder="<?= e(__('Code or name')) ?>" aria-label="<?= e(__('Employee for number :pin', [':pin' => $pin])) ?>"<?= $r['linkable'] ? '' : ' disabled title="' . e(__('Numbers may contain only letters and digits.')) . '"' ?>>
             <small class="muted" data-emp-name><?= $cur ? e($who($cur)) : '' ?></small>
+            <?php if (!empty($r['by_code'])): ?><small class="muted"><?= e(__('Matched by employee code')) ?></small><?php endif; ?>
             <?php if ($r['mismatch']): ?><small class="error-text"><?= e(__('The name on the terminal is different.')) ?></small><?php endif; ?>
             <?php if ($r['suggest']): $s = $r['suggest']; ?>
               <button type="button" class="btn btn-sm suggest-btn" data-use="<?= e((string) $s['code']) ?>">

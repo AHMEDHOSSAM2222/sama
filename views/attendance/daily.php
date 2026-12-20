@@ -18,6 +18,23 @@ $total = array_sum($counts);
   <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
+<?php if ($liveDevices): push_script('js/live-attendance.js'); ?>
+<div class="toolbar" data-live-attendance data-error="<?= e(__('Download failed. Check the terminal page.')) ?>" data-loading="<?= e(__('Reading punches…')) ?>">
+  <?= csrf_field() ?>
+  <label><?= e(__('Live attendance')) ?>
+    <select data-live-device>
+      <option value=""><?= e(__('Off')) ?></option>
+      <?php foreach ($liveDevices as $terminal): ?>
+      <option value="<?= e(url('/devices/' . $terminal['id'] . '/live')) ?>"><?= e($terminal['name']) ?></option>
+      <?php endforeach; ?>
+    </select>
+  </label>
+  <small class="muted"><?= e(__('Every 10 seconds while visible. First punch in, last punch out.')) ?></small>
+  <span role="status" data-live-status></span>
+  <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><?= e(__('Link terminal numbers')) ?></a>
+</div>
+<?php endif; ?>
+<div data-daily-results>
 <div class="chips" style="margin-bottom:14px">
   <?php foreach ($chips as $key => $label): $n = $key === '' ? $total : ($counts[$key] ?? 0); if ($key !== '' && !$n) continue; ?>
     <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'company_id' => $filters['company_id'], 'team_id' => $filters['team_id'], 'branch_id' => $filters['branch_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>
@@ -53,4 +70,5 @@ $total = array_sum($counts);
   <?php endif; ?>
 </div>
 
+</div>
 <?php if (App\Core\Auth::can('attendance')): ?><?= render('attendance/_punch_dialog', ['employees' => $employees, 'date' => $date]) ?><?php endif; ?>

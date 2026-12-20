@@ -57,6 +57,19 @@ final class PinLink
             $rows[$p['pin']]['last'] = max((string) $rows[$p['pin']]['last'], (string) $p['last']);
         }
 
+        // Recognize actual code-based matches without changing the employee's Device PIN.
+        $codeMatches = [];
+        foreach (DB::all("SELECT DISTINCT a.device_pin, a.employee_id, d.name
+                            FROM attendance_logs a JOIN devices d ON d.id = a.device_id
+                           WHERE d.attendance_only = 1 AND a.source = 'device' AND a.punch_time >= ?
+                             AND a.employee_id IS NOT NULL AND a.device_pin IS NOT NULL", [$since]) as $match) {
+            $pin = $match['device_pin'];
+            if (isset($rows[$pin])) {
+                $rows[$pin]['devices'][] = $match['name'];
+                $codeMatches[$pin][$match['employee_id']] = true;
+            }
+        }
+
         $employees = DB::all(
             'SELECT e.id, e.code, e.first_name, e.last_name, e.status, e.hire_date, e.device_pin, t.name AS team, c.name AS company
                FROM employees e LEFT JOIN teams t ON t.id = e.team_id LEFT JOIN companies c ON c.id = e.company_id
@@ -70,6 +83,14 @@ final class PinLink
             }
             foreach (array_unique($employees[$i]['tokens']) as $t) {
                 $byToken[$t][] = $i;
+            }
+        }
+        foreach ($employees as $i => $e) {
+            $pin = $e['code'];
+            if ($e['status'] === 'active' && isset($codeMatches[$pin][$e['id']]) && count($codeMatches[$pin]) === 1
+                && !$rows[$pin]['unknown'] && !isset($byPin[$pin])) {
+                $byPin[$pin] = $i;
+                $rows[$pin]['by_code'] = true;
             }
         }
         $listed = (bool) array_filter($rows, static fn ($r) => $r['on_device']);
@@ -135,6 +156,7 @@ final class PinLink
 
         $onDevice = array_filter($rows, static fn ($r) => $r['on_device']);
         $missing = $onDevice ? array_values(array_filter($employees, static fn ($e) => $e['status'] === 'active'
+            && empty($rows[$e['code']]['by_code'])
             && ($e['device_pin'] === null || $e['device_pin'] === '' || !isset($onDevice[$e['device_pin']])))) : [];
         return ['rows' => array_values($rows), 'employees' => $employees, 'missing' => $missing, 'read' => (bool) $onDevice];
     }

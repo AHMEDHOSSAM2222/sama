@@ -28,7 +28,7 @@ final class PayrollService
     public static function generate(string $period, ?int $userId): int
     {
         return DB::tx(static function () use ($period, $userId): int {
-            $run = DB::one('SELECT * FROM payroll_runs WHERE period = ?', [$period]);
+            $run = DB::one('SELECT * FROM payroll_runs WHERE period = ? FOR UPDATE', [$period]);
             if ($run && $run['status'] === 'finalized') {
                 throw new \DomainException(__('Payroll for :p is already finalized.', [':p' => $period]));
             }
@@ -42,6 +42,17 @@ final class PayrollService
     }
 
     public static function calculate(int $runId, string $period): void
+    {
+        DB::tx(static function () use ($runId, $period): void {
+            $status = DB::val('SELECT status FROM payroll_runs WHERE id = ? AND period = ? FOR UPDATE', [$runId, $period]);
+            if ($status !== 'draft') {
+                throw new \DomainException(__('Only a draft payroll can be changed.'));
+            }
+            self::calculateDraft($runId, $period);
+        });
+    }
+
+    private static function calculateDraft(int $runId, string $period): void
     {
         [$from, $to] = month_bounds($period);
         $data = AttendanceEngine::computeChunked($from, $to, ['include_inactive' => true]);

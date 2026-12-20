@@ -20,56 +20,60 @@ final class RequestService
      */
     public static function createPermission(int $employeeId, string $date, string $from, string $to, string $kind, ?string $reason, bool $approved = false, ?int $userId = null): int
     {
-        if (!valid_date($date)) {
-            throw new \DomainException(__('Please enter a valid date.'));
-        }
-        if (!self::validTime($from) || !self::validTime($to) || $to <= $from) {
-            throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
-        }
-        if (!isset(self::PERMISSION_KINDS[$kind])) {
-            $kind = 'during_day';
-        }
-        $minutes = intdiv(wall_ts("$date $to:00") - wall_ts("$date $from:00"), 60);
+        return DB::tx(static function () use ($employeeId, $date, $from, $to, $kind, $reason, $approved, $userId): int {
+            // Serialize validation and insertion for this employee, including workflow steps.
+            DB::one('SELECT id FROM employees WHERE id = ? FOR UPDATE', [$employeeId]);
+            if (!valid_date($date)) {
+                throw new \DomainException(__('Please enter a valid date.'));
+            }
+            if (!self::validTime($from) || !self::validTime($to) || $to <= $from) {
+                throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
+            }
+            if (!isset(self::PERMISSION_KINDS[$kind])) {
+                $kind = 'during_day';
+            }
+            $minutes = intdiv(wall_ts("$date $to:00") - wall_ts("$date $from:00"), 60);
 
-        $overlap = DB::val(
-            "SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND permission_date = ? AND status IN ('pending','approved')
-                AND from_time < ? AND to_time > ?",
-            [$employeeId, $date, "$to:00", "$from:00"]
-        );
-        if ($overlap) {
-            throw new \DomainException(__('This time overlaps another permission.'));
-        }
+            $overlap = DB::val(
+                "SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND permission_date = ? AND status IN ('pending','approved')
+                    AND from_time < ? AND to_time > ?",
+                [$employeeId, $date, "$to:00", "$from:00"]
+            );
+            if ($overlap) {
+                throw new \DomainException(__('This time overlaps another permission.'));
+            }
 
-        $month = substr($date, 0, 7);
-        $used = DB::one(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS minutes FROM permission_requests
-              WHERE employee_id = ? AND DATE_FORMAT(permission_date, '%Y-%m') = ? AND status IN ('pending','approved')",
-            [$employeeId, $month]
-        );
-        $maxCount = Settings::int('permission_max_per_month');
-        if ($maxCount > 0 && (int) $used['n'] + 1 > $maxCount) {
-            throw new \DomainException(__('Monthly limit reached: :n permissions per month.', [':n' => $maxCount]));
-        }
-        $maxMinutes = (int) round(Settings::float('permission_max_hours_month') * 60);
-        if ($maxMinutes > 0 && (int) $used['minutes'] + $minutes > $maxMinutes) {
-            throw new \DomainException(__('Monthly limit reached: :h hours of permissions per month (:left left).', [
-                ':h' => Settings::get('permission_max_hours_month'), ':left' => fmt_minutes(max(0, $maxMinutes - (int) $used['minutes'])) ?: '0:00',
-            ]));
-        }
+            $month = substr($date, 0, 7);
+            $used = DB::one(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(minutes), 0) AS minutes FROM permission_requests
+                  WHERE employee_id = ? AND DATE_FORMAT(permission_date, '%Y-%m') = ? AND status IN ('pending','approved')",
+                [$employeeId, $month]
+            );
+            $maxCount = Settings::int('permission_max_per_month');
+            if ($maxCount > 0 && (int) $used['n'] + 1 > $maxCount) {
+                throw new \DomainException(__('Monthly limit reached: :n permissions per month.', [':n' => $maxCount]));
+            }
+            $maxMinutes = (int) round(Settings::float('permission_max_hours_month') * 60);
+            if ($maxMinutes > 0 && (int) $used['minutes'] + $minutes > $maxMinutes) {
+                throw new \DomainException(__('Monthly limit reached: :h hours of permissions per month (:left left).', [
+                    ':h' => Settings::get('permission_max_hours_month'), ':left' => fmt_minutes(max(0, $maxMinutes - (int) $used['minutes'])) ?: '0:00',
+                ]));
+            }
 
-        $id = DB::insert('permission_requests', [
-            'employee_id' => $employeeId,
-            'permission_date' => $date,
-            'from_time' => "$from:00",
-            'to_time' => "$to:00",
-            'minutes' => $minutes,
-            'kind' => $kind,
-            'reason' => $reason !== null && $reason !== '' ? mb_substr($reason, 0, 500) : null,
-            'status' => $approved ? 'approved' : 'pending',
-            'created_by' => $userId,
-        ]);
-        $approved ? Workflow::approveDirectly('permission', $id, $employeeId, $userId) : Workflow::start('permission', $id, $employeeId);
-        return $id;
+            $id = DB::insert('permission_requests', [
+                'employee_id' => $employeeId,
+                'permission_date' => $date,
+                'from_time' => "$from:00",
+                'to_time' => "$to:00",
+                'minutes' => $minutes,
+                'kind' => $kind,
+                'reason' => $reason !== null && $reason !== '' ? mb_substr($reason, 0, 500) : null,
+                'status' => $approved ? 'approved' : 'pending',
+                'created_by' => $userId,
+            ]);
+            $approved ? Workflow::approveDirectly('permission', $id, $employeeId, $userId) : Workflow::start('permission', $id, $employeeId);
+            return $id;
+        });
     }
 
     /**
@@ -82,37 +86,39 @@ final class RequestService
     public static function createMission(int $employeeId, string $start, string $end, ?string $from, ?string $to, string $destination, ?string $purpose, bool $approved = false, ?int $userId = null,
         ?array $attachment = null, bool $requireAttachment = false): int
     {
-        if (!valid_date($start) || !valid_date($end) || $end < $start) {
-            throw new \DomainException(__('Please enter valid dates (end on or after start).'));
-        }
-        $from = $from ?: null;
-        $to = $to ?: null;
-        if ($from !== null || $to !== null) {
-            if (!self::validTime((string) $from) || !self::validTime((string) $to) || $to <= $from) {
-                throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
+        return DB::tx(static function () use ($employeeId, $start, $end, $from, $to, $destination, $purpose, $approved, $userId, $attachment, $requireAttachment): int {
+            // Serialize validation and insertion for this employee, including workflow steps.
+            DB::one('SELECT id FROM employees WHERE id = ? FOR UPDATE', [$employeeId]);
+            if (!valid_date($start) || !valid_date($end) || $end < $start) {
+                throw new \DomainException(__('Please enter valid dates (end on or after start).'));
             }
-            if ($start !== $end) {
-                throw new \DomainException(__('A mission with times must be on a single day. Leave the times empty for whole days.'));
+            $from = $from ?: null;
+            $to = $to ?: null;
+            if ($from !== null || $to !== null) {
+                if (!self::validTime((string) $from) || !self::validTime((string) $to) || $to <= $from) {
+                    throw new \DomainException(__('Enter a start and an end time; the end must be after the start.'));
+                }
+                if ($start !== $end) {
+                    throw new \DomainException(__('A mission with times must be on a single day. Leave the times empty for whole days.'));
+                }
             }
-        }
-        if (trim($destination) === '') {
-            throw new \DomainException(__('Please enter the destination.'));
-        }
-        if (count(date_range($start, $end)) > 60) {
-            throw new \DomainException(__('A mission can be at most 60 days.'));
-        }
-        $overlap = DB::val(
-            "SELECT COUNT(*) FROM missions WHERE employee_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?",
-            [$employeeId, $end, $start]
-        );
-        if ($overlap) {
-            throw new \DomainException(__('This period overlaps another mission.'));
-        }
-        $file = $attachment !== null ? LeaveService::checkAttachment($attachment['tmp']) : null;
-        if ($file === null && $requireAttachment && Settings::get('mission_requires_attachment') === '1') {
-            throw new \DomainException(__('A mission needs an attachment: a photo of the mission (JPG, PNG or PDF).'));
-        }
-        return DB::tx(static function () use ($employeeId, $start, $end, $from, $to, $destination, $purpose, $approved, $userId, $attachment, $file): int {
+            if (trim($destination) === '') {
+                throw new \DomainException(__('Please enter the destination.'));
+            }
+            if (count(date_range($start, $end)) > 60) {
+                throw new \DomainException(__('A mission can be at most 60 days.'));
+            }
+            $overlap = DB::val(
+                "SELECT COUNT(*) FROM missions WHERE employee_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?",
+                [$employeeId, $end, $start]
+            );
+            if ($overlap) {
+                throw new \DomainException(__('This period overlaps another mission.'));
+            }
+            $file = $attachment !== null ? LeaveService::checkAttachment($attachment['tmp']) : null;
+            if ($file === null && $requireAttachment && Settings::get('mission_requires_attachment') === '1') {
+                throw new \DomainException(__('A mission needs an attachment: a photo of the mission (JPG, PNG or PDF).'));
+            }
             $id = DB::insert('missions', [
                 'employee_id' => $employeeId,
                 'start_date' => $start,

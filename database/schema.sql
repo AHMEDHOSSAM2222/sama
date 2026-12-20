@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS devices (
   port          INT UNSIGNED NULL,
   comm_key      INT UNSIGNED NULL,
   transport     ENUM('auto','tcp','udp') NOT NULL DEFAULT 'auto',
+  attendance_only TINYINT(1) NOT NULL DEFAULT 0,
   last_pull_at  DATETIME NULL,
   last_error    VARCHAR(255) NULL,
   approved      TINYINT(1)   NOT NULL DEFAULT 0,
@@ -270,6 +271,7 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   start_date    DATE NOT NULL,
   end_date      DATE NOT NULL,
   days          DECIMAL(5,1) NOT NULL,
+  days_by_year  TEXT NULL, -- snapshot for requests spanning calendar years
   reason        VARCHAR(500) NULL,
   attachment    VARCHAR(80)  NULL,                  -- stored file name in storage/leave-attachments/{employee}
   attachment_name VARCHAR(255) NULL,

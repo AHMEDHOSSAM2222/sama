@@ -213,11 +213,17 @@ For terminals **without Cloud Server / ADMS**, for example older **TX628**, **K1
    The server connects right away, reads the list of people on the terminal and downloads the stored punches. **Test connection** shows the model, serial number, counts and the terminal's clock.
    * A terminal with **nobody on it** yet gets all active employees (Device PIN = user ID on the terminal).
    * A terminal that **already has people** (enrolled before the system) is left as it is: open **Link terminal numbers** and choose the employee of each number (see below). **Upload all employees** on the terminal's page uploads them anyway; a number that the terminal has under someone else's name is skipped, so nobody there is renamed.
-3. The download runs **every 5 minutes by itself while the system is in use** (after a page is sent, so nobody waits; Settings → *Download punches from IP terminals every 5 minutes…*). To download even when nobody has the system open, schedule it (the online installer already did this):
-   * Linux: `*/5 * * * * www-data php /var/www/sama/scripts/pull-devices.php`
-   * Windows (XAMPP): right-click `scripts\windows-tasks.bat` → **Run as administrator**, once. It adds two Windows scheduled tasks, every 5 minutes: the terminal download and the email queue. Or by hand: Task Scheduler → `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php`, every 5 minutes; or leave a window open with `C:\xampp\php\php.exe C:\xampp\htdocs\sama\scripts\pull-devices.php --loop=300`
-   The page **Fingerprint terminals** warns when a terminal has not been downloaded from for 20 minutes. Only one download runs at a time (a database lock shared by the web server and the script).
+3. **Run the 10-second worker at startup** on the computer that can reach the terminal and the HR database. Install it once after updating the code. A browser, Apache and a signed-in desktop are not needed for the worker. The computer must stay awake and the database must be running.
+   * **Windows 10/11 with XAMPP**. Right-click `scripts\windows-attendance.bat` and choose **Run as administrator**. This replaces the old five-minute **Sama HR - terminals** task, starts it now and triggers it at boot under Local Service. Give that account read access to the application and configuration. For local MySQL, verify that the correct MySQL/MariaDB instance runs as an automatic Windows service. The worker retries if the database starts late. To install the separate five-minute email task too, use `scripts\windows-tasks.bat` instead.
+   * **Ubuntu/Debian with systemd**. The server installer includes the service. For an existing install run `sudo bash scripts/install-attendance.sh` from the project. For the default folder check `systemctl status sama-terminals`. The script retires the old project cron entry. Remove any duplicate schedules you added manually.
+   * After future code updates restart the task/service to load the new PHP code. To stop Windows polling, end and disable **Sama HR - terminals** in Task Scheduler. On Linux use `sudo systemctl disable --now sama-terminals` for the default folder.
+   * **Verify**. On the terminal page check Background polling and Last successful download separately. The first shows a worker heartbeat within 35 seconds, even if a terminal is unreachable. The second confirms actual communication. Close the browser, make a test punch, and reopen the log. The interval targets ten seconds between starts. Long downloads and other terminals can delay the next pass. There is no overlapping second run.
+   * The web-triggered five-minute download remains a fallback when the worker is absent. The **Attendance only** checkbox keeps employee and clock changes off that terminal. With the worker active the live page reads the latest saved results.
 4. Enrol fingerprints on the terminal itself, with the employee's Device PIN as the user ID.
+
+**UDP timeout on port 4370**. A successful ping only confirms ICMP reachability. A silent UDP connection attempt now gets one TCP fallback on the same configured port. Prefer **Automatic (TCP, then UDP)** to try TCP first. If both fail, check the terminal port, network path and firewall from the computer running the worker and close competing ZKTeco polling software. Avoid exposing port 4370 to the public Internet.
+
+**Terminal in use** means a Sama HR worker holds the database lock for that terminal. A manual attempt waits up to two seconds for the lock. If the terminal is still in use, no second connection starts. Refresh the terminal page to check the last reply and the downloaded punch count. Once the operation finishes, retry the test or download. A requested date range for a re-download is not queued. The scheduled job skips busy terminals. If progress never changes, check for overlapping Task Scheduler, cron or loop jobs and review the running job's output. Keep one scheduled download per installation. Do not clear the terminal log to release a lock.
 
 If it says **wrong Comm Key**, the terminal answered (so the IP address and port are right) but it has a communication password: read it on the terminal (**Menu → Comm. → PC Connection → Comm Key**, on older models **Menu → Options → Comm Opt → COMM Key**), type the same number in **Comm Key** on the terminal's page, click **Save**, then **Test connection**. If it says the terminal **accepted the connection but did not answer**, another program is connected to it right now (ZKTeco software such as ZKTime / ZKBio Time / Attendance Management with real-time monitoring, or another attendance system): ZKTeco terminals talk to one program at a time. Close that program or turn off its automatic connection, then test again (the system retries once by itself and disconnects after each download, so it does not block other programs). If it says the terminal **did not answer**, check the IP address, that the terminal is on the network, and that the server can reach it (see below). To check the network from the server: Windows PowerShell `Test-NetConnection 10.10.10.29 -Port 4370`, Linux `nc -vz 10.10.10.29 4370`.
 If it says the terminal **stopped answering while reading punches** (or another step), connecting and the Comm Key worked and the download broke in the middle. The system already waits up to a minute while a terminal with many punches prepares them, and asks once more on a new connection before it gives up. Click **Download punches now** again (saved punches are kept, duplicates are ignored); if it keeps stopping, make sure no ZKTeco program on a PC is connected to the terminal at the same time, and set **Protocol** to the other option (TCP or UDP). Only one download talks to a terminal at a time: the button, the automatic download every 5 minutes and the scheduled task wait for each other (up to 90 seconds, then "a download from this terminal is still running"). A plain **no answer (timeout)** with Protocol set to UDP or TCP only usually means the terminal does not use that protocol: set it to **Automatic (TCP, then UDP)**.
@@ -253,6 +259,14 @@ php scripts/fake-zk-device.php --state=fake-zk.json --punch=1,2
 ```
 
 Add it by IP `127.0.0.1`. The second command stores punches for PINs 1 and 2; the next download picks them up. The JSON file is the terminal's memory (users, punches, Comm Key, record format).
+
+### Attendance only and live monitoring
+
+For employees enrolled on an IP terminal, tick **Attendance only** on its details page and save. Existing terminals keep their previous mode on upgrade. New IP terminals in the add dialog start with this box checked. The download reads punches without pushing users, executing queued commands, adjusting the clock or downloading fingerprint templates. Review pending commands before disabling this mode, since they can then run again.
+
+A linked Device PIN takes priority. Otherwise a new punch can match an active employee's exact code, including leading zeroes. Unknown IDs remain in the punch log for manual linking. Use consistent IDs across terminals. Check the terminal clock and time zone.
+
+With terminal and attendance permissions, open **Attendance → Daily** for today and select the terminal in **Live attendance**. The page checks again ten seconds after each refresh while visible. It shows attendance from all sources using the current filters. The selected terminal controls which one to poll. The first punch in the shift window is arrival, the last is departure. A single punch leaves checkout open until the window closes. A day with no punches follows the usual schedule, leave and absence rules. Use **Punch log** for individual events. For unattended polling run one scheduled worker as described above, or use `php scripts/pull-devices.php --loop=10` instead of the scheduled task.
 
 ## Linking terminal numbers to employees (ربط أرقام البصمة)
 
@@ -388,6 +402,23 @@ To use another logo, replace these files and keep the same names. The colours ar
 
 Copy the new files over the old ones (on a server set up with the installer: `cd /var/www/sama && sudo git pull`). The database is upgraded automatically on the next page load (new tables and columns are added, and existing data is kept).
 
+Schema version 30 saves the number of working days charged to each calendar year for new cross-year leave requests. Older cross-year requests use the available shift and holiday calendar. Review those balances if schedules have changed. A request still has one approval workflow.
+
+When importing attendance, a row with both Code and Device PIN must match the same employee. For paired Check in and Check out columns, a checkout earlier than the check-in belongs to the next day. Use separate timestamped rows for other cases.
+
+**Existing Linux installations** need a one-time update to the nightly cron job. Pulling the code alone leaves the old job in place. For the default site, install the backup script and verify one backup first. Substitute your actual site paths and database name for custom installations.
+
+```bash
+sudo install -m 700 -o root -g root /var/www/sama/scripts/backup.sh /usr/local/sbin/sama-backup
+sudo /usr/local/sbin/sama-backup /var/www/sama /var/backups/sama /etc/sama-backup.cnf sama_hr
+```
+
+After a successful backup, replace the old backup line in `/etc/cron.d/sama-backup` with the following line.
+
+```cron
+30 2 * * * root /usr/local/sbin/sama-backup /var/www/sama /var/backups/sama /etc/sama-backup.cnf sama_hr
+```
+
 ## Payroll formulas
 
 ```
@@ -459,10 +490,10 @@ lang/ar.php      Arabic translation
 public/          web root: index.php, assets, .htaccess
 database/        schema.sql, install.php, seed.php
 scripts/         install-server.sh (puts a copy online on Ubuntu/Debian), simulate-device.php (ZKTeco push simulator),
-                 pull-devices.php (reads IP terminals, run every 5 min), zk-bridge.php (branch PC bridge),
+                 pull-devices.php (reads IP terminals, --loop=10 for continuous polling), zk-bridge.php (branch PC bridge),
                  zk-test.php (connection diagnostic for an IP terminal),
                  fake-zk-device.php (fake IP terminal), send-emails.php (email queue worker),
-                 windows-tasks.bat (schedules the terminal download and the emails on Windows)
+                 windows-attendance.bat (attendance at boot), windows-tasks.bat (also schedules emails), install-attendance.sh (systemd)
 storage/         uploaded employee documents and leave attachments (not web-accessible)
 tests/           run.php (test suite)
 ```

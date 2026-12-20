@@ -17,10 +17,16 @@ final class DevicePull
     /** Minutes between automatic downloads from IP terminals. */
     public const EVERY = 5;
 
+    public static function workerActive(): bool
+    {
+        $age = time() - Settings::int('terminal_worker_seen');
+        return $age >= 0 && $age < 35;
+    }
+
     /** True when the automatic download is due (checked on every page load, so it only reads a setting). */
     public static function isDue(?int $now = null): bool
     {
-        return Settings::bool('device_auto_pull') && (int) Settings::get('device_pull_next', '0') <= ($now ?? time());
+        return !self::workerActive() && Settings::bool('device_auto_pull') && (int) Settings::get('device_pull_next', '0') <= ($now ?? time());
     }
 
     /**
@@ -40,6 +46,9 @@ final class DevicePull
             $before = date('Y-m-d H:i:s', $now - self::EVERY * 60 - 60);
             foreach (DB::all("SELECT * FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL
                                AND (last_pull_at IS NULL OR last_pull_at < ?) ORDER BY id", [$before]) as $d) {
+                if (self::inProgress($d)) {
+                    continue;
+                }
                 if (PHP_SAPI !== 'cli') {
                     @set_time_limit(300);   // per terminal: one with many punches can take a few minutes
                 }
@@ -75,7 +84,13 @@ final class DevicePull
     public static float $dataTimeout = 60.0;
 
     /** Seconds to wait for another download from the same terminal to finish (terminals talk to one program at a time). */
-    public static int $busyWait = 90;
+    public static int $busyWait = 2;
+
+    public static function inProgress(array $device): bool
+    {
+        return ($device['mode'] ?? '') === 'pull'
+            && DB::val('SELECT IS_USED_LOCK(?)', [self::deviceLock($device)]) !== null;
+    }
 
     public static function client(array $device, float $timeout = 5.0): ZkClient
     {
@@ -95,11 +110,18 @@ final class DevicePull
         $zk = self::connect($device);
         try {
             $info = $zk->info() + ['transport' => $zk->transport()];
+            self::saved($device, $info, null);
+            return $info;
+        } catch (\RuntimeException $e) {
+            if ($e instanceof \PDOException) {
+                throw $e;
+            }
+            $error = 'connected, but the terminal stopped answering while reading its details: ' . $e->getMessage();
+            self::saved($device, null, $error);
+            throw new \RuntimeException($error, (int) $e->getCode(), $e);
         } finally {
             self::close($zk, $device);
         }
-        self::saved($device, $info, null);
-        return $info;
     }
 
     /**
@@ -108,23 +130,29 @@ final class DevicePull
      * @return array{read:int, new:int, records:int, done:int, failed:int, clock:?string}
      *         read = punches downloaded this time (the ones after those read before), records = punches on the terminal
      */
-    public static function run(array $device, ?string $from = null): array
+    public static function run(array $device, ?string $from = null, bool $forceReadOnly = false): array
     {
         $zk = self::connect($device);
         $id = (int) $device['id'];
         $result = ['read' => 0, 'new' => 0, 'records' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
         $step = 'reading its details';
         try {
+            // Refresh after taking the terminal lock: a scheduled worker may have an old snapshot.
+            $current = DB::one('SELECT attendance_only, att_next, att_mark FROM devices WHERE id = ?', [$id]);
+            $readOnly = $forceReadOnly || !empty($current['attendance_only']);
+            if ($readOnly) {
+                $device = $current + $device;
+            }
             $info = $zk->info() + ['transport' => $zk->transport()];
             DB::update('devices', ['log_count' => $info['records']], 'id = ?', [$id]);   // shown with how many were downloaded so far
             $step = 'setting its clock';
-            if (Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
+            if (!$readOnly && Settings::bool('device_sync_clock') && $info['time'] && abs(strtotime($info['time']) - time()) > 60 && $zk->setTime(now())) {
                 $result['clock'] = $info['time'];
             }
 
             // First contact with a terminal just added: the employees are uploaded only if nobody is on it yet.
             // A terminal that already has people keeps them as they are, so their numbers can be linked first.
-            if (empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
+            if (!$readOnly && empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
                 $step = 'reading the people on it';
                 try {
                     $people = count(array_filter($zk->users(true), static fn ($u) => (int) $u['privilege'] === 0));
@@ -143,7 +171,7 @@ final class DevicePull
             }
 
             $reboot = $commands = [];
-            foreach (DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
+            foreach ($readOnly ? [] : DB::all("SELECT id, command FROM device_commands WHERE device_id = ? AND status = 'pending' ORDER BY id LIMIT 1000", [$id]) as $c) {
                 $command = (string) $c['command'];
                 if (str_starts_with($command, 'DATA QUERY ATTLOG')) {   // "Re-download punches since …"
                     preg_match('/StartTime=(\d{4}-\d{2}-\d{2})/', $command, $m);
@@ -209,8 +237,8 @@ final class DevicePull
             $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
 
             // The list of people on the terminal (for linking its numbers to employees): when it may have changed.
-            if ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
-                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600) {
+            if (!$readOnly && ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
+                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600)) {
                 try {
                     self::storeUsers($id, $zk->users(true));
                 } catch (\RuntimeException $e) {
@@ -227,6 +255,7 @@ final class DevicePull
                 self::finish($cid, $zk->restart() ? 0 : -1);
                 $result['done']++;
             }
+            self::saved($device, $info, null);
         } catch (\Throwable $e) {
             if ($e instanceof \RuntimeException && !$e instanceof \PDOException) {
                 // Say which step stopped: connecting and the Comm Key worked.
@@ -237,7 +266,6 @@ final class DevicePull
         } finally {
             self::close($zk, $device);
         }
-        self::saved($device, $info, null);
         return $result;
     }
 
@@ -248,14 +276,14 @@ final class DevicePull
         try {
             $users = $zk->users(true);
             $info = $zk->info() + ['transport' => $zk->transport()];
+            self::storeUsers((int) $device['id'], $users);
+            self::saved($device, $info, null);
         } catch (\Throwable $e) {
             self::saved($device, null, $e->getMessage());
             throw $e;
         } finally {
             self::close($zk, $device);
         }
-        self::storeUsers((int) $device['id'], $users);
-        self::saved($device, $info, null);
         return count($users);
     }
 
@@ -302,7 +330,7 @@ final class DevicePull
             ]);
         }
         $where = [':ip' => $device['ip_address'], ':port' => (int) ($device['port'] ?: 4370), ':e' => $error];
-        $only = ($device['transport'] ?? 'auto') !== 'auto'
+        $only = ($device['transport'] ?? 'auto') !== 'auto' && !str_contains($error, ' / TCP:')
             ? ' ' . __('Protocol on this page is set to :p only: set it to "Automatic (TCP, then UDP)", save and try again.', [':p' => strtoupper((string) $device['transport'])])
             : '';
         if (str_contains($error, 'closed it without answering') || str_contains($error, 'connected, but the terminal did not answer')) {
@@ -327,15 +355,30 @@ final class DevicePull
             throw new \RuntimeException(__('This terminal has no IP address.'));
         }
         if (!DB::lock(self::deviceLock($device), self::$busyWait)) {
-            throw new \RuntimeException('another download from this terminal is still running');   // not saved as the terminal's error
+            throw new TerminalBusyException('another download from this terminal is still running');   // not saved as the terminal's error
         }
         try {
-            $zk = self::client($device)->connect();
+            try {
+                $zk = self::client($device)->connect();
+            } catch (\RuntimeException $udp) {
+                // Only retry a silent UDP handshake. Never retry authentication or replay commands.
+                if ($device['transport'] !== 'udp' || $udp->getMessage() !== 'UDP: no answer (timeout)') {
+                    throw $udp;
+                }
+                try {
+                    $zk = self::client(['transport' => 'tcp'] + $device)->connect();
+                } catch (\RuntimeException $tcp) {
+                    throw new \RuntimeException($udp->getMessage() . ' / ' . $tcp->getMessage(), 0, $tcp);
+                }
+            }
             DB::update('devices', ['last_contact_at' => now()], 'id = ?', [$device['id']]);   // it answers: address and Comm Key are right
             return $zk;
         } catch (\RuntimeException $e) {
-            DB::unlock(self::deviceLock($device));
-            self::saved($device, null, $e->getMessage());
+            try {
+                self::saved($device, null, $e->getMessage());
+            } finally {
+                DB::unlock(self::deviceLock($device));
+            }
             throw $e;
         }
     }
@@ -408,6 +451,9 @@ final class DevicePull
     private static function saved(array $device, ?array $info, ?string $error): void
     {
         $set = ['last_pull_at' => now(), 'last_error' => $error === null ? null : mb_substr($error, 0, 250)];
+        if ($error !== null && str_contains($error, 'wrong Comm Key')) {
+            $set['last_contact_at'] = now();
+        }
         if ($info !== null) {
             $set += [
                 'last_seen_at' => now(),
@@ -418,6 +464,9 @@ final class DevicePull
                 'fp_count' => $info['fingers'] ?? null,
                 'log_count' => $info['records'] ?? null,
             ];
+            if (!empty($info['partial']) && !$set['firmware']) {
+                unset($set['firmware']);
+            }
             // Terminals added by IP get a temporary serial number until the real one is read.
             $serial = (string) ($info['serial'] ?? '');
             if (str_starts_with((string) $device['serial_number'], 'IP-') && preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $serial)

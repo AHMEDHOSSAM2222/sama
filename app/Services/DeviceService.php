@@ -18,6 +18,9 @@ final class DeviceService
 
     public static function queue(int $deviceId, string $command): void
     {
+        if (DB::val('SELECT attendance_only FROM devices WHERE id = ?', [$deviceId])) {
+            return;
+        }
         DB::insert('device_commands', ['device_id' => $deviceId, 'command' => $command, 'created_at' => now()]);
     }
 
@@ -25,7 +28,7 @@ final class DeviceService
     public static function queueAll(string $command, ?int $exceptDeviceId = null): int
     {
         // Fingerprint templates can only be copied to push terminals.
-        $ids = DB::all('SELECT id FROM devices WHERE approved = 1' . (self::isTemplate($command) ? " AND mode = 'push'" : ''));
+        $ids = DB::all('SELECT id FROM devices WHERE approved = 1 AND attendance_only = 0' . (self::isTemplate($command) ? " AND mode = 'push'" : ''));
         $n = 0;
         foreach ($ids as $d) {
             if ((int) $d['id'] !== $exceptDeviceId) {
@@ -50,6 +53,13 @@ final class DeviceService
         $pins = [];
         foreach (DB::all("SELECT id, device_pin FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''") as $e) {
             $pins[$e['device_pin']] = (int) $e['id'];
+        }
+        // Existing terminal links take precedence. Match the exact HR code only on
+        // attendance-only terminals, never a partial name or a stripped numeric suffix.
+        if (DB::val('SELECT attendance_only FROM devices WHERE id = ?', [$deviceId])) {
+            foreach (DB::all("SELECT id, code FROM employees WHERE status = 'active'") as $e) {
+                $pins[$e['code']] ??= (int) $e['id'];
+            }
         }
         $usePunchState = Settings::bool('device_use_punch_state');
         $stmt = DB::pdo()->prepare(
@@ -186,6 +196,9 @@ final class DeviceService
     /** Queues every active employee (and stored fingerprints, for push terminals) to one terminal. Returns user count. */
     public static function syncAll(int $deviceId): int
     {
+        if (DB::val('SELECT attendance_only FROM devices WHERE id = ?', [$deviceId])) {
+            return 0;
+        }
         $push = DB::val('SELECT mode FROM devices WHERE id = ?', [$deviceId]) !== 'pull';
         $emps = DB::all("SELECT id, device_pin, first_name, last_name, card_number FROM employees WHERE status = 'active' AND device_pin IS NOT NULL AND device_pin <> ''");
         $tpls = [];
@@ -211,7 +224,10 @@ final class DeviceService
             return self::isOnline($device['last_seen_at'] ?? null, 'push') ? 'online' : 'offline';
         }
         if (!empty($device['last_error'])) {
-            return self::isOnline($device['last_contact_at'] ?? null, 'pull') ? 'failing' : 'offline';
+            if (!self::isOnline($device['last_contact_at'] ?? null, 'pull')) {
+                return 'offline';
+            }
+            return str_contains($device['last_error'], 'wrong Comm Key') ? 'auth_failed' : 'failing';
         }
         return self::isOnline($device['last_seen_at'] ?? null, 'pull') ? 'online' : 'offline';
     }
@@ -219,8 +235,10 @@ final class DeviceService
     /** The status badge of a terminal (see status()). */
     public static function badge(array $device): string
     {
-        [$class, $label] = match (self::status($device)) {
+        [$class, $label] = match (isset($device['id']) && DevicePull::inProgress($device) ? 'busy' : self::status($device)) {
+            'busy' => ['badge-pending', __('Terminal in use')],
             'online' => ['badge-online', __('Online')],
+            'auth_failed' => ['badge-late', __('Responding, Comm Key rejected')],
             'failing' => ['badge-late', __('Answers, download failing')],
             default => ['badge-offline', __('Offline')],
         };

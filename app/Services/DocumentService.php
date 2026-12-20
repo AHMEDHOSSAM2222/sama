@@ -91,14 +91,15 @@ final class DocumentService
 
     public static function delete(array $doc): void
     {
-        @unlink(self::path($doc));
-        DB::run('DELETE FROM employee_documents WHERE id = ?', [$doc['id']]);
+        if (DB::run('DELETE FROM employee_documents WHERE id = ?', [$doc['id']])->rowCount()) {
+            @unlink(self::path($doc));
+        }
     }
 
     public static function deleteAllFor(int $employeeId): void
     {
-        foreach (DB::all('SELECT * FROM employee_documents WHERE employee_id = ?', [$employeeId]) as $doc) {
-            @unlink(self::path($doc));
+        foreach (glob(self::dir() . '/' . $employeeId . '/*') ?: [] as $path) {
+            @unlink($path);
         }
         @rmdir(self::dir() . '/' . $employeeId);
     }

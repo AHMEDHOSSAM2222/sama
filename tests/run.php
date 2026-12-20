@@ -1438,6 +1438,50 @@ test('pull terminal: an employee who leaves is removed at the next download; old
     assert_eq(1, DevicePull::run($d)['new']);
 });
 
+test('IP terminal: silent UDP handshake falls back to TCP without changing the saved preference', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    fake_zk_state($fake, static fn ($s) => ['mute_once' => [ZkClient::CMD_CONNECT]] + $s);
+    $info = DevicePull::test(['transport' => 'udp'] + $d);
+    assert_eq('tcp', $info['transport']);
+    assert_eq('K14ALEX01', $info['serial']);
+    assert_eq($d['transport'], DB::val('SELECT transport FROM devices WHERE id = ?', [$d['id']]));
+    $error = 'UDP: no answer (timeout) / TCP: cannot reach the address';
+    assert_true(!str_contains(DevicePull::explain($error, ['transport' => 'udp'] + $d), 'UDP only'));
+});
+
+test('background worker suppresses web polling until its heartbeat expires', function () {
+    Settings::set('device_auto_pull', '1');
+    Settings::set('device_pull_next', '0');
+    try {
+        Settings::set('terminal_worker_seen', (string) time());
+        assert_true(DevicePull::workerActive() && !DevicePull::isDue());
+        Settings::set('terminal_worker_seen', (string) (time() - 40));
+        assert_true(!DevicePull::workerActive() && DevicePull::isDue());
+    } finally {
+        Settings::set('device_auto_pull', '0');
+        Settings::set('terminal_worker_seen', '0');
+    }
+});
+
+test('pull terminal: optional model timeout recovers, a failed details test saves its error', function () use ($fake) {
+    $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
+    $d['transport'] = 'tcp';
+    try {
+        fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_GET_VERSION]] + $s);
+        assert_true(DevicePull::test($d)['partial']);
+        DevicePull::run($d);
+        fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_GET_FREE_SIZES]] + $s);
+        assert_throws(fn () => DevicePull::test($d), RuntimeException::class, 'reading its details');
+        $row = DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']]);
+        assert_eq('failing', DeviceService::status($row));
+        assert_true(str_contains($row['last_error'], 'reading its details'));
+    } finally {
+        fake_zk_state($fake, static fn ($s) => ['mute' => []] + $s);
+    }
+    DevicePull::test($d);
+    assert_eq('online', DeviceService::status(DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']])));
+});
+
 test('pull terminal: a terminal that stalls while sending punches says which step stopped; nothing else is lost', function () use ($fake) {
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
     DB::update('devices', ['transport' => 'tcp', 'att_next' => null, 'att_mark' => null], 'id = ?', [$d['id']]);   // read everything again
@@ -1621,6 +1665,7 @@ test('pull terminal: one connection per terminal: a second download waits for th
     $other = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']), $c['user'], $c['pass']);
     $name = 'sama_pull_' . substr(md5((string) $c['name']), 0, 12) . '_' . $d['id'];
     assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn());   // another process is downloading from it
+    $previousWait = DevicePull::$busyWait;
     DevicePull::$busyWait = 1;
     $before = DB::val('SELECT last_error FROM devices WHERE id = ?', [$d['id']]);
     try {
@@ -1634,7 +1679,7 @@ test('pull terminal: one connection per terminal: a second download waits for th
         assert_eq(1, (int) $other->query("SELECT GET_LOCK('$name', 0)")->fetchColumn(), 'released after the download');
         $other->query("SELECT RELEASE_LOCK('$name')");
     } finally {
-        DevicePull::$busyWait = 90;
+        DevicePull::$busyWait = $previousWait;
     }
 });
 
@@ -1695,10 +1740,24 @@ test('web: add a terminal by IP address, test the connection and download from t
     assert_eq(302, $code);
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
     assert_true(str_contains($show, 'Connected over UDP') && str_contains($show, 'serial TX628ASY1'), 'test connection flash');
+    // Another worker owns the terminal. No duplicate download, false offline or fictitious queue.
+    $lock = 'sama_pull_' . substr(md5((string) App\Core\App::config('db')['name']), 0, 12) . '_' . $d['id'];
+    assert_true(DB::lock($lock));
+    try {
+        foreach (['test' => 'Test deferred', 'download' => 'No second download started'] as $action => $message) {
+            http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => $action]), 'application/x-www-form-urlencoded', [$hr]);
+            [, $page] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+            assert_true(str_contains($page, $message) && str_contains($page, 'Terminal in use'), $message);
+            assert_true(!str_contains($page, 'Queued changes will be sent'));
+        }
+    } finally {
+        DB::unlock($lock);
+    }
     // The terminal has a Comm Key: the page says so and what to do; typing it on the page fixes it.
     fake_zk_state($fake, static fn ($s) => ['comm_key' => 777] + $s);
     http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
+    assert_true(str_contains($show, 'Responding, Comm Key rejected'));
     assert_true(str_contains($show, 'has a Comm Key (communication password) and 0 is not it'), 'Comm Key advice');
     $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => '777', 'transport' => 'udp'];
     http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
@@ -1937,6 +1996,52 @@ test('automatic download: every 5 minutes while the system is in use, one at a t
         Settings::set('device_auto_pull', '0');
     }
 });
+test('attendance only: live read by exact code, missing punch, checkout, pending commands and duplicates', function () use ($zkDir, $base) {
+    $d = add_days(today(), -7);
+    $person = DB::insert('employees', ['code' => '846321', 'first_name' => 'Live', 'last_name' => 'Test', 'hire_date' => '2025-01-01']);
+    $terminal = start_fake_zk("$zkDir/live.json", ['serial' => 'LIVE628', 'users' => [], 'attendance' => [
+        ['pin' => '846321', 'time' => "$d 09:03:00", 'state' => 0, 'verify' => 1],
+        ['pin' => '989898', 'time' => "$d 09:04:00", 'state' => 0, 'verify' => 1],
+    ]]);
+    $id = DB::insert('devices', ['serial_number' => 'LIVE628', 'name' => 'Live TX628', 'mode' => 'pull', 'approved' => 1,
+        'ip_address' => '127.0.0.1', 'port' => $terminal['port'], 'transport' => 'tcp', 'attendance_only' => 1]);
+    try {
+        DB::insert('device_commands', ['device_id' => $id, 'command' => 'CLEAR LOG', 'created_at' => now()]);
+        $hr = web_login($base, 'zk.hr', 'zkhr1234');
+        [, $page] = http('GET', "$base/attendance", '', 'text/plain', [$hr]);
+        assert_true(str_contains($page, 'Live TX628') && str_contains($page, 'data-live-device'));
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        $post = static fn ($path, $args = []) => http('POST', "$base/devices/$id/$path", http_build_query(['_csrf' => $m[1]] + $args), 'application/x-www-form-urlencoded', [$hr]);
+        assert_eq(400, $post('command', ['action' => 'clear_log'])[0]);
+        assert_eq(200, $post('live')[0]);
+        $day = static fn () => AttendanceEngine::compute($d, $d, ['employee_id' => $person])[$person]['days'][$d];
+        assert_eq(["$d 09:03:00", null, true], [$day()['in'], $day()['out'], $day()['incomplete']]);
+        fake_zk_state($terminal, static function ($s) use ($d) {
+            $s['attendance'][] = ['pin' => '846321', 'time' => "$d 17:04:00", 'state' => 1, 'verify' => 1];
+            return $s;
+        });
+        DB::update('devices', ['last_pull_at' => null], 'id = ?', [$id]);
+        assert_eq(200, $post('live')[0]);
+        assert_eq("$d 17:04:00", $day()['out']);
+        $links = array_column(PinLink::build()['rows'], null, 'pin');
+        assert_eq('linked', $links['846321']['state']);
+        assert_true($links['846321']['by_code']);
+        $device = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+        assert_eq(0, DevicePull::run($device, $d)['new']);
+        assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM attendance_logs WHERE device_id = ? AND employee_id IS NULL", [$id]));
+        assert_eq('pending', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$id]));
+        assert_eq([], fake_zk_state($terminal)['users']);
+        assert_eq(3, count(fake_zk_state($terminal)['attendance']));
+        [, $page] = http('GET', "$base/devices/$id", '', 'text/plain', [$hr]);
+        assert_true(str_contains($page, '846321') && !str_contains($page, 'value="clear_log"'));
+    } finally {
+        stop_server($terminal);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        DB::run('DELETE FROM employees WHERE id = ?', [$person]);
+    }
+});
+
 stop_server($fake);
 array_map('unlink', glob("$zkDir/*") ?: []);
 @rmdir($zkDir);
@@ -4070,4 +4175,49 @@ test('web: phone and laptop fingerprint is an extra that only the admin turns on
 });
 
 stop_server($server);
+$reviewShift = DB::insert('shifts', ['name' => 'Regression', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
+$reviewEmp = DB::insert('employees', ['code' => 'REG101', 'first_name' => 'Regression', 'last_name' => 'One', 'hire_date' => '2024-01-01', 'shift_id' => $reviewShift, 'device_pin' => '891723']);
+
+test('attendance imports reject conflicting IDs and roll an overnight checkout into tomorrow', function () use ($reviewEmp) {
+    $result = Importer::attendance([
+        ['Code', 'Device PIN', 'Date', 'Check in', 'Check out'],
+        ['REG101', '891723', '2025-03-03', '22:00', '06:00'],
+        ['T1', '891723', '2025-03-04', '09:00', '17:00'],
+    ], null);
+    assert_eq([2, 1, 1], [$result['created'], $result['skipped'], count($result['errors'])]);
+    assert_eq('2025-03-04 06:00:00', DB::val('SELECT MAX(punch_time) FROM attendance_logs WHERE employee_id = ?', [$reviewEmp]));
+});
+
+test('an overlapping mission and permission excuse the same minutes only once', function () use ($reviewEmp) {
+    $d = '2025-03-05';
+    foreach (['10:00:00', '17:00:00'] as $time) {
+        DB::insert('attendance_logs', ['employee_id' => $reviewEmp, 'punch_time' => "$d $time", 'source' => 'manual']);
+    }
+    RequestService::createPermission($reviewEmp, $d, '09:15', '09:30', 'late_arrival', null, true);
+    RequestService::createMission($reviewEmp, $d, $d, '09:00', '09:30', 'Office', null, true);
+    assert_eq(30, AttendanceEngine::compute($d, $d)[$reviewEmp]['days'][$d]['late']);
+});
+
+test('one leave request reserves working days in both years and checks the second balance', function () use ($reviewEmp) {
+    $type = DB::insert('leave_types', ['name' => 'Year boundary', 'days_per_year' => 1, 'waiting_months' => 0]);
+    $id = LeaveService::create($reviewEmp, $type, '2025-12-31', '2026-01-01', null);
+    foreach ([2025, 2026] as $year) {
+        $rows = array_filter(LeaveService::balances($reviewEmp, $year), static fn ($b) => (int) $b['type']['id'] === $type);
+        assert_eq(1.0, reset($rows)['pending']);
+    }
+    assert_throws(fn () => LeaveService::create($reviewEmp, $type, '2026-01-05', '2026-01-05', null), DomainException::class);
+    DB::update('leave_requests', ['days_by_year' => null], 'id = ?', [$id]);
+    $rows = array_filter(LeaveService::balances($reviewEmp, 2026), static fn ($b) => (int) $b['type']['id'] === $type);
+    assert_eq(1.0, reset($rows)['pending']);
+});
+
+test('recalculation refuses a submitted or finalized payroll even after a stale draft check', function () {
+    $id = DB::insert('payroll_runs', ['period' => '2042-03', 'status' => 'submitted']);
+    foreach (['submitted', 'finalized'] as $status) {
+        DB::update('payroll_runs', ['status' => $status], 'id = ?', [$id]);
+        assert_throws(fn () => PayrollService::calculate($id, '2042-03'), DomainException::class);
+        assert_throws(fn () => PayrollService::generate('2042-03', null), DomainException::class);
+    }
+});
+
 finish();

@@ -27,6 +27,15 @@ final class LeaveService
         return $days;
     }
 
+    private static function annualDays(int $employeeId, string $start, string $end): array
+    {
+        $parts = [];
+        for ($year = (int) substr($start, 0, 4); $year <= (int) substr($end, 0, 4); $year++) {
+            $parts[$year] = self::workingDays($employeeId, max($start, "$year-01-01"), min($end, "$year-12-31"));
+        }
+        return $parts;
+    }
+
     /** First day the employee may use a leave type (hire date + waiting months), or null when there is no wait. */
     public static function availableFrom(?string $hireDate, int $waitingMonths): ?string
     {
@@ -88,13 +97,22 @@ final class LeaveService
         if ($hireDates) {
             $ids = array_keys($hireDates);
             $rows = DB::all(
-                "SELECT employee_id, leave_type_id, status, SUM(days) AS days FROM leave_requests
-                  WHERE employee_id IN (" . DB::in($ids) . ") AND start_date BETWEEN ? AND ? AND status IN ('approved','pending')
-                  GROUP BY employee_id, leave_type_id, status",
-                [...$ids, "$year-01-01", "$year-12-31"]
+                "SELECT employee_id, leave_type_id, status, start_date, end_date, days, days_by_year FROM leave_requests
+                  WHERE employee_id IN (" . DB::in($ids) . ") AND start_date <= ? AND end_date >= ? AND status IN ('approved','pending')",
+                [...$ids, "$year-12-31", "$year-01-01"]
             );
             foreach ($rows as $r) {
-                $usage[(int) $r['employee_id']][(int) $r['leave_type_id']][$r['status']] = (float) $r['days'];
+                $id = (int) $r['employee_id'];
+                $type = (int) $r['leave_type_id'];
+                $status = $r['status'];
+                $days = (float) $r['days'];
+                if (substr($r['start_date'], 0, 4) !== substr($r['end_date'], 0, 4)) {
+                    // Older requests predate the snapshot. Reconstruct them from the available calendar.
+                    $parts = $r['days_by_year'] !== null ? json_decode($r['days_by_year'], true, 512, JSON_THROW_ON_ERROR)
+                        : self::annualDays($id, $r['start_date'], $r['end_date']);
+                    $days = (float) ($parts[$year] ?? 0);
+                }
+                $usage[$id][$type][$status] = ($usage[$id][$type][$status] ?? 0) + $days;
             }
         }
         $today = today();
@@ -198,53 +216,59 @@ final class LeaveService
     public static function create(int $employeeId, int $typeId, string $start, string $end, ?string $reason, string $status = 'pending', ?int $reviewer = null,
         ?array $attachment = null, bool $requireAttachment = true): int
     {
-        if (!valid_date($start) || !valid_date($end)) {
-            throw new \DomainException(__('Please enter valid dates.'));
-        }
-        if ($end < $start) {
-            throw new \DomainException(__('End date must be on or after the start date.'));
-        }
-        $type = DB::one('SELECT * FROM leave_types WHERE id = ?', [$typeId]);
-        if (!$type) {
-            throw new \DomainException(__('Please choose a leave type.'));
-        }
-        $file = $attachment !== null ? self::checkAttachment($attachment['tmp']) : null;
-        if ($file === null && $type['requires_attachment'] && $requireAttachment) {
-            throw new \DomainException(__(':type needs an attachment, such as a photo of the medical report.', [':type' => $type['name']]));
-        }
-        $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
-        $availableFrom = self::availableFrom($hire, (int) $type['waiting_months']);
-        if ($availableFrom !== null && $start < $availableFrom) {
-            throw new \DomainException(__(':type is available after :n months of service (from :date).', [
-                ':type' => $type['name'], ':n' => (int) $type['waiting_months'], ':date' => fmt_date($availableFrom),
-            ]));
-        }
-        $days = self::workingDays($employeeId, $start, $end);
-        if ($days <= 0) {
-            throw new \DomainException(__('The selected period has no working days.'));
-        }
-        $overlap = DB::val(
-            "SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND status IN ('pending','approved')
-                AND start_date <= ? AND end_date >= ?",
-            [$employeeId, $end, $start]
-        );
-        if ($overlap) {
-            throw new \DomainException(__('This period overlaps another leave request.'));
-        }
-        foreach (self::balances($employeeId, (int) substr($start, 0, 4)) as $b) {
-            if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $days > $b['remaining']) {
-                throw new \DomainException(__('Not enough :type balance (:left days left).', [
-                    ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),
+        return DB::tx(static function () use ($employeeId, $typeId, $start, $end, $reason, $status, $reviewer, $attachment, $requireAttachment): int {
+            // Serialize validation and insertion for this employee, including workflow steps.
+            DB::one('SELECT id FROM employees WHERE id = ? FOR UPDATE', [$employeeId]);
+            if (!valid_date($start) || !valid_date($end)) {
+                throw new \DomainException(__('Please enter valid dates.'));
+            }
+            if ($end < $start) {
+                throw new \DomainException(__('End date must be on or after the start date.'));
+            }
+            $type = DB::one('SELECT * FROM leave_types WHERE id = ?', [$typeId]);
+            if (!$type) {
+                throw new \DomainException(__('Please choose a leave type.'));
+            }
+            $file = $attachment !== null ? self::checkAttachment($attachment['tmp']) : null;
+            if ($file === null && $type['requires_attachment'] && $requireAttachment) {
+                throw new \DomainException(__(':type needs an attachment, such as a photo of the medical report.', [':type' => $type['name']]));
+            }
+            $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
+            $availableFrom = self::availableFrom($hire, (int) $type['waiting_months']);
+            if ($availableFrom !== null && $start < $availableFrom) {
+                throw new \DomainException(__(':type is available after :n months of service (from :date).', [
+                    ':type' => $type['name'], ':n' => (int) $type['waiting_months'], ':date' => fmt_date($availableFrom),
                 ]));
             }
-        }
-        return DB::tx(static function () use ($employeeId, $typeId, $start, $end, $days, $reason, $status, $reviewer, $attachment, $file): int {
+            $parts = self::annualDays($employeeId, $start, $end);
+            $days = array_sum($parts);
+            if ($days <= 0) {
+                throw new \DomainException(__('The selected period has no working days.'));
+            }
+            $overlap = DB::val(
+                "SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND status IN ('pending','approved')
+                    AND start_date <= ? AND end_date >= ?",
+                [$employeeId, $end, $start]
+            );
+            if ($overlap) {
+                throw new \DomainException(__('This period overlaps another leave request.'));
+            }
+            foreach (array_filter($parts) as $year => $charged) {
+                foreach (self::balances($employeeId, $year) as $b) {
+                    if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $charged > $b['remaining']) {
+                        throw new \DomainException(__('Not enough :type balance (:left days left).', [
+                            ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),
+                        ]));
+                    }
+                }
+            }
             $id = DB::insert('leave_requests', [
                 'employee_id'   => $employeeId,
                 'leave_type_id' => $typeId,
                 'start_date'    => $start,
                 'end_date'      => $end,
                 'days'          => $days,
+                'days_by_year'  => count($parts) > 1 ? json_encode($parts, JSON_THROW_ON_ERROR) : null,
                 'reason'        => $reason !== '' ? $reason : null,
                 'status'        => $status,
                 'reviewed_by'   => $status === 'approved' ? $reviewer : null,

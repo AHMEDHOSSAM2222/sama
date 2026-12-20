@@ -584,11 +584,14 @@ final class AttendanceEngine
     /** Seconds of [$from, $to] covered by approved permission / mission windows. */
     private static function covered(int $from, int $to, array $windows): int
     {
+        // Count the union, even when a permission overlaps a timed mission.
+        usort($windows, static fn ($a, $b) => $a[0] <=> $b[0]);
         $covered = 0;
         foreach ($windows as [$wFrom, $wTo]) {
             $covered += max(0, min($to, $wTo) - max($from, $wFrom));
+            $from = max($from, $wTo);
         }
-        return min($covered, max(0, $to - $from));
+        return $covered;
     }
 
     /** The attendance date whose window contains the given wall-clock time (an employee from employees()). */
