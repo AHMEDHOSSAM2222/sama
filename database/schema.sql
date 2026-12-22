@@ -325,8 +325,8 @@ CREATE TABLE IF NOT EXISTS payslips (
   unpaid_leave_days      DECIMAL(5,1) NOT NULL DEFAULT 0,
   late_minutes           INT NOT NULL DEFAULT 0,
   early_leave_minutes    INT NOT NULL DEFAULT 0,
-  overtime_minutes       INT NOT NULL DEFAULT 0,             -- payslips before overtime was counted in days
-  overtime_days          DECIMAL(5,1) NOT NULL DEFAULT 0,    -- days off and holidays worked
+  overtime_minutes       INT NOT NULL DEFAULT 0,             -- overtime counted in hours: after the shift and on days off
+  overtime_days          DECIMAL(5,1) NOT NULL DEFAULT 0,    -- overtime counted in days: days off and holidays worked
   overtime_pay           DECIMAL(12,2) NOT NULL DEFAULT 0,
   absence_deduction      DECIMAL(12,2) NOT NULL DEFAULT 0,
   late_deduction         DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -556,7 +556,7 @@ CREATE TABLE IF NOT EXISTS complaint_messages (
   CONSTRAINT fk_cm_user      FOREIGN KEY (user_id)      REFERENCES users(id)      ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- What HR takes off an employee's month before payroll: absent or overtime days of the month (work_date empty),
+-- What HR takes off an employee's month before payroll: absent days or overtime (days or hours) of the month (work_date empty),
 -- or the absence, lateness or early leave of one day. The punches stay as they are. A cancelled one is kept for the record.
 CREATE TABLE IF NOT EXISTS attendance_adjustments (
   id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -565,6 +565,8 @@ CREATE TABLE IF NOT EXISTS attendance_adjustments (
   work_date     DATE NULL,
   absent_days   DECIMAL(4,1) NOT NULL DEFAULT 0,
   overtime_days DECIMAL(4,1) NOT NULL DEFAULT 0,
+  overtime_off_minutes   INT UNSIGNED NOT NULL DEFAULT 0, -- overtime in hours: on days off
+  overtime_after_minutes INT UNSIGNED NOT NULL DEFAULT 0, -- and after the shift
   late_minutes  INT UNSIGNED NOT NULL DEFAULT 0,
   early_minutes INT UNSIGNED NOT NULL DEFAULT 0,
   reason        VARCHAR(255) NOT NULL,

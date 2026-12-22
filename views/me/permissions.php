@@ -25,8 +25,10 @@
       <?= render('requests/_permission_form') ?>
       <?php if ($usage['max_count'] || $usage['max_minutes']): ?>
         <p class="hint" style="margin:0"><?= e(__('This month')) ?>:
-          <?= $usage['max_count'] ? e(__(':n of :max permissions', [':n' => $usage['count'], ':max' => $usage['max_count']])) : '' ?>
-          <?= $usage['max_minutes'] ? ' · ' . e(fmt_minutes($usage['minutes']) ?: '0:00') . ' / ' . e(fmt_minutes($usage['max_minutes'])) : '' ?></p>
+          <?= implode(' · ', array_filter([
+              $usage['max_count'] ? e(__(':n of :max permissions', [':n' => $usage['count'], ':max' => $usage['max_count']])) : '',
+              $usage['max_minutes'] ? e(__(':used of :max hours', [':used' => fmt_used($usage['minutes']), ':max' => fmt_minutes($usage['max_minutes'])])) : '',
+          ])) ?></p>
       <?php endif; ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
       <?= render('me/_route', ['route' => $route]) ?>

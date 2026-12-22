@@ -88,7 +88,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
           <dt><?= e(__('Late days')) ?></dt><dd><?= $month['late_days'] ?> (<?= e(fmt_minutes($month['late'])) ?>)</dd>
           <dt><?= e(__('Absent')) ?></dt><dd><?= $month['absent'] ?></dd>
           <dt><?= e(__('Worked hours')) ?></dt><dd><?= e(fmt_minutes($month['worked'])) ?></dd>
-          <dt><?= e(__('Overtime days')) ?></dt><dd><?= e(fmt_overtime($month['overtime'])) ?></dd>
+          <dt><?= e(overtime_label()) ?></dt><dd><?= e(overtime_text($month)) ?></dd>
         </dl>
       </div>
     </div>

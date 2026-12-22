@@ -35,7 +35,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
   <div class="table-wrap"><table>
     <thead><tr>
       <th><?= e(__('Employee')) ?></th><th><?= e(__('Hours')) ?></th><th><?= e(__('Check in')) ?></th><th><?= e(__('Check out')) ?></th>
-      <th class="right"><?= e(__('Worked')) ?></th><th class="right"><?= e(__('Late')) ?></th><th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(__('Overtime days')) ?></th><th><?= e(__('Status')) ?></th>
+      <th class="right"><?= e(__('Worked')) ?></th><th class="right"><?= e(__('Late')) ?></th><th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(overtime_label()) ?></th><th><?= e(__('Status')) ?></th>
     </tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $d = $r['day']; $emp = $r['employee']; ?>
@@ -47,7 +47,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
         <td class="right num"><?= e(fmt_minutes($d['worked'])) ?></td>
         <td class="right num"><?= $d['late'] ? '<span style="color:var(--warn)">' . e(fmt_minutes($d['late'])) . '</span>' : '—' ?></td>
         <td class="right num"><?= e(fmt_minutes($d['early'])) ?></td>
-        <td class="right num"><?= e(fmt_overtime($d['overtime'])) ?></td>
+        <td class="right num"><?= e(overtime_text($d)) ?></td>
         <td><?= status_badge($d['status']) ?>
           <?php if ($d['leave'] && $d['status'] === 'leave'): ?> <small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
           <?php if ($d['mission']): ?> <small class="muted"><?= e($d['mission']) ?></small><?php endif; ?>

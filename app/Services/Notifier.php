@@ -188,7 +188,7 @@ final class Notifier
                         __('Absent') => (float) $s['absent_days'],
                         __('Leave') => __('Paid') . ' ' . (float) $s['paid_leave_days'] . ' · ' . __('Unpaid') . ' ' . (float) $s['unpaid_leave_days'],
                         __('Late / early leave') => (fmt_minutes((int) $s['late_minutes']) ?: '0:00') . ' / ' . (fmt_minutes((int) $s['early_leave_minutes']) ?: '0:00'),
-                        __('Overtime days') => fmt_overtime($s['overtime_days'] ?? 0) === '—' ? '0' : fmt_overtime($s['overtime_days']),
+                        __('Overtime') => ($ot = fmt_ot($s['overtime_days'], $s['overtime_minutes'], true)) === '—' ? '0' : $ot,
                     ];
                     foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
                         $rows[__('Deductions (days)') . ': ' . __($label)] = fmt_days(deduction_days($s, $f));

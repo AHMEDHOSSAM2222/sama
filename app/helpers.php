@@ -422,6 +422,12 @@ function fmt_minutes(?int $minutes): string
     return sprintf('%d:%02d', intdiv($minutes, 60), $minutes % 60);
 }
 
+/** fmt_minutes() where nothing used yet is 0:00, not a dash (limits). */
+function fmt_used(int $minutes): string
+{
+    return $minutes ? fmt_minutes($minutes) : '0:00';
+}
+
 function money(float|string|null $amount, bool $withCurrency = true): string
 {
     $s = number_format((float) $amount, 2);
@@ -440,6 +446,48 @@ function fmt_overtime(float|int|string|null $days): string
 {
     $d = (float) $days;
     return $d < 0.05 ? '—' : rtrim(rtrim(number_format($d, 1, '.', ''), '0'), '.');
+}
+
+/** Overtime of a day, a month or what HR took off it, in hours for Excel (90 minutes = 1.5). */
+function overtime_hours(array $t): float
+{
+    return round(($t['overtime_off'] + $t['overtime_after']) / 60, 2);
+}
+
+/**
+ * Overtime as people read it: "2" when it is counted in days, "7:30" in hours; with the units ("2 days + 7:30 hours")
+ * when both can appear, and always on a payslip, which keeps what the rules were then.
+ */
+function fmt_ot(float|int|string|null $days, int|string|null $minutes, ?bool $units = null): string
+{
+    $units ??= Settings::get('overtime_mode') === 'both';
+    $parts = array_filter([
+        (float) $days ? ($units ? days_label($days) : fmt_overtime($days)) : '',
+        (int) $minutes ? ($units ? __(':t hours', [':t' => fmt_minutes((int) $minutes)]) : fmt_minutes((int) $minutes)) : '',
+    ]);
+    return $parts ? implode(' + ', $parts) : '—';
+}
+
+/** fmt_ot() of a day or a month from the attendance engine. */
+function overtime_text(array $t): string
+{
+    return fmt_ot($t['overtime'], ($t['overtime_off'] ?? 0) + ($t['overtime_after'] ?? 0));
+}
+
+/** What the overtime column is called, as Settings count it. */
+function overtime_label(): string
+{
+    return __(match (Settings::get('overtime_mode')) { 'days' => 'Overtime days', 'hours' => 'Overtime hours', default => 'Overtime' });
+}
+
+/** taken_off() for a month's overtime, in days and in hours. */
+function overtime_taken_off(array $total): string
+{
+    $off = $total['removed'];
+    $minutes = $off['overtime_off'] + $off['overtime_after'];
+    return taken_off($total['overtime'], $off['overtime'])
+        . ($minutes ? ' <small class="muted" dir="ltr" title="' . e(__('HR took off :n', [':n' => fmt_minutes($minutes)])) . '">('
+            . e(fmt_minutes($total['overtime_off'] + $total['overtime_after'] + $minutes)) . ' − ' . e(fmt_minutes($minutes)) . ')</small>' : '');
 }
 
 /** After a month's figure: what it was and what HR took off, "(5 − 2)"; nothing when HR took nothing off. */

@@ -533,6 +533,96 @@ test('HR adjusts a month: absent and overtime days each on their own, one day\'s
     DB::run('DELETE FROM users WHERE id = ?', [$hr['id']]);
 });
 
+test('Settings choose how overtime is counted (days, hours, both, off), what lateness costs and the hours of a day\'s pay', function () use ($deptId, $hrUser) {
+    // February 2025, 09:00–17:00, 15 minutes grace. Base 28,800: a day is 960, a minute is 2.
+    $id = DB::insert('employees', ['code' => 'OTM-1', 'first_name' => 'Omar', 'last_name' => 'Hours', 'hire_date' => '2025-02-01', 'base_salary' => 28800, 'department_id' => $deptId]);
+    foreach ([
+        '2025-02-03' => ['09:00', '18:40'], // 100 minutes after the shift
+        '2025-02-04' => ['09:00', '17:20'], // 20: under the least time
+        '2025-02-05' => ['09:25', '16:30'], // 25 late, 30 early
+        '2025-02-07' => ['10:00', '13:00'], // Friday, 3 hours
+        '2025-02-08' => ['09:00', '17:10'], // Saturday, 8:10
+    ] as $d => $times) {
+        foreach ($times as $t) {
+            DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$d $t:00", 'source' => 'manual']);
+        }
+    }
+    $keys = ['overtime_mode', 'overtime_rate', 'overtime_hour_rate', 'overtime_half_day_hours', 'overtime_round_minutes', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'pay_day_hours'];
+    $old = array_intersect_key(Settings::all(), array_flip($keys));
+    $run = PayrollService::generate('2025-02', null);
+    $with = static function (array $set) use ($id, $run): array {
+        foreach ($set as $k => $v) {
+            Settings::set($k, $v);
+        }
+        assert_true(in_array('2025-02', PayrollService::recalculateDrafts(), true), 'the draft follows');
+        $s = DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+        return [(float) $s['overtime_days'], (int) $s['overtime_minutes'], (float) $s['overtime_pay'], (int) $s['late_minutes'], (float) $s['late_deduction']];
+    };
+    assert_eq([2.0, 0, 2880.0, 25, 110.0], $with([]), 'as before: days off worked, in days');
+    assert_eq([1.5, 0, 2160.0], array_slice($with(['overtime_half_day_hours' => '4']), 0, 3), 'a short day off is half a day');
+    assert_eq([2.0, 100, 3150.0], array_slice($with(['overtime_mode' => 'both', 'overtime_half_day_hours' => '0']), 0, 3));
+    assert_eq([0.0, 770, 2280.0], array_slice($with(['overtime_mode' => 'hours']), 0, 3), '670 minutes on days off × 1.5 and 100 after the shift × 1.35');
+    assert_eq([0.0, 750, 2223.0], array_slice($with(['overtime_round_minutes' => '30']), 0, 3), 'each day down to the half hour');
+    assert_eq([0.0, 750, 1778.4], array_slice($with(['pay_day_hours' => '10']), 0, 3), 'a day\'s pay is 10 hours');
+    assert_eq([0.0, 0, 0.0], array_slice($with(['overtime_mode' => 'off', 'pay_day_hours' => '0']), 0, 3));
+    assert_eq([10, 80.0], array_slice($with(['late_after_grace' => '1']), 3), 'from the end of the grace period: 10 late and 30 early');
+    assert_eq([25, 100.0], array_slice($with(['late_after_grace' => '0', 'late_deduction_rate' => '2', 'early_deduction_rate' => '0']), 3), 'lateness and early leave each have a rate');
+
+    // HR takes hours off when overtime is counted in hours
+    $with(['overtime_mode' => 'hours', 'overtime_round_minutes' => '1']);
+    $hr = ['id' => $hrUser['id'], 'role' => 'hr', 'employee_id' => null];
+    $adj = MonthAdjustment::add($id, '2025-02', ['overtime_after' => '1:00', 'overtime_off' => '2.5'], 'not asked to stay', $hr);
+    $t = AttendanceEngine::totals(AttendanceEngine::compute('2025-02-01', '2025-02-28', ['employee_id' => $id])[$id]);
+    assert_eq([40, 520, 60, 150], [$t['overtime_after'], $t['overtime_off'], $t['removed']['overtime_after'], $t['removed']['overtime_off']]);
+    assert_eq(560, (int) DB::val('SELECT overtime_minutes FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]));
+    $row = MonthAdjustment::ofMonth($id, '2025-02')[0];
+    assert_eq('Overtime on days off: 2:30 hours · Overtime after the shift: 1:00 hours', MonthAdjustment::text($row));
+    assert_throws(static fn () => MonthAdjustment::add($id, '2025-02', ['overtime_after' => '0:41'], 'x', $hr), DomainException::class, 'Only 0:40 overtime hours');
+    assert_throws(static fn () => MonthAdjustment::add($id, '2025-02', ['overtime_off' => '1:75'], 'x', $hr), DomainException::class, 'like 1:30');
+    assert_eq([2.0, 0, 2880.0], array_slice($with(['overtime_mode' => 'days']), 0, 3), 'hours taken off do not touch days');
+
+    // a payroll that left HR keeps its numbers
+    DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$run]);
+    Settings::set('overtime_mode', 'off');
+    assert_true(!in_array('2025-02', PayrollService::recalculateDrafts(), true), 'an approved month is left alone');
+    assert_eq('2880.00', DB::val('SELECT overtime_pay FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]));
+    foreach ($old as $k => $v) {
+        Settings::set($k, (string) $v);
+    }
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    DB::update('employees', ['status' => 'inactive', 'left_on' => '2025-02-28'], 'id = ?', [$id]);
+    PayrollService::recalculateDrafts(); // the other drafts of the tests, by the usual rules and without this employee
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM attendance_adjustments WHERE id = ?', [$adj]));
+});
+
+test('permissions stop at 2 hours a month and missions have no limit, until Settings say otherwise', function () use ($deptId) {
+    assert_eq(['2', '0'], [Settings::DEFAULTS['permission_max_hours_month'], Settings::DEFAULTS['mission_max_hours_month']]);
+    $id = DB::insert('employees', ['code' => 'LIM-1', 'first_name' => 'Lina', 'last_name' => 'Limit', 'hire_date' => '2025-01-01', 'department_id' => $deptId]);
+    $old = [Settings::get('permission_max_hours_month'), Settings::get('mission_max_hours_month')];
+    Settings::set('permission_max_hours_month', '2');
+    RequestService::createPermission($id, '2025-05-05', '10:00', '11:30', 'during_day', null);
+    assert_throws(static fn () => RequestService::createPermission($id, '2025-05-06', '10:00', '11:00', 'during_day', null), DomainException::class, '0:30 left');
+    RequestService::createPermission($id, '2025-05-06', '10:00', '10:30', 'during_day', null);
+    RequestService::createPermission($id, '2025-06-03', '10:00', '12:00', 'during_day', null); // a new month
+    // missions: a whole week and more, no limit
+    $mission = static fn (string $from, string $to, ?string $a = null, ?string $b = null) => RequestService::createMission($id, $from, $to, $a, $b, 'Client', null);
+    $mission('2025-05-11', '2025-05-29');
+    assert_eq(15 * 480, RequestService::missionMinutes($id, '2025-05'), '15 working days');
+    // with a limit of 20 hours: two whole days and four hours
+    Settings::set('mission_max_hours_month', '20');
+    $first = $mission('2025-07-31', '2025-08-04'); // Thursday; then Sunday and Monday of August
+    assert_eq([480, 960], [RequestService::missionMinutes($id, '2025-07'), RequestService::missionMinutes($id, '2025-08')]);
+    assert_throws(static fn () => $mission('2025-08-05', '2025-08-05'), DomainException::class, '20 hours of missions per month (4:00 left)');
+    $mission('2025-08-05', '2025-08-05', '10:00', '14:00');
+    assert_throws(static fn () => $mission('2025-08-06', '2025-08-06', '10:00', '10:30'), DomainException::class, '0:00 left');
+    DB::update('missions', ['status' => 'rejected'], 'id = ?', [$first]);
+    $mission('2025-08-06', '2025-08-06');
+    Settings::set('permission_max_hours_month', (string) $old[0]);
+    Settings::set('mission_max_hours_month', (string) $old[1]);
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
 // ================================================================= holidays per department & leave waiting period
 test('a holiday can exclude departments that work normally', function () use ($deptId, $emp) {
     $ops = DB::insert('departments', ['name' => 'Operations']);
@@ -2939,6 +3029,7 @@ test('upgrade: requests waiting for the old CEO step go to HR, or are approved w
     assert_eq(['hr:pending'], $roles($atHr));
     assert_eq(['hr:pending'], $roles($onlyCeo));
     assert_eq(['pending', 'pending'], [DB::val('SELECT status FROM leave_requests WHERE id = ?', [$atHr]), DB::val('SELECT status FROM leave_requests WHERE id = ?', [$onlyCeo])]);
+    Settings::set('permission_max_hours_month', '0'); // the upgrade starts the limit of 2 hours; the tests after this one ask for more
 });
 
 test('left the company: last working day, reason; not absent after it, paid only the days worked, login off, off the terminals; back to work undoes it', function () use ($base, $annual) {
@@ -3377,6 +3468,69 @@ test('web: HR adjusts a month from the employee\'s attendance page; the employee
     assert_true(str_contains($page, '<s>Absence: 2 days</s>') && str_contains($page, 'Cancelled by'), 'a cancelled change stays readable');
     DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$member]);
     DB::run("DELETE FROM users WHERE username = 'see.att'");
+});
+
+test('web: Settings → Attendance and pay rules: HR and the admin change them, nobody else; the general page leaves them alone', function () use ($base, $member) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $emp = web_login($base, 'member.web', 'member123');
+    $get = static fn (string $cookie, string $path) => http('GET', $base . $path, '', 'text/plain', [$cookie]);
+    $save = static function (string $path, array $change = [], array $drop = []) use ($get, $base, $hr): void {
+        $fields = array_diff_key(array_merge(form_fields($get($hr, $path)[1], $path), $change), array_flip($drop));
+        assert_eq(302, http('POST', $base . $path, http_build_query($fields), 'application/x-www-form-urlencoded', [$hr])[0]);
+        Settings::flush();
+    };
+    assert_eq(403, $get($emp, '/settings/rules')[0]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $get($emp, '/me')[1] . $get($emp, '/account')[1], $m);
+    assert_eq(403, http('POST', "$base/settings/rules", http_build_query(['_csrf' => $m[1], 'overtime_mode' => 'off']), 'application/x-www-form-urlencoded', [$emp])[0]);
+    [$code, $page] = $get($hr, '/settings/rules');
+    assert_true($code === 200 && str_contains($page, 'How is overtime counted?') && str_contains($page, 'id="shift-dialog"') && str_contains($page, 'Max mission hours per month'));
+    Settings::flush();
+    $before = Settings::all();
+
+    // sent back as it is: nothing changes, on both pages
+    $save('/settings/rules');
+    $save('/settings');
+    $after = Settings::all();
+    unset($before['kiosk_key'], $after['kiosk_key']);
+    ksort($before);
+    ksort($after);
+    assert_eq(array_map('strval', $before), array_map('strval', $after), 'nothing changed');
+
+    // hours instead of days: the draft payroll is worked out again, and the pages follow
+    $run = PayrollService::generate('2025-06', null);
+    DB::run('UPDATE payslips SET overtime_pay = 1 WHERE run_id = ?', [$run]);
+    $save('/settings/rules', ['overtime_mode' => 'hours', 'overtime_hour_rate' => '1.7', 'permission_max_hours_month' => '3', 'day_divisor' => '40', 'late_after_grace' => '1'], ['payroll_finance_approval']);
+    assert_eq(['hours', '1.7', '3', $before['day_divisor'], '1', '0'], array_map(static fn ($k) => Settings::get($k),
+        ['overtime_mode', 'overtime_hour_rate', 'permission_max_hours_month', 'day_divisor', 'late_after_grace', 'payroll_finance_approval']), 'saved, except the wrong number');
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM payslips WHERE run_id = ? AND overtime_pay = 1', [$run]));
+    [, $page] = $get($hr, '/settings/rules');
+    assert_true(preg_match('/The draft payroll of [^<]*2025-06[^<]* was worked out again\./', $page) === 1, 'says which drafts follow');
+    assert_true(str_contains($page, 'Day divisor (from 1 to 31)'), 'names the wrong number');
+    assert_true(str_contains($get($hr, '/attendance/monthly?month=2025-06')[1], 'Overtime hours'));
+    [, $page] = $get($hr, "/attendance/employee/$member?month=2025-06");
+    assert_true(str_contains($page, 'name="overtime_after"') && str_contains($page, 'name="overtime_off"') && !str_contains($page, 'name="overtime_days"'), 'HR takes hours off');
+    [, $page] = $get($emp, '/me/permissions');
+    assert_true(str_contains($page, 'This month:') && str_contains($page, ' of 3:00 hours'), 'the employee sees the hours allowed');
+    assert_true(str_contains($get($emp, '/me/missions')[1], 'Missions have no monthly limit.'));
+    $save('/settings');
+    assert_eq(['hours', '0'], [Settings::get('overtime_mode'), Settings::get('payroll_finance_approval')], 'the general page does not touch the rules');
+    foreach (["/attendance?date=2025-06-01", "/employees/$member", "/payroll/$run", "/payroll/$run/export", '/attendance/monthly?month=2025-06&export=1'] as $path) {
+        assert_eq(200, $get($hr, $path)[0], $path);
+    }
+    $save('/settings/rules', $before);
+    if ($before['late_after_grace'] !== '1') {
+        $save('/settings/rules', [], ['late_after_grace']);
+    }
+
+    // a shift edited from this page comes back to it
+    $shift = DB::insert('shifts', ['name' => 'Rules shift', 'start_time' => '08:00:00', 'end_time' => '16:00:00', 'grace_minutes' => 10, 'weekend_days' => '5']);
+    preg_match('/name="_csrf" value="([^"]+)"/', $get($hr, '/settings/rules')[1], $m);
+    $edit = static fn (array $extra) => http('POST', "$base/shifts/$shift", http_build_query(['_csrf' => $m[1], 'name' => 'Rules shift', 'start_time' => '08:30', 'end_time' => '16:30', 'grace_minutes' => 20, 'weekend_days' => ['5', '6']] + $extra),
+        'application/x-www-form-urlencoded', [$hr])[0];
+    assert_eq(302, $edit(['back' => 'rules']));
+    assert_eq(['08:30:00', 20], [DB::val('SELECT start_time FROM shifts WHERE id = ?', [$shift]), (int) DB::val('SELECT grace_minutes FROM shifts WHERE id = ?', [$shift])]);
+    DB::run('DELETE FROM shifts WHERE id = ?', [$shift]);
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
 });
 
 test('web: HR sends payroll to Finance; Finance returns it with a note, then approves; payslips appear only after', function () use ($base, $member) {
@@ -4032,11 +4186,11 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     assert_true(str_contains($list, 'ST-4<') && str_contains($list, '<td>Streak Branch</td>') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
 
     // Settings: send the form back as it is, with 5 days
-    [, $form] = http('GET', "$base/settings", '', 'text/plain', [$hr]);
+    [, $form] = http('GET', "$base/settings/rules", '', 'text/plain', [$hr]);
     $doc = new DOMDocument();
     @$doc->loadHTML($form);
     $fields = [];
-    foreach ((new DOMXPath($doc))->query('//form[@action="/settings"]//input | //form[@action="/settings"]//select | //form[@action="/settings"]//textarea') as $el) {
+    foreach ((new DOMXPath($doc))->query('//form[@action="/settings/rules"]//input | //form[@action="/settings/rules"]//select | //form[@action="/settings/rules"]//textarea') as $el) {
         $name = $el->getAttribute('name');
         $type = $el->getAttribute('type');
         if ($name === '' || (in_array($type, ['checkbox', 'radio'], true) && !$el->hasAttribute('checked'))) {
@@ -4052,7 +4206,7 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     assert_eq('3', $fields['absence_streak_days'] ?? null, 'the setting is on the form');
     $before = Settings::all();
     $fields['absence_streak_days'] = '5';
-    [$code] = http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
+    [$code] = http('POST', "$base/settings/rules", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq(302, $code);
     Settings::flush();
     assert_eq('5', Settings::get('absence_streak_days'));
@@ -4064,7 +4218,7 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'absent 5 working days in a row or more') && !str_contains($card($page), 'ST-4<') && str_contains($card($page), 'ST-GONE<'), 'fewer at 5 days');
     $fields['absence_streak_days'] = '1';
-    http('POST', "$base/settings", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
+    http('POST', "$base/settings/rules", http_build_query($fields), 'application/x-www-form-urlencoded', [$hr]);
     Settings::flush();
     assert_eq('5', Settings::get('absence_streak_days'), 'below 2 is refused');
     Settings::set('absence_streak_days', '3');
@@ -4694,6 +4848,28 @@ test('web: phone and laptop fingerprint is an extra that only the admin turns on
     DB::update('attendance_logs', ['source' => 'device'], 'id = ?', [$log]);
     assert_true(!$upgrade(), 'terminal punches only: off');
     DB::run('DELETE FROM attendance_logs WHERE id = ?', [$log]);
+});
+
+test('upgrade: early leave keeps the lateness rate; permissions stop at 2 hours a month unless a limit was already set', function () {
+    $keys = ['late_deduction_rate', 'early_deduction_rate', 'permission_max_hours_month', 'overtime_mode'];
+    $old = array_intersect_key(Settings::all(), array_flip($keys));
+    $upgrade = static function (string $limit): array {
+        DB::run("DELETE FROM settings WHERE `key` IN ('early_deduction_rate', 'overtime_mode')");
+        DB::run('DROP TABLE attendance_adjustments'); // version 34 did not have it
+        Settings::flush();
+        Settings::set('late_deduction_rate', '1.5');
+        Settings::set('permission_max_hours_month', $limit);
+        Settings::set('schema_version', '34');
+        Installer::migrate();
+        Settings::flush();
+        assert_eq(0, (int) DB::val('SELECT COALESCE(SUM(overtime_off_minutes), 0) FROM attendance_adjustments'));
+        return array_map(static fn ($k) => Settings::get($k), ['early_deduction_rate', 'permission_max_hours_month', 'overtime_mode']);
+    };
+    assert_eq(['1.5', '2', 'days'], $upgrade('0'));
+    assert_eq(['1.5', '4', 'days'], $upgrade('4'));
+    foreach ($old as $k => $v) {
+        Settings::set($k, (string) $v);
+    }
 });
 
 stop_server($server);

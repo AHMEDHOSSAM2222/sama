@@ -7,6 +7,7 @@ use App\Core\App;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
+use App\Services\AttendanceEngine;
 use App\Services\EmailTypes;
 
 final class SettingsController
@@ -20,7 +21,6 @@ final class SettingsController
         view('settings/index', [
             'title' => __('Settings'),
             's' => Settings::all(),
-            'shifts' => DB::all('SELECT id, name FROM shifts ORDER BY name'),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
             'ceo' => ($ceo = \App\Services\Workflow::ceo()) ? DB::one('SELECT id, code, first_name, last_name FROM employees WHERE id = ?', [$ceo]) : null,
             'kioskUrl' => App::origin() . url('/kiosk', ['key' => Settings::get('kiosk_key')]),
@@ -41,33 +41,97 @@ final class SettingsController
         if (in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
             Settings::set('timezone', $tz);
         }
-        $numbers = [
-            'day_divisor' => [1, 31], 'overtime_rate' => [0, 10], 'overtime_min_minutes' => [0, 600],
-            'late_deduction_rate' => [0, 10], 'absence_deduction_rate' => [0, 10], 'min_punch_interval' => [0, 120],
-            'permission_max_per_month' => [0, 31], 'permission_max_hours_month' => [0, 200],
-            'absence_streak_days' => [2, 60],
-        ];
-        foreach ($numbers as $key => [$min, $max]) {
-            $v = input($key);
-            if (is_numeric($v) && (float) $v >= $min && (float) $v <= $max) {
-                Settings::set($key, (string) (float) $v);
-            }
+        $interval = input('min_punch_interval');
+        if (is_numeric($interval) && (float) $interval >= 0 && (float) $interval <= 120) {
+            Settings::set('min_punch_interval', (string) (float) $interval);
         }
         foreach (['allow_registration', 'allow_self_punch', 'auto_register_devices', 'auto_sync_devices', 'sync_fingerprints', 'device_use_punch_state', 'device_auto_pull',
-                  'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
+                  'approval_team_leader', 'approval_head', 'approval_manager', 'approval_hr'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         if (Auth::isAdmin()) { // phone / laptop fingerprint is the admin's to turn on
             Settings::set('browser_fingerprint', input('browser_fingerprint') ? '1' : '0');
         }
         Settings::set('webauthn_attachment', input('webauthn_attachment') === 'any' ? 'any' : 'platform');
-        $shift = input_int('default_shift_id');
-        Settings::set('default_shift_id', $shift && DB::val('SELECT id FROM shifts WHERE id = ?', [$shift]) ? (string) $shift : '');
         $manager = input_int('admin_manager_id');
         Settings::set('admin_manager_id', input('admin_manager_id') === \App\Services\Workflow::ANY_HEAD ? \App\Services\Workflow::ANY_HEAD
             : ($manager && DB::val('SELECT id FROM employees WHERE id = ?', [$manager]) ? (string) $manager : ''));
         flash('success', __('Settings saved.'));
         redirect('/settings');
+    }
+
+    /** The numbers of the page "Attendance and pay rules": least, most, what the page calls it. */
+    private const RULES = [
+        'overtime_rate'              => [0, 10, 'Rate on days off and holidays'],
+        'overtime_hour_rate'         => [0, 10, 'Rate after the shift'],
+        'overtime_min_minutes'       => [0, 600, 'Least work on a day off to count (min)'],
+        'overtime_after_minutes'     => [0, 600, 'Least time after the shift to count (min)'],
+        'overtime_half_day_hours'    => [0, 24, 'Less than this many hours is half a day'],
+        'late_deduction_rate'        => [0, 10, 'Lateness deduction rate'],
+        'early_deduction_rate'       => [0, 10, 'Early leave deduction rate'],
+        'absence_deduction_rate'     => [0, 10, 'Absence deduction rate'],
+        'day_divisor'                => [1, 31, 'Day divisor'],
+        'pay_day_hours'              => [0, 24, 'Hours in a day\'s pay'],
+        'permission_max_per_month'   => [0, 31, 'Max permissions per month'],
+        'permission_max_hours_month' => [0, 200, 'Max permission hours per month'],
+        'mission_max_hours_month'    => [0, 744, 'Max mission hours per month'],
+        'absence_streak_days'        => [2, 60, 'Days absent in a row that count as an absence streak'],
+    ];
+
+    /** What changes a payslip: a draft payroll is worked out again when one of these changes. */
+    private const PAY_RULES = ['overtime_mode', 'overtime_rate', 'overtime_hour_rate', 'overtime_min_minutes', 'overtime_after_minutes', 'overtime_half_day_hours',
+        'overtime_round_minutes', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'absence_deduction_rate', 'day_divisor', 'pay_day_hours', 'default_shift_id'];
+
+    public const OVERTIME_MODES = ['days', 'hours', 'both', 'off'];
+    public const OVERTIME_ROUNDS = [1, 15, 30, 60];
+
+    /** Everything HR sets for working out attendance and pay, on one page. */
+    public function rules(): void
+    {
+        Auth::requirePermission('settings');
+        view('settings/rules', [
+            'title' => __('Attendance and pay rules'),
+            's' => Settings::all(),
+            'shifts' => SetupController::shiftRows(),
+            'shiftHours' => round(AttendanceEngine::shiftInfo(AttendanceEngine::defaultShift())['minutes'] / 60, 2),
+            'drafts' => array_column(DB::all("SELECT period FROM payroll_runs WHERE status = 'draft' ORDER BY period"), 'period'),
+            'canOrganize' => Auth::can('organization'),
+        ]);
+    }
+
+    public function saveRules(): void
+    {
+        Auth::requirePermission('settings');
+        $before = Settings::all();
+        $wrong = [];
+        foreach (self::RULES as $key => [$min, $max, $label]) {
+            $v = input($key);
+            if (is_numeric($v) && (float) $v >= $min && (float) $v <= $max) {
+                Settings::set($key, (string) (float) $v);
+            } else {
+                $wrong[] = __(':label (from :min to :max)', [':label' => __($label), ':min' => $min, ':max' => $max]);
+            }
+        }
+        if (in_array(input('overtime_mode'), self::OVERTIME_MODES, true)) {
+            Settings::set('overtime_mode', (string) input('overtime_mode'));
+        }
+        if (in_array(input_int('overtime_round_minutes'), self::OVERTIME_ROUNDS, true)) {
+            Settings::set('overtime_round_minutes', (string) input_int('overtime_round_minutes'));
+        }
+        foreach (['late_after_grace', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
+            Settings::set($key, input($key) ? '1' : '0');
+        }
+        $shift = input_int('default_shift_id');
+        Settings::set('default_shift_id', $shift && DB::val('SELECT id FROM shifts WHERE id = ?', [$shift]) ? (string) $shift : '');
+
+        $after = Settings::all();
+        $changed = array_filter(self::PAY_RULES, static fn ($k) => (string) ($before[$k] ?? '') !== (string) ($after[$k] ?? ''));
+        $again = $changed ? \App\Services\PayrollService::recalculateDrafts() : [];
+        flash('success', __('Settings saved.') . ($again ? ' ' . __('The draft payroll of :months was worked out again.', [':months' => implode(', ', $again)]) : ''));
+        if ($wrong) {
+            flash('error', __('Not changed, the number is not allowed: :list', [':list' => implode(' · ', $wrong)]));
+        }
+        redirect('/settings/rules');
     }
 
     public function email(): void

@@ -1,5 +1,6 @@
 <?php $chk = static fn (string $k) => checked(($s[$k] ?? '0') === '1'); ?>
 <?= render('settings/_tabs', ['active' => 'general']) ?>
+<p class="hint"><?= e(__('Overtime, hours, lateness, pay, permissions and missions are on')) ?> <a href="<?= e(url('/settings/rules')) ?>"><b><?= e(__('Attendance and pay rules')) ?></b></a>.</p>
 <form method="post" action="<?= e(url('/settings')) ?>">
   <?= csrf_field() ?>
   <div class="grid grid-2">
@@ -10,32 +11,12 @@
           <div class="field"><label><?= e(__('Time zone')) ?></label>
             <select name="timezone"><?php foreach (DateTimeZone::listIdentifiers() as $tz): ?><option<?= selected($s['timezone'], $tz) ?>><?= e($tz) ?></option><?php endforeach; ?></select></div>
           <div class="field"><label><?= e(__('Currency')) ?></label><input type="text" name="currency" value="<?= e($s['currency']) ?>" maxlength="10"></div>
-          <div class="field full"><label><?= e(__('Default shift')) ?></label>
-            <select name="default_shift_id"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?></option><?php endforeach; ?></select></div>
         </div></div>
 
       <div class="card"><div class="card-header"><h2><?= icon('user') ?> <?= e(__('Accounts')) ?></h2></div>
         <div class="card-body stack" style="gap:12px">
           <label class="check"><input type="checkbox" name="allow_registration" value="1"<?= $chk('allow_registration') ?>> <span><?= e(__('Let employees create their own account (employee code + national ID)')) ?></span></label>
           <p class="hint" style="margin:0"><?= e(__('New accounts are employee accounts. To make someone HR, change their role on the Users page.')) ?></p>
-        </div></div>
-
-      <div class="card"><div class="card-header"><h2><?= icon('calendar') ?> <?= e(__('Absence alerts')) ?></h2></div>
-        <div class="card-body form-grid">
-          <div class="field full"><label><?= e(__('Days absent in a row that count as an absence streak')) ?></label>
-            <input type="number" name="absence_streak_days" value="<?= e((int) $s['absence_streak_days']) ?>" min="2" max="60" step="1">
-            <span class="hint"><?= e(__('Working days only: weekends and holidays are skipped; a day at work, on leave or on a mission ends the streak. The dashboard lists these employees.')) ?></span></div>
-        </div></div>
-
-      <div class="card"><div class="card-header"><h2><?= e(__('Payroll rules')) ?></h2></div>
-        <div class="card-body form-grid">
-          <div class="field"><label><?= e(__('Day divisor')) ?> <span class="hint"><?= e(__('daily rate = salary ÷ this')) ?></span></label><input type="number" name="day_divisor" value="<?= e($s['day_divisor']) ?>" min="1" max="31" step="1"></div>
-          <div class="field"><label><?= e(__('Overtime rate')) ?> <span class="hint"><?= e(__('× daily rate, for each day worked on a day off or a holiday')) ?></span></label><input type="number" name="overtime_rate" value="<?= e($s['overtime_rate']) ?>" min="0" max="10" step="0.05"></div>
-          <div class="field"><label><?= e(__('Least work on a day off to count (min)')) ?></label><input type="number" name="overtime_min_minutes" value="<?= e($s['overtime_min_minutes']) ?>" min="0" max="600"></div>
-          <div class="field"><label><?= e(__('Lateness deduction rate')) ?> <span class="hint"><?= e(__('× minute rate, 0 = off')) ?></span></label><input type="number" name="late_deduction_rate" value="<?= e($s['late_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
-          <div class="field"><label><?= e(__('Absence deduction rate')) ?> <span class="hint"><?= e(__('× daily rate, 0 = off')) ?></span></label><input type="number" name="absence_deduction_rate" value="<?= e($s['absence_deduction_rate']) ?>" min="0" max="10" step="0.05"></div>
-          <label class="check full"><input type="checkbox" name="payroll_finance_approval" value="1"<?= $chk('payroll_finance_approval') ?>> <span><?= e(__('Finance approves the payroll before payslips are released')) ?>
-            <small class="hint"><?= e(__('HR sends the month to Finance. Users with the page "Approve payroll" (Users page) approve it or return it with a note.')) ?></small></span></label>
         </div></div>
     </div>
 
@@ -54,11 +35,6 @@
             <p style="margin:0" data-ceo><?php if ($ceo): ?><a href="<?= e(url('/employees/' . $ceo['id'], ['tab' => 'access'])) ?>"><b><?= e(full_name($ceo)) ?></b></a> <span class="muted"><?= e($ceo['code']) ?></span><?php else: ?><span class="muted"><?= e(__('Nobody yet')) ?></span><?php endif; ?></p>
             <p class="hint" style="margin:4px 0 0"><?= e(__('Collectors (employees in a team): team leader → head of collection → HR. Core staff (no team) and heads of collection: HR decides; the CEO is told and sees them on the Approvals page.')) ?>
               <?= e(__('To make the CEO, give their login the role "CEO": employee page → Fingerprint & login, or the Users page.')) ?></p></div>
-          <div class="form-grid">
-            <div class="field"><label><?= e(__('Max permissions per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_per_month" value="<?= e($s['permission_max_per_month']) ?>" min="0" max="31"></div>
-            <div class="field"><label><?= e(__('Max permission hours per month')) ?> <span class="hint"><?= e(__('0 = no limit')) ?></span></label><input type="number" name="permission_max_hours_month" value="<?= e($s['permission_max_hours_month']) ?>" min="0" max="200" step="0.5"></div>
-          </div>
-          <label class="check"><input type="checkbox" name="mission_requires_attachment" value="1"<?= $chk('mission_requires_attachment') ?>> <span><?= e(__('Missions need an attachment: the employee sends a photo of the mission with the request')) ?></span></label>
         </div></div>
 
       <div class="card"><div class="card-header"><h2><?= icon('fingerprint') ?> <?= e(__('Phone / laptop fingerprint')) ?></h2></div>

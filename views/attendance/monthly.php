@@ -17,7 +17,7 @@
     <thead><tr>
       <th><?= e(__('Employee')) ?></th><th class="right"><?= e(__('Working days')) ?></th><th class="right"><?= e(__('Present')) ?></th><th class="right"><?= e(__('Late days')) ?></th>
       <th class="right"><?= e(__('Absent')) ?></th><th class="right"><?= e(__('Leave')) ?></th><th class="right"><?= e(__('Worked')) ?></th><th class="right"><?= e(__('Late')) ?></th>
-      <th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(__('Overtime days')) ?></th><th class="right"><?= e(__('Missing check-out')) ?></th>
+      <th class="right"><?= e(__('Early leave')) ?></th><th class="right"><?= e(overtime_label()) ?></th><th class="right"><?= e(__('Missing check-out')) ?></th>
     </tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $t = $r['total']; ?>
@@ -27,7 +27,7 @@
         <td class="right num"><?= $t['absent'] ? '<b style="color:var(--danger)">' . $t['absent'] . '</b>' : 0 ?><?= taken_off($t['absent'], $t['removed']['absent']) ?></td>
         <td class="right num"><?= $t['paid_leave'] + $t['unpaid_leave'] ?></td>
         <td class="right num"><?= e(fmt_minutes($t['worked'])) ?></td><td class="right num"><?= e(fmt_minutes($t['late'])) ?></td>
-        <td class="right num"><?= e(fmt_minutes($t['early'])) ?></td><td class="right num"><?= e(fmt_overtime($t['overtime'])) ?><?= taken_off($t['overtime'], $t['removed']['overtime']) ?></td>
+        <td class="right num"><?= e(fmt_minutes($t['early'])) ?></td><td class="right num"><?= e(overtime_text($t)) ?><?= overtime_taken_off($t) ?></td>
         <td class="right num"><?= $t['incomplete'] ?: '—' ?></td>
       </tr>
     <?php endforeach; ?>

@@ -14,9 +14,17 @@ final class Settings
         'absence_streak_days'    => '3',    // working days absent in a row that count as انقطاع on the dashboard
         // Payroll
         'day_divisor'            => '30',   // daily rate = monthly salary / divisor
-        'overtime_rate'          => '1.5',  // an overtime day = daily rate × this
-        'overtime_min_minutes'   => '30',   // less work than this on a day off is not an overtime day
-        'late_deduction_rate'    => '1',    // late / early-leave minute deduction multiplier
+        'pay_day_hours'          => '0',    // hours in a day's pay (minute rate = daily rate / them); 0 = the hours of the employee's shift
+        'overtime_mode'          => 'days', // days (a day off worked = a day) | hours (after the shift and on days off) | both (days off in days, after the shift in hours) | off
+        'overtime_rate'          => '1.5',  // work on a day off or a holiday: daily (or minute) rate × this
+        'overtime_hour_rate'     => '1.35', // time after the shift: minute rate × this
+        'overtime_min_minutes'   => '30',   // less work than this on a day off is not overtime
+        'overtime_after_minutes' => '30',   // staying less than this after the shift is not overtime
+        'overtime_half_day_hours' => '0',   // a day off worked for less than this counts half a day; 0 = always a whole day
+        'overtime_round_minutes' => '1',    // overtime hours of a day go down to the nearest 1 / 15 / 30 / 60 minutes
+        'late_after_grace'       => '0',    // lateness counted from the end of the grace period instead of the shift start
+        'late_deduction_rate'    => '1',    // late minute deduction multiplier
+        'early_deduction_rate'   => '1',    // early-leave minute deduction multiplier
         'absence_deduction_rate' => '1',    // absent day deduction multiplier
         'payroll_finance_approval' => '1',  // HR sends the month's payroll to Finance, which approves it before payslips are released
         // Phone / laptop fingerprint (WebAuthn) and the kiosk: an extra the admin turns on. Off = attendance comes from the fingerprint terminals only
@@ -42,7 +50,9 @@ final class Settings
         'ceo_id'                 => '',     // the CEO: the employee whose login has the CEO role (set from the login, not the Settings page)
         // Permissions (إذن)
         'permission_max_per_month'   => '0', // 0 = no limit
-        'permission_max_hours_month' => '0', // 0 = no limit
+        'permission_max_hours_month' => '2', // 0 = no limit
+        // Missions (مأمورية)
+        'mission_max_hours_month'    => '0', // 0 = no limit; a whole day counts the employee's hours that day
         'mission_requires_attachment' => '1', // employees send a photo of the mission with the request
         // Email notifications
         'mail_enabled'               => '0',

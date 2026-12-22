@@ -17,7 +17,7 @@
         <td class="actions">
           <button type="button" class="link-btn" data-open="shift-dialog" data-title="<?= e(__('Edit shift')) ?>" data-action="<?= e(url('/shifts/' . $s['id'])) ?>"
             data-values="<?= e(json_encode(['name' => $s['name'], 'start_time' => substr($s['start_time'], 0, 5), 'end_time' => substr($s['end_time'], 0, 5), 'grace_minutes' => (int) $s['grace_minutes'], 'weekend_days' => array_values($off)])) ?>"><?= e(__('Edit')) ?></button>
-          &nbsp;<form method="post" action="<?= e(url('/shifts/' . $s['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this shift?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Delete')) ?></button></form>
+          &nbsp;<form method="post" action="<?= e(url('/shifts/' . $s['id'] . '/delete')) ?>" data-confirm="<?= e(__('Delete this shift?')) ?>"><?= csrf_field() ?><?php if (!empty($back)): ?><input type="hidden" name="back" value="<?= e($back) ?>"><?php endif; ?><button class="link-btn danger"><?= e(__('Delete')) ?></button></form>
         </td>
       </tr>
     <?php endforeach; ?>
@@ -27,7 +27,7 @@
 </div>
 <dialog id="shift-dialog">
   <form method="post" action="<?= e(url('/shifts')) ?>">
-    <?= csrf_field() ?>
+    <?= csrf_field() ?><?php if (!empty($back)): ?><input type="hidden" name="back" value="<?= e($back) ?>"><?php endif; ?>
     <div class="card-header"><h2 data-dialog-title><?= e(__('New shift')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body form-grid">
       <div class="field full"><label><?= e(__('Name')) ?></label><input type="text" name="name" required maxlength="80"></div>

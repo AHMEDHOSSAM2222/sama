@@ -23,6 +23,7 @@
     <div class="card-header"><h2><?= e(__('Request mission')) ?></h2></div>
     <div class="card-body stack" style="gap:12px">
       <?= render('requests/_mission_form') ?>
+      <p class="hint" style="margin:0"><?= $limit ? e(__('This month')) . ': ' . e(__(':used of :max hours', [':used' => fmt_used($used), ':max' => fmt_minutes($limit)])) : e(__('Missions have no monthly limit.')) ?></p>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>
       <?= render('me/_route', ['route' => $route]) ?>
     </div>

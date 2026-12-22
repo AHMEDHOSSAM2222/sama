@@ -35,10 +35,22 @@ $num = static fn ($n) => rtrim(rtrim(number_format((float) $n, 1, '.', ''), '0')
     <?= csrf_field() ?><input type="hidden" name="month" value="<?= e($month) ?>">
     <div class="card-header"><h2><?= e(__('Adjust the month')) ?>: <?= e(full_name($emp)) ?> · <?= e($month) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body form-grid">
-      <?php foreach (['absent_days' => ['Absent days to take off', $total['absent']], 'overtime_days' => ['Overtime days to take off', $total['overtime']]] as $name => [$label, $has]): ?>
+      <?php $mode = App\Core\Settings::get('overtime_mode'); // the overtime as Settings count it
+      foreach (array_filter([
+          'absent_days' => ['Absent days to take off', $total['absent']],
+          'overtime_days' => in_array($mode, ['days', 'both'], true) ? ['Overtime days to take off', $total['overtime']] : null,
+      ]) as $name => [$label, $has]): ?>
       <div class="field"><label><?= e(__($label)) ?></label>
         <input type="number" name="<?= $name ?>" min="0" max="<?= e($num($has)) ?>" step="0.5" value="0" inputmode="decimal"<?= $has ? '' : ' disabled' ?>>
         <span class="hint"><?= e(__('Now')) ?> <b><?= e($num($has)) ?></b> · <?= e(__('After')) ?> <b data-left="<?= $name ?>" data-from="<?= e($num($has)) ?>"><?= e($num($has)) ?></b></span></div>
+      <?php endforeach; ?>
+      <?php foreach (array_filter([
+          'overtime_after' => in_array($mode, ['hours', 'both'], true) ? ['Overtime hours after the shift to take off', $total['overtime_after']] : null,
+          'overtime_off' => $mode === 'hours' ? ['Overtime hours on days off to take off', $total['overtime_off']] : null,
+      ]) as $name => [$label, $has]): $was = $has ? fmt_minutes($has) : '0:00'; ?>
+      <div class="field"><label><?= e(__($label)) ?></label>
+        <input type="text" name="<?= $name ?>" value="0:00" dir="ltr" inputmode="numeric" pattern="\d{1,3}(:[0-5]\d|\.\d{1,2})?" title="<?= e(__('Write the hours like 1:30 or 1.5.')) ?>"<?= $has ? '' : ' disabled' ?>>
+        <span class="hint"><?= e(__('Now')) ?> <b><?= e($was) ?></b> · <?= e(__('After')) ?> <b data-left="<?= $name ?>" data-from="<?= (int) $has ?>" data-hours><?= e($was) ?></b></span></div>
       <?php endforeach; ?>
       <div class="field full"><label><?= e(__('Reason')) ?> <span class="hint"><?= e(__('the employee sees it')) ?></span></label>
         <input type="text" name="reason" maxlength="255" required placeholder="<?= e(__('e.g. came in on days off this month')) ?>"></div>

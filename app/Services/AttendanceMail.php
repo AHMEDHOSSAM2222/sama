@@ -123,7 +123,7 @@ final class AttendanceMail
             if ($t['scheduled'] === 0) {
                 continue; // hired after the month
             }
-            $data = ['month' => $month] + array_intersect_key($t, array_flip(['scheduled', 'present', 'late_days', 'late', 'absent', 'paid_leave', 'unpaid_leave', 'mission', 'worked', 'overtime', 'early']));
+            $data = ['month' => $month] + array_intersect_key($t, array_flip(['scheduled', 'present', 'late_days', 'late', 'absent', 'paid_leave', 'unpaid_leave', 'mission', 'worked', 'overtime', 'overtime_off', 'overtime_after', 'early']));
             $people[(int) $id] = ['employee' => $row['employee'], 'data' => $data];
             if ($toEmployee) {
                 self::deliver((int) $id, 'attendance_month', $data, '/me/attendance?month=' . $month);
@@ -156,7 +156,7 @@ final class AttendanceMail
             $headers = match ($type) {
                 'late' => [__('Employee'), __('Team / department'), __('Shift starts'), __('Check in'), __('Late')],
                 'absent' => [__('Employee'), __('Team / department')],
-                default => [__('Employee'), __('Present'), __('Late days'), __('Absent'), __('Leave') . ' (' . __('Paid') . ' / ' . __('Unpaid') . ')', __('Overtime days')],
+                default => [__('Employee'), __('Present'), __('Late days'), __('Absent'), __('Leave') . ' (' . __('Paid') . ' / ' . __('Unpaid') . ')', overtime_label()],
             };
             $row = static function (array $p) use ($type): array {
                 $e = $p['employee'];
@@ -167,7 +167,7 @@ final class AttendanceMail
                     'late' => [$who, $where, $d['start'], (string) $d['in'], fmt_minutes($d['late'])],
                     'absent' => [$who, $where],
                     default => [$who, $d['present'] . ' / ' . $d['scheduled'], $d['late_days'] . ' (' . (fmt_minutes((int) $d['late']) ?: '0:00') . ')',
-                        $d['absent'], $d['paid_leave'] . ' / ' . $d['unpaid_leave'], $d['overtime']],
+                        $d['absent'], $d['paid_leave'] . ' / ' . $d['unpaid_leave'], overtime_text($d)],
                 };
             };
             $link = $type === 'monthly' ? '/attendance/monthly?month=' . $when['month'] : '/attendance?date=' . $when['date'];
@@ -211,7 +211,7 @@ final class AttendanceMail
                     __('Leave') => __('Paid') . ' ' . $data['paid_leave'] . ' · ' . __('Unpaid') . ' ' . $data['unpaid_leave'],
                     __('Mission') => $data['mission'],
                     __('Worked hours') => fmt_minutes((int) $data['worked']),
-                    __('Overtime days') => $data['overtime'],
+                    overtime_label() => ($ot = overtime_text($data)) === '—' ? '0' : $ot,
                 ];
             }
             $intro = $kind === 'attendance_month' ? '' : Mailer::paragraph($text['body']);

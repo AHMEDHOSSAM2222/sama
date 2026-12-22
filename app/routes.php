@@ -161,6 +161,8 @@ $r->post('/holidays/{id}/delete', [C\SetupController::class, 'deleteHoliday']);
 // Settings & users (admin)
 $r->get('/settings', [C\SettingsController::class, 'index']);
 $r->post('/settings', [C\SettingsController::class, 'save']);
+$r->get('/settings/rules', [C\SettingsController::class, 'rules']);
+$r->post('/settings/rules', [C\SettingsController::class, 'saveRules']);
 $r->post('/settings/kiosk-key', [C\SettingsController::class, 'regenerateKioskKey']);
 $r->get('/settings/email', [C\SettingsController::class, 'email']);
 $r->post('/settings/email', [C\SettingsController::class, 'saveEmail']);

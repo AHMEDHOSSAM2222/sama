@@ -198,6 +198,8 @@ final class MeController
         view('me/missions', [
             'route' => Workflow::route((int) $user['employee_id']),
             'title' => __('My missions'),
+            'limit' => RequestService::missionLimit(),
+            'used' => RequestService::missionLimit() ? RequestService::missionMinutes((int) $user['employee_id'], date('Y-m')) : 0,
             'rows' => $rows,
             'steps' => Workflow::steps('mission', array_map('intval', array_column($rows, 'id'))),
         ]);

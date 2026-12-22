@@ -81,7 +81,10 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
           <?= $nav('/leave-types', 'Leave types', 'leave') ?>
         <?php endif; ?>
         <?php if (Auth::isAdmin()): ?><?= $nav('/users', 'Users and permissions', 'user') ?><?php endif; ?>
-        <?php if ($can('settings')): ?><?= $nav('/settings', 'Settings', 'settings') ?><?php endif; ?>
+        <?php if ($can('settings')): ?>
+          <?= $nav('/settings', 'Settings', 'settings', $current === '/settings/rules') ?>
+          <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/settings/rules', 'Attendance and pay rules', 'money')) ?>
+        <?php endif; ?>
       <?php endif; ?>
       <?php if ($u && $u['employee_id']): ?>
         <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>

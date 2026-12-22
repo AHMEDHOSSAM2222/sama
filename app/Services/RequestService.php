@@ -56,7 +56,7 @@ final class RequestService
             $maxMinutes = (int) round(Settings::float('permission_max_hours_month') * 60);
             if ($maxMinutes > 0 && (int) $used['minutes'] + $minutes > $maxMinutes) {
                 throw new \DomainException(__('Monthly limit reached: :h hours of permissions per month (:left left).', [
-                    ':h' => Settings::get('permission_max_hours_month'), ':left' => fmt_minutes(max(0, $maxMinutes - (int) $used['minutes'])) ?: '0:00',
+                    ':h' => Settings::get('permission_max_hours_month'), ':left' => fmt_used(max(0, $maxMinutes - (int) $used['minutes'])),
                 ]));
             }
 
@@ -115,6 +115,15 @@ final class RequestService
             if ($overlap) {
                 throw new \DomainException(__('This period overlaps another mission.'));
             }
+            $max = self::missionLimit();
+            for ($m = substr($start, 0, 7); $max > 0 && $m <= substr($end, 0, 7); $m = substr(add_days(month_bounds($m)[1], 1), 0, 7)) {
+                $used = self::missionMinutes($employeeId, $m);
+                if ($used + self::missionTime($employeeId, $m, $start, $end, $from, $to) > $max) {
+                    throw new \DomainException(__('Monthly limit reached: :h hours of missions per month (:left left).', [
+                        ':h' => Settings::get('mission_max_hours_month'), ':left' => fmt_used(max(0, $max - $used)),
+                    ]));
+                }
+            }
             $file = $attachment !== null ? LeaveService::checkAttachment($attachment['tmp']) : null;
             if ($file === null && $requireAttachment && Settings::get('mission_requires_attachment') === '1') {
                 throw new \DomainException(__('A mission needs an attachment: a photo of the mission (JPG, PNG or PDF).'));
@@ -136,6 +145,34 @@ final class RequestService
             $approved ? Workflow::approveDirectly('mission', $id, $employeeId, $userId) : Workflow::start('mission', $id, $employeeId);
             return $id;
         });
+    }
+
+    /** Minutes of missions an employee may have in a month (Settings); 0 = no limit. */
+    public static function missionLimit(): int
+    {
+        return (int) round(Settings::float('mission_max_hours_month') * 60);
+    }
+
+    /** Minutes of an employee's missions in a month, waiting or approved. */
+    public static function missionMinutes(int $employeeId, string $month): int
+    {
+        [$first, $last] = month_bounds($month);
+        $total = 0;
+        foreach (DB::all("SELECT * FROM missions WHERE employee_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?", [$employeeId, $last, $first]) as $m) {
+            $total += self::missionTime($employeeId, $month, $m['start_date'], $m['end_date'], $m['from_time'], $m['to_time']);
+        }
+        return $total;
+    }
+
+    /** The minutes of one mission that fall in a month: its times, or the employee's usual hours for each working day. */
+    private static function missionTime(int $employeeId, string $month, string $start, string $end, ?string $from, ?string $to): int
+    {
+        if ($from !== null) {
+            return intdiv(wall_ts("$start $to") - wall_ts("$start $from"), 60);
+        }
+        [$first, $last] = month_bounds($month);
+        $days = LeaveService::workingDays($employeeId, max($start, $first), min($end, $last));
+        return (int) round($days * (AttendanceEngine::employees(['employee_id' => $employeeId])[$employeeId]['shift']['minutes'] ?? 480));
     }
 
     /** Permission usage this month (for the request form). */

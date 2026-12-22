@@ -300,9 +300,9 @@ final class EmployeeController
                 [__('Reference number'), $emp['reference_number']], [__('Address'), $emp['address']],
                 [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
             ]],
-            ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Note'],
+            ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Note'],
                 'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), $d['in'] ? fmt_time($d['in']) : '',
-                    $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'],
+                    $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
             ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
                 'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts

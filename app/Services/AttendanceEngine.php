@@ -291,7 +291,7 @@ final class AttendanceEngine
 
         $today = today();
         $nowTs = wall_ts(now());
-        $otMin = Settings::int('overtime_min_minutes');
+        $rules = self::rules();
         $dates = date_range($from, $to);
         $adjustments = MonthAdjustment::active($ids, $from, $to);
         $result = [];
@@ -317,7 +317,7 @@ final class AttendanceEngine
                 }
                 $days[$date] = self::dayRecord(
                     $emp, $date, $dayTs, $winEnd, $dayPunches, self::holidayFor($holidays, $emp, $date, $plan), $leaves[$id][$date] ?? null,
-                    $missions[$id][$date] ?? null, $windows[$id][$date] ?? [], $today, $nowTs, $otMin, $plan
+                    $missions[$id][$date] ?? null, $windows[$id][$date] ?? [], $today, $nowTs, $rules, $plan
                 );
                 $plan = $next;
             }
@@ -326,9 +326,25 @@ final class AttendanceEngine
         return $result;
     }
 
+    /** How overtime and lateness are counted (Settings → Attendance and pay). */
+    private static function rules(): array
+    {
+        $mode = (string) Settings::get('overtime_mode');
+        return [
+            'off_days' => in_array($mode, ['days', 'both'], true), // a day off worked counts as a day …
+            'off_hours' => $mode === 'hours',                      // … or its hours
+            'after_hours' => in_array($mode, ['hours', 'both'], true),
+            'off_min' => Settings::int('overtime_min_minutes'),
+            'after_min' => Settings::int('overtime_after_minutes'),
+            'half_day' => (int) round(Settings::float('overtime_half_day_hours') * 60),
+            'round' => max(1, Settings::int('overtime_round_minutes')),
+            'after_grace' => Settings::bool('late_after_grace'),
+        ];
+    }
+
     private static function dayRecord(
         array $emp, string $date, int $dayTs, int $winEnd, array $punches, ?string $holiday, ?array $leave,
-        ?string $mission, array $windows, string $today, int $nowTs, int $otMin, array $plan
+        ?string $mission, array $windows, string $today, int $nowTs, array $rules, array $plan
     ): array {
         $s = $emp['shift'];
         $dow = (int) gmdate('w', $dayTs);
@@ -339,7 +355,8 @@ final class AttendanceEngine
 
         $r = [
             'date' => $date, 'dow' => $dow, 'status' => '', 'in' => null, 'out' => null,
-            'punches' => count($punches), 'worked' => 0, 'late' => 0, 'early' => 0, 'overtime' => 0,
+            'punches' => count($punches), 'worked' => 0, 'late' => 0, 'early' => 0,
+            'overtime' => 0, 'overtime_off' => 0, 'overtime_after' => 0, // days; minutes on a day off; minutes after the shift
             'holiday' => $holiday, 'leave' => $leave, 'mission' => $mission, 'offday' => $offday,
             'permission' => array_sum(array_map(static fn ($w) => $w[3], $windows)),
             'open' => false, 'incomplete' => false,
@@ -365,16 +382,27 @@ final class AttendanceEngine
 
             if ($offday) {
                 $r['status'] = 'present';
-                $r['overtime'] = $last !== null && $r['worked'] >= max(1, $otMin) ? 1 : 0; // a day worked on a day off or a holiday: one overtime day
+                if ($last !== null && $r['worked'] >= max(1, $rules['off_min'])) { // a day worked on a day off or a holiday
+                    if ($rules['off_days']) {
+                        $r['overtime'] = $r['worked'] < $rules['half_day'] ? 0.5 : 1;
+                    } elseif ($rules['off_hours']) {
+                        $r['overtime_off'] = $r['worked'] - $r['worked'] % $rules['round'];
+                    }
+                }
             } else {
                 $lateSeconds = $first - $start;
                 if ($lateSeconds > 0) {
                     $lateSeconds -= self::covered($start, $first, $windows);
                 }
-                $r['late'] = $lateSeconds > $s['grace'] * 60 ? intdiv($lateSeconds, 60) : 0;
+                $grace = $s['grace'] * 60;
+                $r['late'] = $lateSeconds > $grace ? intdiv($lateSeconds - ($rules['after_grace'] ? $grace : 0), 60) : 0;
                 if ($last !== null) {
                     $earlySeconds = $last < $end ? $end - $last - self::covered($last, $end, $windows) : 0;
-                    $r['early'] = max(0, intdiv($earlySeconds, 60)); // staying after the shift is not overtime: only days off are
+                    $r['early'] = max(0, intdiv($earlySeconds, 60));
+                    $stayed = intdiv(max(0, $last - $end), 60);
+                    if ($rules['after_hours'] && $stayed >= max(1, $rules['after_min'])) {
+                        $r['overtime_after'] = $stayed - $stayed % $rules['round'];
+                    }
                 }
                 $r['status'] = $r['late'] > 0 ? 'late' : 'present';
             }
@@ -456,7 +484,7 @@ final class AttendanceEngine
         $t = [
             'scheduled' => 0, 'present' => 0, 'late_days' => 0, 'absent' => 0, 'paid_leave' => 0,
             'unpaid_leave' => 0, 'offday_worked' => 0, 'worked' => 0, 'late' => 0, 'early' => 0,
-            'overtime' => 0, 'incomplete' => 0, 'mission' => 0, 'permission' => 0,
+            'overtime' => 0, 'overtime_off' => 0, 'overtime_after' => 0, 'incomplete' => 0, 'mission' => 0, 'permission' => 0,
         ];
         foreach ($days as $d) {
             if ($d['status'] === 'not_hired' || $d['status'] === 'upcoming') {
@@ -479,6 +507,8 @@ final class AttendanceEngine
             $t['late'] += $d['late'];
             $t['early'] += $d['early'];
             $t['overtime'] += $d['overtime'];
+            $t['overtime_off'] += $d['overtime_off'];
+            $t['overtime_after'] += $d['overtime_after'];
             $t['incomplete'] += $d['incomplete'] ? 1 : 0;
             $t['permission'] += $d['permission'];
         }
@@ -493,14 +523,16 @@ final class AttendanceEngine
     public static function totals(array $row): array
     {
         $days = $row['days'];
-        $removed = ['absent' => 0, 'overtime' => 0, 'late' => 0, 'early' => 0, 'late_days' => 0];
+        $removed = ['absent' => 0, 'overtime' => 0, 'overtime_off' => 0, 'overtime_after' => 0, 'late' => 0, 'early' => 0, 'late_days' => 0];
         $byDay = [];
-        $month = ['absent' => 0.0, 'overtime' => 0.0];
+        $month = ['absent' => 0.0, 'overtime' => 0.0, 'overtime_off' => 0, 'overtime_after' => 0];
         foreach ($row['adjustments'] as $a) {
             $date = $a['work_date'];
             if ($date === null) {
                 $month['absent'] += (float) $a['absent_days'];
                 $month['overtime'] += (float) $a['overtime_days'];
+                $month['overtime_off'] += (int) $a['overtime_off_minutes'];
+                $month['overtime_after'] += (int) $a['overtime_after_minutes'];
                 continue;
             }
             if (!isset($days[$date])) {

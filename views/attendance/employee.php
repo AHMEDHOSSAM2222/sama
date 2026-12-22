@@ -12,7 +12,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <form method="get" action="<?= e(url($monthUrl)) ?>"><?php foreach ($extraQuery as $k => $v): ?><input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>"><?php endforeach; ?><input type="month" name="month" value="<?= e($month) ?>" data-autosubmit></form>
   <a class="btn btn-sm" href="<?= e(url($monthUrl, $extraQuery + ['month' => $next])) ?>">›</a>
   <span class="muted"><?= e(__('Shift')) ?>: <?= e($emp['shift']['name']) ?> (<?= e($emp['shift']['label']) ?>)</span>
-  <?php if ($adjust['can'] && ($total['absent'] || $total['overtime'])): ?><span class="spacer"></span><button type="button" class="btn btn-primary" data-open="adjust-month"><?= icon('edit') ?> <?= e(__('Adjust the month')) ?></button><?php endif; ?>
+  <?php if ($adjust['can'] && ($total['absent'] || $total['overtime'] || $total['overtime_off'] || $total['overtime_after'])): ?><span class="spacer"></span><button type="button" class="btn btn-primary" data-open="adjust-month"><?= icon('edit') ?> <?= e(__('Adjust the month')) ?></button><?php endif; ?>
 </div>
 <?php if ($adjust['locked']): ?><p class="hint" style="margin-top:-6px"><?= e($adjust['locked']) ?></p><?php endif; ?>
 
@@ -24,7 +24,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--info)"></span><?= e(__('Leave')) ?></div><div class="stat-value"><?= $total['paid_leave'] + $total['unpaid_leave'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $total['mission'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['worked'])) ?></div></div>
-  <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($total['overtime'])) ?><?= taken_off($total['overtime'], $off['overtime']) ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(overtime_label()) ?></div><div class="stat-value"><?= e(overtime_text($total)) ?><?= overtime_taken_off($total) ?></div></div>
 </div>
 
 <?= render('attendance/_adjustments', ['adjust' => $adjust, 'emp' => $emp, 'month' => $month, 'total' => $total]) ?>
@@ -43,7 +43,8 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
         <?php if ($d['late']): ?><small style="color:var(--warn)"><?= e(__('Late')) ?> <?= e(fmt_minutes($d['late'])) ?></small><?php endif; ?>
         <?php if ($cut['absent']): ?><small style="color:var(--ok)"><?= e(__('HR took the absence off')) ?></small><?php endif; ?>
         <?php if ($cut['late'] + $cut['early']): ?><small style="color:var(--ok)"><?= e(__('HR took off :time', [':time' => fmt_minutes($cut['late'] + $cut['early'])])) ?></small><?php endif; ?>
-        <?php if ($d['overtime']): ?><small style="color:var(--ok)"><?= e(__('Overtime day')) ?></small><?php endif; ?>
+        <?php if ($d['overtime']): ?><small style="color:var(--ok)"><?= e($d['overtime'] < 1 ? __('Half an overtime day') : __('Overtime day')) ?></small><?php endif; ?>
+        <?php if ($ot = $d['overtime_off'] + $d['overtime_after']): ?><small style="color:var(--ok)"><?= e(__('Overtime')) ?> <?= e(fmt_minutes($ot)) ?></small><?php endif; ?>
         <?php if ($d['holiday']): ?><small class="muted"><?= e($d['holiday']) ?></small><?php elseif ($d['leave'] && !$d['punches']): ?><small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
         <?php if ($d['mission']): ?><small style="color:var(--info)"><?= icon('globe') ?> <?= e($d['mission']) ?></small><?php endif; ?>
         <?php if ($d['permission']): ?><small class="muted"><?= e(__('Permission')) ?> <?= e(fmt_minutes($d['permission'])) ?></small><?php endif; ?>

@@ -8,7 +8,8 @@ use App\Core\DB;
 
 /**
  * What HR (or the admin) takes off an employee's month before payroll is closed:
- *   - days of the month: absent days and / or overtime days, each number written on its own (no fixed rate between them);
+ *   - off the month: absent days and / or overtime (days or hours, as Settings count it), each number written on its own
+ *     (no fixed rate between them);
  *   - one day: its absence, or some or all of its lateness / early leave.
  * The punches stay as they are: AttendanceEngine::totals() takes these off the month's totals, so the reports, the
  * employee's page and the payroll agree. The employee is told and sees each change with its reason. Once the month's
@@ -79,9 +80,9 @@ final class MonthAdjustment
     }
 
     /**
-     * @param array{date?:?string, absent_days?:mixed, overtime_days?:mixed, late_minutes?:mixed, early_minutes?:mixed} $change
+     * @param array{date?:?string, absent_days?:mixed, overtime_days?:mixed, overtime_off?:mixed, overtime_after?:mixed, late_minutes?:mixed, early_minutes?:mixed} $change
      *        with a date: that day's lateness / early leave (minutes) or its absence (absent_days = 1);
-     *        without: days off the month's totals
+     *        without: days off the month's totals; overtime_off / overtime_after are hours ("1:30" or 1.5)
      */
     public static function add(int $employeeId, string $month, array $change, string $reason, array $user): int
     {
@@ -94,7 +95,8 @@ final class MonthAdjustment
         }
         $date = ($change['date'] ?? '') ?: null;
         $values = $date === null
-            ? ['absent_days' => self::days($change['absent_days'] ?? 0), 'overtime_days' => self::days($change['overtime_days'] ?? 0)]
+            ? ['absent_days' => self::days($change['absent_days'] ?? 0), 'overtime_days' => self::days($change['overtime_days'] ?? 0),
+                'overtime_off_minutes' => self::hours($change['overtime_off'] ?? 0), 'overtime_after_minutes' => self::hours($change['overtime_after'] ?? 0)]
             : ['absent_days' => !empty($change['absent_days']) ? 1.0 : 0.0, 'late_minutes' => self::minutes($change['late_minutes'] ?? 0), 'early_minutes' => self::minutes($change['early_minutes'] ?? 0)];
         if (!array_filter($values)) {
             throw new \DomainException(__('Write how much to take off.'));
@@ -107,7 +109,8 @@ final class MonthAdjustment
             $now = AttendanceEngine::totals($row);
             // never more than there is left, so what the employee reads is what was really taken off
             if ($date === null) {
-                $left = ['absent_days' => $now['absent'], 'overtime_days' => $now['overtime']];
+                $left = ['absent_days' => $now['absent'], 'overtime_days' => $now['overtime'],
+                    'overtime_off_minutes' => $now['overtime_off'], 'overtime_after_minutes' => $now['overtime_after']];
             } else {
                 $day = $row['days'][$date] ?? throw new \DomainException(__('Choose a day of this month.'));
                 $off = $now['day_removed'][$date] ?? ['absent' => 0, 'late' => 0, 'early' => 0];
@@ -118,10 +121,12 @@ final class MonthAdjustment
             }
             foreach ($values as $field => $value) {
                 if ($value > $left[$field]) {
-                    $n = in_array($field, ['late_minutes', 'early_minutes'], true) ? (fmt_minutes((int) $left[$field]) === '—' ? '0:00' : fmt_minutes((int) $left[$field])) : (string) $left[$field];
+                    $n = str_ends_with($field, '_minutes') ? ($left[$field] > 0 ? fmt_minutes((int) $left[$field]) : '0:00') : (string) $left[$field];
                     throw new \DomainException(match ($field) {
                         'absent_days' => __('Only :n absent days are left to take off.', [':n' => $n]),
                         'overtime_days' => __('Only :n overtime days are left to take off.', [':n' => $n]),
+                        'overtime_off_minutes' => __('Only :n overtime hours on days off are left to take off.', [':n' => $n]),
+                        'overtime_after_minutes' => __('Only :n overtime hours after the shift are left to take off.', [':n' => $n]),
                         'late_minutes' => __('Only :n of lateness is left to take off that day.', [':n' => $n]),
                         default => __('Only :n of early leave is left to take off that day.', [':n' => $n]),
                     });
@@ -165,6 +170,8 @@ final class MonthAdjustment
             (float) $a['absent_days'] && !$a['work_date'] ? __('Absence: :days', [':days' => days_label((float) $a['absent_days'])]) : '',
             (float) $a['absent_days'] && $a['work_date'] ? __('The absence of :date', [':date' => fmt_date($a['work_date'])]) : '',
             (float) $a['overtime_days'] ? __('Overtime: :days', [':days' => days_label((float) $a['overtime_days'])]) : '',
+            (int) ($a['overtime_off_minutes'] ?? 0) ? __('Overtime on days off: :time hours', [':time' => fmt_minutes((int) $a['overtime_off_minutes'])]) : '',
+            (int) ($a['overtime_after_minutes'] ?? 0) ? __('Overtime after the shift: :time hours', [':time' => fmt_minutes((int) $a['overtime_after_minutes'])]) : '',
             (int) $a['late_minutes'] ? __('Lateness on :date: :time', [':date' => fmt_date($a['work_date']), ':time' => fmt_minutes((int) $a['late_minutes'])]) : '',
             (int) $a['early_minutes'] ? __('Early leave on :date: :time', [':date' => fmt_date($a['work_date']), ':time' => fmt_minutes((int) $a['early_minutes'])]) : '',
         ]);
@@ -194,7 +201,7 @@ final class MonthAdjustment
     private static function tell(int $id, string $kind, array $user): void
     {
         $a = DB::one('SELECT * FROM attendance_adjustments WHERE id = ?', [$id]);
-        $data = array_intersect_key($a, array_flip(['period', 'work_date', 'absent_days', 'overtime_days', 'late_minutes', 'early_minutes', 'reason']));
+        $data = array_intersect_key($a, array_flip(['period', 'work_date', 'absent_days', 'overtime_days', 'overtime_off_minutes', 'overtime_after_minutes', 'late_minutes', 'early_minutes', 'reason']));
         Notifier::employees([(int) $a['employee_id']], $kind, $data, '/me/attendance?month=' . $a['period']);
     }
 
@@ -206,6 +213,19 @@ final class MonthAdjustment
             throw new \DomainException(__('Write the days as a whole or half number, like 2 or 1.5.'));
         }
         return (float) $value;
+    }
+
+    /** Hours as "1:30" or 1.5. @return int minutes */
+    private static function hours(mixed $value): int
+    {
+        $value = trim((string) $value) ?: '0';
+        if (preg_match('/^(\d{1,3}):([0-5]\d)$/', $value, $m)) {
+            return (int) $m[1] * 60 + (int) $m[2];
+        }
+        if (!is_numeric($value) || (float) $value < 0 || (float) $value > 744) {
+            throw new \DomainException(__('Write the hours like 1:30 or 1.5.'));
+        }
+        return (int) round((float) $value * 60);
     }
 
     private static function minutes(mixed $value): int

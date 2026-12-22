@@ -231,8 +231,8 @@ foreach ($emps as $k => $e) {
 DB::update('devices', ['log_count' => $count], 'id = ?', [$device]);
 
 // Permissions and missions
-RequestService::createPermission($emps[0]['id'], add_days(today(), -2), '08:30', '10:30', 'late_arrival', 'Doctor appointment', true);
-RequestService::createPermission($emps[0]['id'], add_days(today(), 1), '15:00', '17:00', 'early_leave', 'Family matter');
+RequestService::createPermission($emps[0]['id'], add_days(today(), -2), '08:30', '09:30', 'late_arrival', 'Doctor appointment', true);
+RequestService::createPermission($emps[0]['id'], add_days(today(), 1), '16:00', '17:00', 'early_leave', 'Family matter');
 RequestService::createPermission($emps[3]['id'], add_days(today(), 2), '11:00', '12:30', 'during_day', 'Bank errand');
 RequestService::createMission($emps[4]['id'], add_days(today(), -3), add_days(today(), -3), null, null, 'Alexandria port', 'Receive shipment', true);
 RequestService::createMission($emps[0]['id'], add_days(today(), 5), add_days(today(), 5), '10:00', '14:00', 'Client office — Nasr City', 'System installation');

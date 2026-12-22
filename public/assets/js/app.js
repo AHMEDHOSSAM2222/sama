@@ -103,11 +103,50 @@
   );
   $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
 
+  // Settings → Attendance and pay: only the fields of the chosen way to count overtime, and what the rules give for a salary
+  $$('form[data-pay-rules]').forEach((form) => {
+    const num = (name) => Number(form.elements[name].value) || 0;
+    const show = (key, value, digits = 2) => $$(`[data-out="${key}"]`, form).forEach((el) => {
+      el.textContent = value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: digits });
+    });
+    const sync = () => {
+      const mode = form.elements.overtime_mode.value;
+      $$('[data-modes]', form).forEach((box) => {
+        const off = !box.dataset.modes.split(' ').includes(mode);
+        box.classList.toggle('hidden', off);
+        if (off) $$('input', box).forEach((el) => { if (!el.validity.valid) el.value = el.defaultValue; }); // a wrong number out of sight would stop the save
+      });
+      const day = (Number($('[data-salary]', form).value) || 0) / Math.max(1, num('day_divisor'));
+      const hours = num('pay_day_hours') || Number(form.dataset.shiftHours);
+      const hour = day / hours;
+      show('day', day); show('hours', hours); show('hour', hour);
+      show('ot-day', day * num('overtime_rate')); show('ot-off', hour * num('overtime_rate')); show('ot-after', hour * num('overtime_hour_rate'));
+      show('absent', day * num('absence_deduction_rate')); show('late', hour * num('late_deduction_rate')); show('early', hour * num('early_deduction_rate'));
+    };
+    form.addEventListener('input', (event) => {
+      const same = event.target.dataset.same; // one setting shown with the words of the chosen way
+      if (same) {
+        form.elements[same].value = event.target.value;
+        $$(`[data-same="${same}"]`, form).forEach((el) => { el.value = event.target.value; });
+      }
+      sync();
+    });
+    form.addEventListener('change', sync);
+    sync();
+  });
+
   // HR adjusts a month or a day: show only the parts this day has, never more than it has, and what stays after it
   $$('form[data-adjust]').forEach((form) => {
     const left = () => $$('[data-left]', form).forEach((out) => {
       const from = Number(out.dataset.from);
-      out.textContent = String(Math.max(0, from - (Number(form.elements[out.dataset.left].value) || 0)));
+      const value = form.elements[out.dataset.left].value;
+      if (out.dataset.hours !== undefined) { // "1:30" or 1.5
+        const [h, m] = value.split(':');
+        const left = Math.max(0, from - Math.round(Number(h || 0) * 60 + Number(m || 0)) || 0);
+        out.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+        return;
+      }
+      out.textContent = String(Math.max(0, from - (Number(value) || 0)));
     });
     form.addEventListener('input', left);
     form.addEventListener('values-applied', () => {

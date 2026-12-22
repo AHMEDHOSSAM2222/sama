@@ -29,11 +29,11 @@ final class TeamController
         }
         if (input('export')) {
             excel_download("team-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Status', 'Note'],
+                ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status', 'Note'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
-                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], self::statusText($r['day']['status']),
+                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), self::statusText($r['day']['status']),
                     $r['day']['holiday'] ?? ($r['day']['leave']['name'] ?? ($r['day']['mission'] ?? '')),
                 ], $rows));
         }
@@ -63,11 +63,11 @@ final class TeamController
         }
         if (input('export')) {
             excel_download("team-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Leave', 'Missions', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Working days', 'Present', 'Late days', 'Absent', 'Leave', 'Missions', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['total']['scheduled'], $r['total']['present'],
                     $r['total']['late_days'], $r['total']['absent'], $r['total']['paid_leave'] + $r['total']['unpaid_leave'], $r['total']['mission'],
-                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
+                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], overtime_hours($r['total']), $r['total']['incomplete'],
                 ], $rows));
         }
         view('team/monthly', [

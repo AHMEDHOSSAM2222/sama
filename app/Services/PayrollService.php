@@ -9,10 +9,11 @@ use App\Core\Settings;
 /**
  * Monthly payroll from attendance:
  *   daily rate   = base salary / day divisor (30 by default)
- *   minute rate  = daily rate / shift length in minutes
- *   + overtime   = overtime days (days off or holidays worked) × daily rate × overtime rate
+ *   minute rate  = daily rate / shift length in minutes (or a fixed number of hours, Settings)
+ *   + overtime   = overtime days (days off or holidays worked) × daily rate × overtime rate, or in hours:
+ *                  minutes on days off × minute rate × overtime rate + minutes after the shift × minute rate × hour rate
  *   − absence    = absent days × daily rate × absence rate
- *   − lateness   = (late + early-leave minutes) × minute rate × late rate
+ *   − lateness   = late minutes × minute rate × late rate + early-leave minutes × minute rate × early-leave rate
  *   − unpaid     = unpaid leave days × daily rate
  * Absent days, overtime days and late minutes are what is left after HR's adjustments of the month (MonthAdjustment).
  * Each payslip keeps its daily rate, so a deduction can also be shown in days (amount ÷ daily rate).
@@ -54,6 +55,21 @@ final class PayrollService
         });
     }
 
+    /** After the rules in Settings changed: works out every draft again. @return list<string> their months */
+    public static function recalculateDrafts(): array
+    {
+        $done = [];
+        foreach (DB::all("SELECT id, period FROM payroll_runs WHERE status = 'draft' ORDER BY period") as $run) {
+            try {
+                self::calculate((int) $run['id'], $run['period']);
+                $done[] = $run['period'];
+            } catch (\DomainException) {
+                // sent to Finance meanwhile
+            }
+        }
+        return $done;
+    }
+
     private static function calculateDraft(int $runId, string $period, ?int $employeeId): void
     {
         [$from, $to] = month_bounds($period);
@@ -67,7 +83,10 @@ final class PayrollService
 
         $divisor = max(1, Settings::float('day_divisor'));
         $otRate = Settings::float('overtime_rate');
+        $hourRate = Settings::float('overtime_hour_rate');
         $lateRate = Settings::float('late_deduction_rate');
+        $earlyRate = Settings::float('early_deduction_rate');
+        $payMinutes = (int) round(Settings::float('pay_day_hours') * 60); // 0 = the shift's own hours
         $absRate = Settings::float('absence_deduction_rate');
         $daysInMonth = (int) gmdate('t', wall_ts($from . ' 00:00:00'));
         $keep = [];
@@ -88,11 +107,11 @@ final class PayrollService
             $earned = round($base * $factor, 2);
             $allowances = round((float) $emp['allowances'] * $factor, 2);
             $daily = $base / $divisor;
-            $minute = $daily / max(1, $emp['shift']['minutes']);
+            $minute = $daily / max(1, $payMinutes ?: $emp['shift']['minutes']);
 
-            $overtimePay = round($t['overtime'] * $daily * $otRate, 2);
+            $overtimePay = round($t['overtime'] * $daily * $otRate + $t['overtime_off'] * $minute * $otRate + $t['overtime_after'] * $minute * $hourRate, 2);
             $absence = round($t['absent'] * $daily * $absRate, 2);
-            $late = round(($t['late'] + $t['early']) * $minute * $lateRate, 2);
+            $late = round(($t['late'] * $lateRate + $t['early'] * $earlyRate) * $minute, 2);
             $unpaid = round($t['unpaid_leave'] * $daily, 2);
             $bonus = (float) ($adjust[$empId]['bonus'] ?? 0);
             $other = (float) ($adjust[$empId]['other_deductions'] ?? 0);
@@ -104,7 +123,7 @@ final class PayrollService
                 'base_salary' => $base, 'daily_rate' => round($daily, 4), 'earned_base' => $earned, 'allowances' => $allowances,
                 'working_days' => $t['scheduled'], 'present_days' => $t['present'] + $t['mission'], 'absent_days' => $t['absent'],
                 'paid_leave_days' => $t['paid_leave'], 'unpaid_leave_days' => $t['unpaid_leave'],
-                'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => 0, 'overtime_days' => $t['overtime'],
+                'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => $t['overtime_off'] + $t['overtime_after'], 'overtime_days' => $t['overtime'],
                 'overtime_pay' => $overtimePay, 'absence_deduction' => $absence, 'late_deduction' => $late,
                 'unpaid_leave_deduction' => $unpaid, 'bonus' => $bonus, 'other_deductions' => $other,
                 'gross_pay' => $gross, 'total_deductions' => $deductions, 'net_pay' => round($gross - $deductions, 2),

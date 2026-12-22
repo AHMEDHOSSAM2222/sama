@@ -355,6 +355,10 @@ final class Installer
         }
         if ($version < 35) { // HR can take half a day off someone's absences
             DB::run('ALTER TABLE payslips MODIFY absent_days DECIMAL(5,1) NOT NULL DEFAULT 0');
+            Settings::set('early_deduction_rate', (string) Settings::get('late_deduction_rate')); // one rate for both until now
+            if (Settings::float('permission_max_hours_month') <= 0) {
+                Settings::set('permission_max_hours_month', '2'); // the company's rule; missions have no limit
+            }
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

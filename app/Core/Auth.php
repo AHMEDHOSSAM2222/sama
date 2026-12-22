@@ -26,7 +26,7 @@ final class Auth
         'devices'         => ['Fingerprint terminals', 'add terminals and send them commands'],
         'import'          => ['Import from Excel', 'import employees and attendance'],
         'organization'    => ['Organization', 'clients, teams, branches, departments, shifts, holidays, leave types'],
-        'settings'        => ['Settings', 'company settings, payroll rules, approval chain, kiosk'],
+        'settings'        => ['Settings', 'company settings, attendance and pay rules, approval chain, kiosk'],
     ];
 
     /** Any of these opens the attendance reports / the payroll / the leaves, permissions and missions; only 'attendance', 'payroll', 'payroll_approve' and 'requests' change them. */

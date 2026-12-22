@@ -28,11 +28,11 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Status'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], day_hours($r['day']),
                     $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
-                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], $r['day']['status'],
+                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), $r['day']['status'],
                 ], $rows));
         }
         [$rows, $pager] = paginate($rows);
@@ -151,13 +151,13 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Late (min) taken off by HR'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Overtime hours taken off by HR', 'Late (min) taken off by HR'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
                     $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
-                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
-                    $r['total']['removed']['absent'], $r['total']['removed']['overtime'], $r['total']['removed']['late'] + $r['total']['removed']['early'],
+                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], overtime_hours($r['total']), $r['total']['incomplete'],
+                    $r['total']['removed']['absent'], $r['total']['removed']['overtime'], overtime_hours($r['total']['removed']), $r['total']['removed']['late'] + $r['total']['removed']['early'],
                 ], $rows));
         }
         view('attendance/monthly', [
@@ -196,7 +196,7 @@ final class AttendanceController
         ]);
     }
 
-    /** HR takes absent or overtime days off a month, or one day's absence or lateness. */
+    /** HR takes absent days or overtime off a month, or one day's absence or lateness. */
     public function adjust(string $id): void
     {
         $user = Auth::requirePermission('attendance');
@@ -207,6 +207,7 @@ final class AttendanceController
         try {
             MonthAdjustment::add((int) $id, $month, [
                 'date' => input('date'), 'absent_days' => input('absent_days'), 'overtime_days' => input('overtime_days'),
+                'overtime_off' => input('overtime_off'), 'overtime_after' => input('overtime_after'),
                 'late_minutes' => input('late_minutes'), 'early_minutes' => input('early_minutes'),
             ], (string) input('reason', ''), $user);
             flash('success', __('Saved. The employee was told and sees the change on their attendance page.'));

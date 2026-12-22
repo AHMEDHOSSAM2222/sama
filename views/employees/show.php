@@ -109,7 +109,7 @@ if ($tab === 'access') {
           <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $summary['mission'] ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Permissions')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['permission'])) ?></div></div>
           <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($summary['worked'])) ?></div></div>
-          <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($summary['overtime'])) ?></div></div>
+          <div class="stat"><div class="stat-label"><?= e(overtime_label()) ?></div><div class="stat-value"><?= e(overtime_text($summary)) ?></div></div>
         </div>
       </div>
     </div>
@@ -170,7 +170,7 @@ if ($tab === 'access') {
 <?php elseif ($tab === 'permissions'): ?>
 <div class="card">
   <div class="card-header"><h2><?= e(__('Permissions')) ?></h2>
-    <small class="muted"><?= e(__('This month')) ?>: <?= $usage['count'] ?><?= $usage['max_count'] ? '/' . $usage['max_count'] : '' ?> · <?= e(fmt_minutes($usage['minutes']) ?: '0:00') ?><?= $usage['max_minutes'] ? ' / ' . e(fmt_minutes($usage['max_minutes'])) : '' ?></small>
+    <small class="muted"><?= e(__('This month')) ?>: <?= $usage['count'] ?><?= $usage['max_count'] ? '/' . $usage['max_count'] : '' ?> · <?= e(fmt_used($usage['minutes'])) ?><?= $usage['max_minutes'] ? ' / ' . e(fmt_minutes($usage['max_minutes'])) : '' ?></small>
     <button type="button" class="btn btn-primary btn-sm" data-open="perm-dialog"><?= icon('plus') ?> <?= e(__('New permission')) ?></button></div>
   <?php if (!$permissions): ?><div class="empty-state"><?= e(__('No permissions.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>

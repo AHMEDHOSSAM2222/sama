@@ -274,11 +274,23 @@ final class SetupController
         Auth::requirePermission('organization');
         view('setup/shifts', [
             'title' => __('Shifts'),
-            'shifts' => DB::all(
-                'SELECT s.*, COUNT(e.id) AS employees FROM shifts s LEFT JOIN employees e ON e.shift_id = s.id
-                  GROUP BY s.id ORDER BY s.name'
-            ),
+            'shifts' => self::shiftRows(),
         ]);
+    }
+
+    /** The shifts with how many employees are on each, for the Shifts page and Settings. */
+    public static function shiftRows(): array
+    {
+        return DB::all(
+            'SELECT s.*, COUNT(e.id) AS employees FROM shifts s LEFT JOIN employees e ON e.shift_id = s.id
+              GROUP BY s.id ORDER BY s.name'
+        );
+    }
+
+    /** The shift forms are on the Shifts page and in Settings → Attendance and pay rules: back to where the user was. */
+    private static function shiftsPage(): string
+    {
+        return input('back') === 'rules' && Auth::can('settings') ? '/settings/rules' : '/shifts';
     }
 
     public function saveShift(?string $id = null): void
@@ -295,7 +307,7 @@ final class SetupController
         sort($weekend);
         if ($name === '' || !preg_match('/^\d{2}:\d{2}$/', $start) || !preg_match('/^\d{2}:\d{2}$/', $end) || $start === $end || $grace < 0 || $grace > 240) {
             flash('error', __('Enter a name, valid start/end times and a grace period between 0 and 240 minutes.'));
-            redirect('/shifts');
+            redirect(self::shiftsPage());
         }
         $data = [
             'name' => $name,
@@ -306,7 +318,7 @@ final class SetupController
         ];
         $id ? DB::update('shifts', $data, 'id = ?', [(int) $id]) : DB::insert('shifts', $data);
         flash('success', __('Shift saved.'));
-        redirect('/shifts');
+        redirect(self::shiftsPage());
     }
 
     public function deleteShift(string $id): void
@@ -314,7 +326,7 @@ final class SetupController
         Auth::requirePermission('organization');
         DB::run('DELETE FROM shifts WHERE id = ?', [(int) $id]);
         flash('success', __('Shift deleted. Its employees now use the default shift.'));
-        redirect('/shifts');
+        redirect(self::shiftsPage());
     }
 
     public function holidays(): void
