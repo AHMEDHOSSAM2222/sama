@@ -33,12 +33,12 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
           <td>
             <?php if (!$d['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
             <?php else: ?><?= DeviceService::badge($d) ?><?php endif; ?>
-            <?php if ($pull && $d['log_count'] !== null && (int) $d['att_next'] < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format((int) $d['att_next']), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
+            <?php if ($pull && $d['log_count'] !== null && App\Services\DevicePull::downloaded($d) < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format(App\Services\DevicePull::downloaded($d)), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
             <?php if ($d['pending_cmds']): ?><br><small class="muted"><?= e(__(':n commands queued', [':n' => (int) $d['pending_cmds']])) ?></small><?php endif; ?>
           </td>
           <td class="nowrap"><small><?= e($d['last_seen_at'] ?? '—') ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>
             <?php if ($pull && $d['last_error']): ?><br><small class="error-text" title="<?= e($d['last_error']) ?>"><?= e(__('Last try :time failed', [':time' => substr((string) $d['last_pull_at'], 11, 5)])) ?></small><?php endif; ?></td>
-          <td class="right num"><?= e($d['user_count'] ?? '—') ?></td>
+          <td class="right num"><?= e((int) $d['people'] ?: ($pull && (int) $d['user_count'] === 0 && (int) $d['log_count'] > 0 ? '—' : ($d['user_count'] ?? '—'))) ?></td>
           <td class="right num"><?= e($d['fp_count'] ?? '—') ?></td>
           <td class="nowrap"><small><?= e($d['last_punch'] ?? '—') ?></small></td>
           <td class="actions">

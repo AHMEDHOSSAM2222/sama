@@ -72,16 +72,33 @@
             <dd><?= e(App\Services\DevicePull::workerActive() ? __('Running every 10 seconds') : __('No recent 10-second worker signal')) ?></dd>
           <?php endif; ?>
           <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e($device['last_contact_at'] ?? '—') ?></dd><?php endif; ?>
-          <?php if ($pull && $device['log_count'] !== null && (int) $device['att_next'] < (int) $device['log_count']): ?>
-          <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format((int) $device['att_next'])) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
-            <br><small class="muted"><?= e(__('The next download carries on from there, by itself every 5 minutes.')) ?></small></dd>
+          <?php if ($pull && $device['log_count'] !== null && ($got = App\Services\DevicePull::downloaded($device)) < (int) $device['log_count']): ?>
+          <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format($got)) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
+            <br><small class="muted"><?= e(__($device['att_gap_to'] !== null ? 'The latest punches are here. The older ones follow by themselves, a part in every download.' : 'The next download carries on from there, by itself every 5 minutes.')) ?></small></dd>
           <?php endif; ?>
           <dt><?= e(__('System version')) ?></dt><dd class="mono" data-version><?= e(app_version()) ?></dd>
+          <dt><?= e(__('People read from it')) ?></dt><dd><?= (int) $people ?><?php if ($pull && !$people && (int) $device['log_count'] > 0): ?>
+            <br><small class="error-text"><?= e(__('The terminal has punches but has not sent its list of people yet, so nothing is written to it. Its names can also come with a USB drive (see below).')) ?></small><?php endif; ?></dd>
           <dt><?= e(__('Users / fingerprints / logs')) ?></dt><dd><?= e($device['user_count'] ?? '—') ?> / <?= e($device['fp_count'] ?? '—') ?> / <?= e($device['log_count'] ?? '—') ?></dd>
         </dl>
+        <?php if ($pull): ?>
+        <details><summary class="muted"><?= e(__('Technical details')) ?></summary>
+          <pre class="mono" dir="ltr" data-diagnosis style="white-space:pre-wrap;word-break:break-all;font-size:11px;margin:8px 0 0"><?= e($technical) ?></pre></details>
+        <?php endif; ?>
         <button class="btn btn-primary"><?= e(__('Save')) ?></button>
       </div>
     </form>
+    <?php if ($pull): ?>
+    <form class="card" method="post" enctype="multipart/form-data" action="<?= e(url('/devices/' . $device['id'] . '/usb')) ?>">
+      <?= csrf_field() ?>
+      <div class="card-header"><h2><?= e(__('Copy with a USB drive')) ?></h2></div>
+      <div class="card-body stack" style="gap:8px">
+        <small class="muted"><?= e(__('Brings everything at once, without the network. Put a USB drive in the terminal: Menu → USB / PenDrive → Download → Attendance data, then User data. Then choose the two files here (attlog.dat and user.dat). Punches already here are not repeated, and nothing changes on the terminal.')) ?></small>
+        <input type="file" name="files[]" multiple required accept=".dat,.txt">
+        <button class="btn"><?= e(__('Upload the files')) ?></button>
+      </div>
+    </form>
+    <?php endif; ?>
     <?php if ($device['approved']): ?>
     <div class="card">
       <div class="card-header"><h2><?= e(__('Actions')) ?></h2></div>
@@ -100,6 +117,7 @@
         <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>" class="row"><?= csrf_field() ?><input type="hidden" name="action" value="pull">
           <input type="date" name="from" value="<?= e(add_days(today(), -30)) ?>" style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
         <?php if (!$pull): ?><?= $cmd('info', __('Refresh device info')) ?><?php endif; ?>
+        <?php if ($pull): ?><?= $cmd('start_over', __('Delete unlinked punches and download again'), __('Delete the punches of this terminal that belong to no employee and download everything again, the latest first? The punches stay on the terminal; the ones linked to employees stay here.')) ?><?php endif; ?>
         <?php if (!$device['attendance_only']): ?>
         <?= $cmd('reboot', __('Reboot terminal'), __('Reboot the terminal now?')) ?>
         <?= $cmd('clear_log', __('Clear punches stored on terminal'), __('Delete all punches stored in the terminal memory? Make sure they were uploaded first.')) ?>

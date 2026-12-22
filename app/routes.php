@@ -121,6 +121,7 @@ $r->get('/devices/{id}', [C\DeviceController::class, 'show']);
 $r->post('/devices/{id}', [C\DeviceController::class, 'update']);
 $r->post('/devices/{id}/approve', [C\DeviceController::class, 'approve']);
 $r->post('/devices/{id}/delete', [C\DeviceController::class, 'destroy']);
+$r->post('/devices/{id}/usb', [C\DeviceController::class, 'usb']);
 $r->post('/devices/{id}/live', [C\DeviceController::class, 'live']);
 $r->post('/devices/{id}/command', [C\DeviceController::class, 'command']);
 

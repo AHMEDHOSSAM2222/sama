@@ -1415,7 +1415,7 @@ test('pull terminal: queued employees uploaded, punches downloaded once, clock f
     assert_eq([], fake_zk_state($fake)['chunk_log'], 'not even asked for');
 });
 
-test('pull terminal: an employee who leaves is removed at the next download; old punches only on re-download', function () use ($fake, $emp) {
+test('pull terminal: an employee who leaves is removed at the next download; punches read before only on re-download', function () use ($fake, $emp) {
     $d = DB::one("SELECT * FROM devices WHERE serial_number = 'K14ALEX01'");
     $e = DB::one('SELECT * FROM employees WHERE id = ?', [$emp]);
     DeviceService::syncEmployee(['status' => 'inactive'] + $e);
@@ -1433,7 +1433,11 @@ test('pull terminal: an employee who leaves is removed at the next download; old
         $s['attendance'][] = ['pin' => '1', 'time' => '2025-03-20 08:00:00', 'state' => 0, 'verify' => 1];
         return $s;
     });
-    assert_eq(0, DevicePull::run($d)['new']);   // much older than the newest stored punch
+    $d = DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']]);
+    assert_eq(1, DevicePull::run($d)['new'], 'a new punch on the terminal is saved even with an old time (its clock was wrong)');
+    DB::run("DELETE FROM attendance_logs WHERE device_id = ? AND punch_time = '2025-03-20 08:00:00'", [$d['id']]);
+    $d = DB::one('SELECT * FROM devices WHERE id = ?', [$d['id']]);
+    assert_eq(0, DevicePull::run($d)['new'], 'read before: not asked for again');
     DeviceService::queue((int) $d['id'], "DATA QUERY ATTLOG StartTime=2025-03-01 00:00:00\tEndTime=2025-04-30 23:59:59");
     assert_eq(1, DevicePull::run($d)['new']);
 });
@@ -1612,7 +1616,7 @@ test('pull terminal: a big punch log that stops half way is saved as far as it g
         // the oldest punches were deleted on the terminal and there are more than before: the last one read is not in its place
         fake_zk_state($big, static fn ($s) => ['attendance' => array_map(static fn ($i) => $punch($i, '2026-12-10'), range(5, 16))] + $s);
         $r = DevicePull::run($device());
-        assert_eq([12, 7, 12], [$r['read'], $r['new'], (int) $device()['att_next']], 'all read again, the ones already saved are skipped');
+        assert_eq([7, 7, 12], [$r['read'], $r['new'], (int) $device()['att_next']], 'found further down: only the ones after it are read');
         // "Re-download punches since" reads everything from the start
         DeviceService::queue($id, "DATA QUERY ATTLOG StartTime=2026-12-01 00:00:00\tEndTime=2026-12-31 23:59:59");
         assert_eq(12, DevicePull::run($device())['read']);
@@ -1622,6 +1626,124 @@ test('pull terminal: a big punch log that stops half way is saved as far as it g
         stop_server($big);
         DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
         DB::run('DELETE FROM devices WHERE id = ?', [$id]);   // its fake terminal is gone: later downloads must not try it
+    }
+});
+
+test('pull terminal: with many punches the latest come first, then the older ones; names before the punches; a terminal that says nobody is on it is not written to', function () use ($zkDir, $base) {
+    $punch = static fn (int $i) => ['pin' => (string) (100 + $i % 60), 'time' => date('Y-m-d H:i:s', strtotime('2026-09-01 07:00:00') + $i * 600), 'state' => 0, 'verify' => 1];
+    $big = start_fake_zk("$zkDir/latest.json", ['serial' => 'LATEST01', 'tcp' => false, 'att_size' => 16, 'say_users' => 0, 'hide_users' => true, 'late' => true,
+        'users' => [['uid' => 1, 'user_id' => '100', 'name' => 'Mona Ali', 'privilege' => 0, 'password' => '77', 'card' => 0, 'group' => '1']],
+        'attendance' => array_map($punch, range(0, 4999))]);
+    $id = DB::insert('devices', ['serial_number' => 'LATEST01', 'name' => 'Latest first', 'mode' => 'pull', 'ip_address' => '127.0.0.1',
+        'port' => $big['port'], 'transport' => 'udp', 'approved' => 1]);
+    $device = static fn () => DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+    $saved = static fn () => DB::one('SELECT COUNT(*) AS n, MIN(punch_time) AS first, MAX(punch_time) AS last, COUNT(DISTINCT device_pin) AS pins FROM attendance_logs WHERE device_id = ?', [$id]);
+    [$timeout, $older] = [DevicePull::$dataTimeout, DevicePull::$olderSeconds];
+    [DevicePull::$dataTimeout, DevicePull::$olderSeconds] = [1, 0];
+    try {
+        // Nobody is on it, it says, and yet it has punches: nothing is uploaded, and what is queued waits
+        DeviceService::queue($id, "DATA UPDATE USERINFO PIN=1\tName=Would Replace Mona");
+        $r = DevicePull::run($device());
+        assert_eq([3000, 3000, 2000, null, 0, 1], [$r['read'], $r['new'], $r['older'], $r['uploaded'], $r['done'], $r['held']]);
+        assert_eq(['Mona Ali'], array_column(fake_zk_state($big)['users'], 'name'), 'nobody is replaced');
+        assert_eq('pending', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$id]));
+        $s = $saved();
+        assert_eq([$punch(2000)['time'], $punch(4999)['time'], 60], [$s['first'], $s['last'], (int) $s['pins']], 'the latest 3,000, with the right numbers');
+        assert_eq([5000, 0, 2000, 3000], [(int) $device()['att_next'], (int) $device()['att_gap_from'], (int) $device()['att_gap_to'], DevicePull::downloaded($device())]);
+        assert_eq('online', DeviceService::status($device()));
+        // and the client itself refuses too
+        $zk = (new ZkClient('127.0.0.1', $big['port'], 0, 'udp', 1, 2))->connect();
+        assert_throws(fn () => $zk->setUser('1', 'X'), RuntimeException::class, 'nobody is written to it');
+        $zk->disconnect();
+        $e = null;
+        try {
+            DevicePull::readUsers($device());
+        } catch (RuntimeException $e) {
+        }
+        assert_true(str_contains(DevicePull::explain((string) $e?->getMessage(), $device()), 'user.dat'), 'the names can come with a USB drive');
+
+        // New punches first again, then the older ones, but one place in the terminal's memory cannot be read
+        DevicePull::$olderSeconds = 60;
+        fake_zk_state($big, static function ($s) use ($punch) {
+            array_push($s['attendance'], $punch(5000), $punch(5001));
+            return ['hide_users' => false, 'bad_area' => [4 + 700 * 16, 4 + 701 * 16]] + $s;
+        });
+        DB::update('devices', ['users_try_at' => null], 'id = ?', [$id]);
+        $r = DevicePull::run($device());
+        $d = $device();
+        assert_eq([5002, null], [(int) $d['att_next'], $d['last_error']], 'the download itself worked');
+        assert_true($r['older'] > 0 && $r['older'] <= 1024 && $d['att_gap_from'] <= 700 && $d['att_gap_to'] > 700, json_encode($r) . json_encode([$d['att_gap_from'], $d['att_gap_to']]));
+        assert_eq(5002 - $r['older'], (int) $saved()['n']);
+        assert_eq('Mona Ali', DB::val("SELECT name FROM device_users WHERE device_id = ? AND pin = '100'", [$id]), 'the list came although the terminal counts 0 people');
+        assert_eq([1, 0], [$r['done'], $r['held']], 'the people are known now: the change is sent');
+        assert_eq(['100' => 'Mona Ali', '1' => 'Would Replace Mona'], array_column(fake_zk_state($big)['users'], 'name', 'user_id'));
+
+        // It can be read after all: complete
+        fake_zk_state($big, static function ($s) {
+            unset($s['bad_area']);
+            return $s;
+        });
+        $r = DevicePull::run($device());
+        assert_eq([0, null, 5002], [$r['older'], $device()['att_gap_to'], (int) $saved()['n']]);
+        assert_eq($punch(0)['time'], $saved()['first']);
+
+        // Re-download since a date: only from about there on
+        $r = DevicePull::run($device(), substr($punch(4500)['time'], 0, 10));
+        assert_true($r['read'] >= 502 && $r['read'] < 1000 && $r['new'] === 0, json_encode($r));
+        assert_eq([5002, null], [(int) $device()['att_next'], $device()['att_gap_to']]);
+
+        // The page: how far it is, the details to copy, and starting over
+        DB::insert('users', ['username' => 'latest.hr', 'password_hash' => password_hash('latest1234', PASSWORD_DEFAULT), 'role' => 'hr']);
+        $hr = web_login($base, 'latest.hr', 'latest1234');
+        [, $page] = http('GET', "$base/devices/$id", '', 'text/plain', [$hr]);
+        assert_true(str_contains($page, 'data-diagnosis') && str_contains($page, '80036 bytes, 16 each') && !str_contains($page, 'Mona Ali'), 'technical details');
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        http('POST', "$base/devices/$id/command", http_build_query(['_csrf' => $m[1], 'action' => 'start_over']), 'application/x-www-form-urlencoded', [$hr]);
+        assert_eq([5002, null], [(int) $saved()['n'], $device()['last_error']]);
+    } finally {
+        [DevicePull::$dataTimeout, DevicePull::$olderSeconds] = [$timeout, $older];
+        stop_server($big);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        DB::run("DELETE FROM users WHERE username = 'latest.hr'");
+    }
+});
+
+test('pull terminal: when the latest punches cannot be read at all, the ones before them are, and the error says so', function () use ($zkDir) {
+    $att = array_map(static fn ($i) => ['pin' => (string) (100 + $i % 60), 'time' => date('Y-m-d H:i:s', strtotime('2026-09-01 07:00:00') + $i * 600), 'state' => 0, 'verify' => 1], range(0, 4999));
+    $big = start_fake_zk("$zkDir/cut.json", ['serial' => 'CUT01', 'tcp' => false, 'att_size' => 16, 'users' => [], 'attendance' => $att, 'bad_area' => [4 + 1900 * 16, 4 + 5000 * 16]]);
+    $id = DB::insert('devices', ['serial_number' => 'CUT01', 'name' => 'Cut', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => $big['port'], 'transport' => 'udp', 'approved' => 1]);
+    $timeout = DevicePull::$dataTimeout;
+    DevicePull::$dataTimeout = 0.5;
+    try {
+        assert_throws(fn () => DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id])), RuntimeException::class, 'punches read so far: 1024 of 5000');
+        assert_eq(1024, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ?', [$id]));
+    } finally {
+        DevicePull::$dataTimeout = $timeout;
+        stop_server($big);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+    }
+});
+
+test('terminal files from a USB drive: attlog.dat brings the punches, user.dat the names; other files are refused', function () use ($zkDir) {
+    $id = DB::insert('devices', ['serial_number' => 'USB01', 'name' => 'USB', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => 1, 'approved' => 0]);
+    try {
+        $log = "        1\t2026-12-01 08:01:02\t1\t0\t1\t0\r\n     1234\t2026-12-01 08:03:00\t1\t1\t15\t0\r\n";
+        assert_eq(['kind' => 'punches', 'read' => 2, 'new' => 2], DevicePull::importUsb($id, $log));
+        assert_eq(['kind' => 'punches', 'read' => 2, 'new' => 0], DevicePull::importUsb($id, $log), 'twice: nothing repeated');
+        assert_eq('face', DB::val("SELECT verify_mode FROM attendance_logs WHERE device_id = ? AND device_pin = '1234' AND punch_time = '2026-12-01 08:03:00'", [$id]));
+        foreach ([28 => pack('vCa5a8VxCvV', 7, 0, '', 'Sara', 0, 1, 0, 45) . pack('vCa5a8VxCvV', 8, 14, '', 'Omar', 0, 1, 0, 46),
+            72 => pack('vCa8a24Vxa7xa24', 7, 0, '', 'Sara', 0, '1', '45') . pack('vCa8a24Vxa7xa24', 8, 14, '', 'Omar', 0, '1', '46')] as $size => $data) {
+            DB::run('DELETE FROM device_users WHERE device_id = ?', [$id]);
+            assert_eq(['kind' => 'people', 'read' => 2, 'new' => 2], DevicePull::importUsb($id, $data), "$size bytes each");
+            assert_eq(['45' => 'Sara', '46' => 'Omar'], array_column(DB::all('SELECT pin, name FROM device_users WHERE device_id = ? ORDER BY pin', [$id]), 'name', 'pin'));
+        }
+        assert_throws(fn () => DevicePull::importUsb($id, str_repeat("%PDF-1.7 not a terminal file\n", 40)), RuntimeException::class);
+        assert_throws(fn () => DevicePull::importUsb($id, ''), RuntimeException::class);
+    } finally {
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
     }
 });
 
@@ -1772,7 +1894,8 @@ test('web: add a terminal by IP address, test the connection and download from t
 });
 
 test('zk-bridge.php forwards a LAN terminal to an online server like a push terminal', function () use ($base, $zkDir, $nightEmp) {
-    $br = start_fake_zk("$zkDir/bridge.json", ['serial' => 'TX628CAI2', 'tcp' => false, 'users' => [],
+    $br = start_fake_zk("$zkDir/bridge.json", ['serial' => 'TX628CAI2', 'tcp' => false,
+        'users' => [['uid' => 4, 'user_id' => '700', 'name' => 'Already There', 'privilege' => 0, 'password' => '', 'card' => 0, 'group' => '1']],
         'attendance' => [['pin' => '2', 'time' => '2025-04-03 07:58:00', 'state' => 0, 'verify' => 1]]]);
     $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-bridge.php')
         . " --server=$base --device=127.0.0.1 --port={$br['port']} --state=" . escapeshellarg("$zkDir/bridge-state.json") . ' 2>&1';
@@ -1787,7 +1910,7 @@ test('zk-bridge.php forwards a LAN terminal to an online server like a push term
         exec($cmd, $out);
         assert_true(str_contains(implode("\n", $out), 'TX628CAI2: 1 punches sent, 1 commands run'), implode("\n", $out));
         assert_eq($nightEmp, (int) DB::val("SELECT employee_id FROM attendance_logs WHERE device_id = ? AND punch_time = '2025-04-03 07:58:00'", [$dev['id']]));
-        assert_eq(['2'], array_map('strval', array_column(fake_zk_state($br)['users'], 'user_id')));
+        assert_eq(['700', '2'], array_map('strval', array_column(fake_zk_state($br)['users'], 'user_id')));
         assert_eq('done', DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$dev['id']]));
     } finally {
         stop_server($br);

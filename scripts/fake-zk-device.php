@@ -22,6 +22,9 @@ declare(strict_types=1);
  * then stops answering them, like a terminal that stalls half way), lossy_over (N = over UDP every block bigger than
  * N bytes loses a packet, like a busy link), chunk_log (the blocks asked for, [start, size], the latest 100),
  * claim_extra (N = says the punch table is N bytes bigger than it is, and sends what it has),
+ * say_users (N = reports N people, whatever is in the list), hide_users (true = sends an empty list of people),
+ * bad_area ([from, to] = never answers a block with these bytes of the punch table, like damaged memory),
+ * late (true = over UDP, sends the end of the block before once more before each block, like packets that come late),
  * users[], attendance[].
  */
 
@@ -106,6 +109,7 @@ final class Conn
     public int $session = 0;
     public bool $authed = false;
     public string $pending = '';   // table waiting to be read in chunks
+    public array $lastBlock = [];
 
     public function __construct(public mixed $sock, public ?string $peer = null)
     {
@@ -175,7 +179,7 @@ function handle(Conn $c, string $packet, string $stateFile): array
             break;
         case Zk::CMD_GET_FREE_SIZES:
             $f = array_fill(0, 20, 0);
-            $f[4] = count($s['users']);
+            $f[4] = (int) ($s['say_users'] ?? count($s['users']));
             $f[8] = count($s['attendance']);
             $f[14] = 3000; $f[15] = 3000; $f[16] = 100000;
             $f[17] = 3000; $f[18] = 3000 - $f[4]; $f[19] = 100000 - $f[8];
@@ -194,7 +198,8 @@ function handle(Conn $c, string $packet, string $stateFile): array
                 break;
             }
             $r = unpack('cone/vcmd/Vfct/Vext', $data);
-            $c->pending = table($s, $r['cmd'] === Zk::CMD_USERTEMP_RRQ ? 'users' : 'attendance');
+            $c->pending = table($r['cmd'] === Zk::CMD_USERTEMP_RRQ && !empty($s['hide_users']) ? ['users' => []] + $s : $s,
+                $r['cmd'] === Zk::CMD_USERTEMP_RRQ ? 'users' : 'attendance');
             $out = match (true) {
                 !empty($s['rwb_stream']) => $stream($c->pending),
                 strlen($c->pending) <= 64 => [$reply(Zk::CMD_DATA, $c->pending)],   // small tables come back at once
@@ -211,7 +216,16 @@ function handle(Conn $c, string $packet, string $stateFile): array
                 $s['chunk_limit']--;
             }
             $s['chunk_log'] = array_slice([...($s['chunk_log'] ?? []), [$r['start'], $r['size']]], -100);
+            if (isset($s['bad_area']) && $r['start'] < $s['bad_area'][1] && $r['start'] + $r['size'] > $s['bad_area'][0]) {
+                save_state($stateFile, $s);
+                return [];
+            }
             $out = $stream(substr($c->pending, $r['start'], $r['size']));
+            if ($c->peer !== null && !empty($s['late'])) {
+                $again = $c->lastBlock;
+                $c->lastBlock = array_slice($out, -3);
+                $out = [...$again, ...$out];
+            }
             if ($c->peer !== null && isset($s['lossy_over']) && $r['size'] > $s['lossy_over'] && count($out) > 3) {
                 array_splice($out, 2, 1);   // the second data packet gets lost on the way
             }

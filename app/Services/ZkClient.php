@@ -58,6 +58,14 @@ final class ZkClient
     private int $block = 0;        // bytes asked for per block of a table: smaller after a block got lost on the way
     private int $packets = 0;      // packets received so far (tells a block that came incomplete from one that got no answer)
     private ?int $announced = null; // bytes the terminal said the answer has (PREPARE_DATA), null = one DATA packet
+    private ?int $asked = null;    // number of the question waiting for its answer
+    /** @var list<int> numbers of the questions before it */
+    private array $earlier = [];
+    private int $numbered = 0;     // answers that carried the number of their question (terminals that do not are left alone)
+    private ?int $counted = null;
+    private string $sizesRaw = '';
+    /** @var array{total:int, header:int, size:int, count:int, data:?string, uids:array<int, string>}|null the open punch table */
+    private ?array $table = null;
     /** @var (\Closure(string $line): void)|null */
     private ?\Closure $log = null;
 
@@ -170,6 +178,7 @@ final class ZkClient
                 : 'cannot reach the address (' . ($errstr ?: 'no connection') . ')');
         }
         $this->sock = $sock;
+        [$this->asked, $this->earlier, $this->numbered, $this->counted] = [null, [], 0, null];
         $this->wait($this->timeout);
         if ($t === 'udp' && function_exists('socket_import_stream')) {
             // A table arrives as a burst of UDP packets; Windows' default receive buffer is small.
@@ -186,7 +195,7 @@ final class ZkClient
             @fclose($this->sock);
         }
         $this->sock = null;
-        $this->sizes = $this->users = null;
+        $this->sizes = $this->users = $this->table = null;
     }
 
     private function handshake(): void
@@ -272,6 +281,7 @@ final class ZkClient
             $f = array_values(unpack('l20', substr($data, 0, 80)));
             $s = ['users' => $f[4], 'fingers' => $f[6], 'records' => $f[8], 'users_cap' => $f[15], 'rec_cap' => $f[16]];
         }
+        $this->sizesRaw = $code . ':' . bin2hex(substr($data, 0, 80));
         return $this->sizes = $s;
     }
 
@@ -319,16 +329,43 @@ final class ZkClient
             return $this->users;
         }
         $this->refresh();
-        $count = $this->sizes($fresh)['users'];
-        if ($count === 0) {
+        $sizes = $this->sizes($fresh);
+        if ($sizes['users'] === 0 && $sizes['records'] === 0) {
             return $this->users = [];
         }
+        // Some terminals report 0 people although people punch on them: with punches, the list itself is asked for.
         $data = self::stripSize($this->readData(self::CMD_USERTEMP_RRQ, self::FCT_USER, chr(self::FCT_USER)));
-        $size = intdiv(strlen($data), $count);
-        $size = in_array($size, [28, 72], true) ? $size : (strlen($data) % 72 === 0 ? 72 : 28);
-        $this->userSize = $size;
+        if ($data === '') {
+            return $this->users = [];
+        }
+        $this->userSize = self::userRecordSize($data, $sizes['users']);
+        return $this->users = self::parseUsers($data, $this->userSize);
+    }
+
+    /** Bytes per person: from the count when it fits, else the size that gives sensible people. */
+    public static function userRecordSize(string $data, int $count = 0): int
+    {
+        $size = $count > 0 ? intdiv(strlen($data), $count) : 0;
+        if (in_array($size, [28, 72], true)) {
+            return $size;
+        }
+        $fits = array_values(array_filter([72, 28], static fn ($n) => strlen($data) % $n === 0)) ?: [72, 28];
+        $score = static function (int $size) use ($data): float {
+            $rows = self::parseUsers(substr($data, 0, $size * 50), $size);
+            $good = count(array_filter($rows, static fn ($u) => $u['uid'] > 0 && $u['privilege'] <= 15 && preg_match('/^[A-Za-z0-9]{1,24}$/', $u['user_id'])));
+            return $rows ? $good / count($rows) : 0.0;
+        };
+        return count($fits) === 1 || $score($fits[0]) >= $score($fits[1]) ? $fits[0] : $fits[1];
+    }
+
+    /**
+     * People as the terminal stores them (28 or 72 bytes each); also the user.dat file a terminal writes to a USB drive.
+     * @return list<array{uid:int, user_id:string, name:string, privilege:int, password:string, card:int, group:string}>
+     */
+    public static function parseUsers(string $data, int $size): array
+    {
         $out = [];
-        foreach (str_split($data, $size) as $rec) {
+        foreach ($data === '' ? [] : str_split($data, $size) as $rec) {
             if (strlen($rec) < $size) {
                 break;
             }
@@ -346,7 +383,7 @@ final class ZkClient
                 'privilege' => $u['priv'], 'password' => self::cstr($u['pass']), 'card' => $u['card'], 'group' => $group,
             ];
         }
-        return $this->users = $out;
+        return $out;
     }
 
     /** Adds or updates a user, keyed by the user ID / PIN typed on the terminal. */
@@ -360,6 +397,10 @@ final class ZkClient
             if ($u['user_id'] === $userId) {
                 $existing = $u;
             }
+        }
+        if ($maxUid === 0 && $this->sizes()['records'] > 0) {
+            // People punched on it, so it has people: writing "the first person" would replace a real one.
+            throw new \RuntimeException('the terminal has punches but did not send its list of people: nobody is written to it', self::REFUSED);
         }
         $uid = $existing['uid'] ?? $maxUid + 1;
         if ($uid > self::USHRT_MAX - 1) {
@@ -441,58 +482,98 @@ final class ZkClient
             $save([], 0, null);
             return 0;
         }
-        if ($from > $count || $mark === null || $mark === '' || strlen($mark) % 2 !== 0 || !in_array(intdiv(strlen($mark), 2), [8, 16, 40], true)) {
+        if ($from > $count || !self::isMark($mark)) {
             [$from, $mark] = [0, null];   // a cleared log, or nothing read yet
         }
         if ($from === $count && $from > 0) {
             $this->log("  no new punches ($count on the terminal, all read before)");
             return $count;
         }
-        $byUid = null;
-        while (true) {
+        $n = $this->openPunches($mark);
+        if ($from > 0 && ($from > $n || $this->punchHex($from - 1) !== $mark)) {
+            $this->log('  the punches read before are not on the terminal any more: reading all of them again');
+            $from = 0;
+        }
+        $next = $this->readPunches($from, $n, $save);
+        $this->closePunches();
+        return max($count, $next);
+    }
+
+    private static function isMark(?string $mark): bool
+    {
+        return $mark !== null && in_array(strlen($mark), [16, 32, 80], true);
+    }
+
+    /**
+     * Prepares the punch table, so punches can be read by their number: readPunches(), punchHex(), findPunch(), firstSince().
+     * @param string|null $mark a punch read before (hex): gives the format without asking for a sample
+     * @return int how many punches the table holds
+     */
+    public function openPunches(?string $mark = null): int
+    {
+        $count = $this->sizes()['records'];
+        $byUid = [];
+        for ($pass = 1; ; $pass++) {
             [$total, $data] = $this->openTable(self::CMD_ATTLOG_RRQ);
             if ($total === null) {   // the terminal sent the whole table at once
                 $data = self::stripSize($data);
-                $size = $mark !== null && strlen($data) % intdiv(strlen($mark), 2) === 0 ? intdiv(strlen($mark), 2) : self::recordSize(strlen($data), $count);
-                $byUid ??= $size === 8 ? $this->uidMap() : [];
-                $records = $data === '' ? [] : str_split(substr($data, 0, intdiv(strlen($data), $size) * $size), $size);
-                if ($from > 0 && bin2hex($records[$from - 1] ?? '') !== $mark) {
-                    $this->log('  the punches read before are not on the terminal any more: reading all of them again');
-                    $from = 0;
-                }
-                $rows = [];
-                foreach (array_slice($records, $from) as $rec) {
-                    if ($r = self::record($rec, $size, $byUid)) {
-                        $rows[] = $r;
-                    }
-                }
-                $save($rows, count($records), $records ? bin2hex(end($records)) : null);
-                return max($count, count($records));
+                $t = ['total' => strlen($data), 'header' => 0, 'data' => $data];
+                $bytes = strlen($data);
+            } else {                 // the table starts with its length (4 bytes), then one record after the other
+                $t = ['total' => $total, 'header' => 4, 'data' => null];
+                $bytes = $total - 4;
             }
-            // The table starts with its length (4 bytes), then one record after the other.
-            if ($mark !== null && ($total - 4) % intdiv(strlen($mark), 2) === 0) {
-                $size = intdiv(strlen($mark), 2);
+            $exact = $count > 0 && $bytes % $count === 0 && in_array(intdiv($bytes, $count), [8, 16, 40], true);
+            if (self::isMark($mark) && $bytes % intdiv(strlen($mark), 2) === 0) {
+                $t['size'] = intdiv(strlen($mark), 2);
+            } elseif ($exact || $bytes < 24) {
+                $t['size'] = self::recordSize($bytes, $count);
             } else {
-                $size = self::recordSize($total - 4, $count);
+                // The size does not follow from the count: look at the first punches and take the format that makes sense.
+                $sample = $t['data'] !== null ? substr($t['data'], 0, 1004) : $this->readBlocks(0, min($total, 1004));
+                [$t['size'], $t['header']] = self::layout($sample, $t['header'] === 4, self::recordSize($bytes, $count));
             }
-            $header = ($total - 4) % $size === 0 ? 4 : ($total % $size === 0 ? 0 : 4);
-            if ($size === 8 && $byUid === null) {
-                $this->command(self::CMD_FREE_DATA);   // the oldest format stores internal numbers: read the people first
+            $t['count'] = max(0, intdiv($t['total'] - $t['header'], $t['size']));
+            if ($t['size'] === 8 && $pass === 1) {   // the oldest format stores internal numbers: read the people first
+                if ($t['data'] === null) {
+                    $this->command(self::CMD_FREE_DATA);
+                }
                 $byUid = $this->uidMap();
-                continue;
+                if ($t['data'] === null) {
+                    continue;
+                }
             }
             break;
         }
-        $byUid ??= [];
-        $start = $header + $from * $size;
-        if ($from > 0 && ($start > $total || bin2hex($this->readBlocks($start - $size, $start)) !== $mark)) {
-            $this->log('  the punches read before are not on the terminal any more: reading all of them again');
-            [$from, $start] = [0, $header];
+        $this->table = $t + ['uids' => $byUid];
+        return $t['count'];
+    }
+
+    public function closePunches(): void
+    {
+        if ($this->table !== null && $this->table['data'] === null) {
+            $this->command(self::CMD_FREE_DATA);
         }
-        $this->log(sprintf('  reading punches %d to %d (%d bytes each)', $from + 1, intdiv($total - $header, $size), $size));
+        $this->table = null;
+    }
+
+    /** Punches that fit in one block, at the block size that gets through right now. */
+    public function punchesPerBlock(): int
+    {
+        return max(1, intdiv($this->block > 0 ? min($this->block, $this->maxBlock()) : $this->maxBlock(), $this->table['size']));
+    }
+
+    /**
+     * Reads the punches numbered $from up to (not including) $to of the open table; $save as in punches().
+     * @return int the number after the last punch read
+     */
+    public function readPunches(int $from, int $to, \Closure $save): int
+    {
+        ['size' => $size, 'header' => $header, 'uids' => $byUid] = $this->table;
+        $this->log(sprintf('  reading punches %d to %d (%d bytes each)', $from + 1, $to, $size));
         $rest = '';
         $next = $from;
-        $this->readBlocks($start, $total, static function (string $bytes) use (&$rest, &$next, &$mark, $size, $byUid, $save): void {
+        $this->tableBytes($header + $from * $size, $header + $to * $size, static function (string $bytes) use (&$rest, &$next, $size, $byUid, $save): void {
             $buf = $rest . $bytes;
             $whole = intdiv(strlen($buf), $size) * $size;
             $rest = (string) substr($buf, $whole);
@@ -504,13 +585,103 @@ final class ZkClient
                 if ($r = self::record($rec, $size, $byUid)) {
                     $rows[] = $r;
                 }
-                $mark = bin2hex($rec);
             }
             $next += intdiv($whole, $size);
-            $save($rows, $next, $mark);
+            $save($rows, $next, bin2hex($rec));
         });
-        $this->command(self::CMD_FREE_DATA);
-        return max($count, $next);
+        return $next;
+    }
+
+    /** The punch with this number as the terminal stores it (hex); '' when there is none. */
+    public function punchHex(int $i): string
+    {
+        ['size' => $size, 'header' => $header, 'count' => $count] = $this->table;
+        return $i < 0 || $i >= $count ? '' : bin2hex($this->tableBytes($header + $i * $size, $header + ($i + 1) * $size));
+    }
+
+    /** The number of the first punch at or after $time (Y-m-d H:i:s). Terminals store punches in the order they happened. */
+    public function firstSince(string $time): int
+    {
+        [$lo, $hi] = [0, $this->table['count']];
+        while ($lo < $hi) {
+            $mid = intdiv($lo + $hi, 2);
+            if ((self::hexPunch($this->punchHex($mid))['time'] ?? '') < $time) {
+                $lo = $mid + 1;
+            } else {
+                $hi = $mid;
+            }
+        }
+        return $lo;
+    }
+
+    /** Where a punch read before is now (its number changes when the terminal deletes its oldest punches), or null. */
+    public function findPunch(string $mark): ?int
+    {
+        $time = self::hexPunch($mark)['time'] ?? null;
+        ['size' => $size, 'header' => $header, 'count' => $count] = $this->table;
+        if ($time === null || strlen($mark) !== $size * 2 || $count === 0) {
+            return null;
+        }
+        $i = $this->firstSince($time);
+        $from = max(0, $i - 25);
+        $to = min($count, $i + 25);
+        $at = array_search($mark, array_map('bin2hex', str_split($this->tableBytes($header + $from * $size, $header + $to * $size), $size)), true);
+        return $at === false ? null : $from + $at;
+    }
+
+    /** @return array{pin:string, time:string, state:int, verify:int}|null a punch from punchHex() */
+    public static function hexPunch(string $hex): ?array
+    {
+        return self::isMark($hex) ? self::record((string) hex2bin($hex), intdiv(strlen($hex), 2), []) : null;
+    }
+
+    /** What the terminal says about its memory, for whoever supports the system (no names or passwords). */
+    public function describe(): string
+    {
+        $t = $this->table;
+        return 'sizes ' . $this->sizesRaw . ($t === null ? '' : sprintf("\npunch table %d bytes, %d each, header %d, %d punches%s",
+            $t['total'], $t['size'], $t['header'], $t['count'], $t['data'] !== null ? ', sent at once' : ''));
+    }
+
+    /** Bytes $start … $end of the open punch table. */
+    private function tableBytes(int $start, int $end, ?\Closure $each = null): string
+    {
+        $data = $this->table['data'];
+        if ($data === null) {
+            return $this->readBlocks($start, $end, $each);
+        }
+        $bytes = (string) substr($data, $start, max(0, $end - $start));
+        if ($each) {
+            $each($bytes);
+        }
+        return $bytes;
+    }
+
+    /**
+     * The format whose punches make sense: times from 2005 to tomorrow.
+     * @return array{0:int, 1:int} [bytes per punch, bytes before the first one]
+     */
+    private static function layout(string $sample, bool $header, int $guess): array
+    {
+        $best = [0.0, $guess, $header ? 4 : 0];
+        $max = date('Y-m-d H:i:s', time() + 2 * 86400);
+        foreach (array_unique([$guess, 40, 16, 8]) as $size) {
+            foreach ($header ? [4, 0] : [0] as $skip) {
+                $recs = array_filter(str_split((string) substr($sample, $skip), $size), static fn ($r) => strlen($r) === $size);
+                $good = 0;
+                foreach ($recs as $r) {
+                    $time = self::record($r, $size, [])['time'] ?? '';
+                    $good += $time >= '2005-01-01' && $time <= $max ? 1 : 0;
+                }
+                if ($recs && $good / count($recs) > $best[0] + 0.05) {
+                    $best = [$good / count($recs), $size, $skip];
+                }
+            }
+        }
+        if ($best[0] < 0.5) {
+            throw new \RuntimeException('the punches on this terminal are in a format this system does not know: ' . bin2hex(substr($sample, 0, 64)));
+        }
+        return [$best[1], $best[2]];
     }
 
     /** Bytes per punch, from the size of the table and the number of punches the terminal reported. */
@@ -606,7 +777,11 @@ final class ZkClient
             throw new \RuntimeException('not connected');
         }
         $checksum = self::checksum(pack('v4', $cmd, 0, $this->session, $this->reply) . $data);
+        if ($this->asked !== null) {
+            $this->earlier = array_slice([...$this->earlier, $this->asked], -50);
+        }
         $this->reply = ($this->reply + 1) % self::USHRT_MAX;
+        $this->asked = $this->reply;
         $packet = pack('v4', $cmd, $checksum, $this->session, $this->reply) . $data;
         if ($this->transport === 'tcp') {
             $packet = pack('vvV', 0x5050, 0x7282, strlen($packet)) . $packet;
@@ -640,20 +815,35 @@ final class ZkClient
                 }
             }
         } else {
-            $r = [$this->sock];
-            $w = $e = null;
-            $sec = (int) $wait;
-            if (!@stream_select($r, $w, $e, $sec, (int) (($wait - $sec) * 1e6))) {
-                $this->log('  < nothing within ' . round($wait, 1) . ' s');
-                throw new \RuntimeException('no answer (timeout)');
-            }
-            $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
-            if (strlen($packet) < 8) {
-                throw new \RuntimeException('no answer');
-            }
+            $until = microtime(true) + $wait;
+            do {
+                $r = [$this->sock];
+                $w = $e = null;
+                $left = max(0.0, $until - microtime(true));
+                $sec = (int) $left;
+                if (!@stream_select($r, $w, $e, $sec, (int) (($left - $sec) * 1e6))) {
+                    $this->log('  < nothing within ' . round($wait, 1) . ' s');
+                    throw new \RuntimeException('no answer (timeout)');
+                }
+                $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
+                if (strlen($packet) < 8) {
+                    throw new \RuntimeException('no answer');
+                }
+                // An answer carries the number of its question. One that comes late, after the question was asked again
+                // or another one was asked, must not be taken for the answer to the new question.
+                $id = unpack('v', $packet, 6)[1];
+                $late = $this->numbered >= 3 && $id !== $this->asked && in_array($id, $this->earlier, true);
+                if ($late) {
+                    $this->log("  < late answer to question $id dropped");
+                }
+            } while ($late);
         }
         $this->packets++;
         $h = unpack('vcode/vsum/vsession/vreply', $packet);
+        if ($h['reply'] === $this->asked && $this->asked !== $this->counted) {
+            $this->counted = $this->asked;
+            $this->numbered++;   // this terminal numbers its answers
+        }
         $this->log(sprintf('  < reply %d  session %d  %d bytes  %s', $h['code'], $h['session'], strlen($packet), bin2hex(substr($packet, 0, 48))));
         return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
     }
@@ -788,7 +978,8 @@ final class ZkClient
                 }
                 $data = null;
             }
-            if ($data !== null && strlen($data) >= $size) {
+            $mixed = $data !== null && $this->transport === 'udp' && $this->announced === $size && strlen($data) > $size;
+            if ($data !== null && strlen($data) >= $size && !$mixed) {
                 return substr($data, 0, $size);
             }
             if ($data !== null && ($this->announced === null || strlen($data) === $this->announced)) {

@@ -9,6 +9,7 @@ use App\Core\DB;
 use App\Services\DevicePull;
 use App\Services\DeviceService;
 use App\Services\TerminalBusyException;
+use App\Services\ZkClient;
 
 final class DeviceController
 {
@@ -20,6 +21,7 @@ final class DeviceController
             'devices' => DB::all(
                 "SELECT d.*, b.name AS branch, c.name AS company,
                         (SELECT COUNT(*) FROM device_commands c WHERE c.device_id = d.id AND c.status = 'pending') AS pending_cmds,
+                        (SELECT COUNT(*) FROM device_users u WHERE u.device_id = d.id) AS people,
                         (SELECT MAX(punch_time) FROM attendance_logs a WHERE a.device_id = d.id) AS last_punch
                    FROM devices d LEFT JOIN branches b ON b.id = d.branch_id LEFT JOIN companies c ON c.id = b.company_id ORDER BY d.approved, d.name"
             ),
@@ -82,7 +84,29 @@ final class DeviceController
                   WHERE a.device_id = ? ORDER BY a.punch_time DESC LIMIT 50',
                 [$device['id']]
             ),
+            'people' => (int) DB::val('SELECT COUNT(*) FROM device_users WHERE device_id = ?', [$device['id']]),
+            'technical' => $device['mode'] === 'pull' ? $this->technical($device) : '',
         ]);
+    }
+
+    /** Everything whoever supports the system needs to see why a terminal does not download, to copy in one go. */
+    private function technical(array $d): string
+    {
+        $id = (int) $d['id'];
+        $saved = DB::one("SELECT COUNT(*) AS n, COUNT(DISTINCT device_pin) AS pins, MIN(punch_time) AS first, MAX(punch_time) AS last FROM attendance_logs WHERE device_id = ?", [$id]);
+        $removed = (int) DB::val("SELECT COUNT(*) FROM attendance_logs WHERE device_id IS NULL AND employee_id IS NULL AND source = 'device'");
+        $top = DB::all('SELECT device_pin, COUNT(*) AS n FROM attendance_logs WHERE device_id = ? GROUP BY device_pin ORDER BY n DESC, device_pin LIMIT 8', [$id]);
+        $mark = ZkClient::hexPunch((string) $d['att_mark']);
+        return implode("\n", array_filter([
+            'version ' . app_version() . ' · PHP ' . PHP_VERSION . ' ' . PHP_OS_FAMILY . (extension_loaded('sockets') ? '' : ' · no sockets extension'),
+            "firmware {$d['firmware']} · {$d['push_version']} · setting {$d['transport']}" . ($d['attendance_only'] ? ' · attendance only' : ''),
+            "read up to {$d['att_next']} of {$d['log_count']}" . ($d['att_gap_to'] !== null ? ", missing {$d['att_gap_from']} to {$d['att_gap_to']}" : ''),
+            $d['att_mark'] ? "last punch read: {$d['att_mark']}" . ($mark ? " = {$mark['pin']}  {$mark['time']}" : '') : '',
+            "saved {$saved['n']} punches, {$saved['pins']} numbers, {$saved['first']} to {$saved['last']}" . ($removed ? " · $removed unlinked from removed terminals" : ''),
+            $top ? 'most punches: ' . implode(', ', array_map(static fn ($t) => "{$t['device_pin']} ({$t['n']})", $top)) : '',
+            (string) $d['diagnosis'],
+            $d['last_error'] ? "last error {$d['last_pull_at']}: {$d['last_error']}" : '',
+        ]));
     }
 
     public function update(string $id): void
@@ -129,7 +153,7 @@ final class DeviceController
         Auth::requirePermission('devices');
         $device = $this->find((int) $id);
         $action = (string) input('action', '');
-        if (!empty($device['attendance_only']) && !in_array($action, ['test', 'download', 'pull', 'clear_pending'], true)) {
+        if (!empty($device['attendance_only']) && !in_array($action, ['test', 'download', 'pull', 'clear_pending', 'start_over'], true)) {
             abort(400, __('Attendance only'));
         }
         if ($device['mode'] === 'pull') {
@@ -197,6 +221,14 @@ final class DeviceController
             case 'pull':
                 $from = valid_date(input('from')) ? (string) input('from') : add_days(today(), -30);
                 break;
+            case 'start_over':
+                if (DevicePull::inProgress($device)) {
+                    flash('warning', __('Another operation is using this terminal. No second download started. Refresh to check progress.'));
+                    return;
+                }
+                $n = DevicePull::startOver($id);
+                $this->pullNow($this->find($id), null, __(':n unlinked punches deleted.', [':n' => $n]) . ' ');
+                return;
             case 'sync':
                 DeviceService::syncAll($id);
                 break;
@@ -217,6 +249,33 @@ final class DeviceController
         $this->pullNow($device, $from);
     }
 
+    /** Files the terminal wrote to a USB drive (attlog.dat, user.dat): works when the network download does not. */
+    public function usb(string $id): void
+    {
+        Auth::requirePermission('devices');
+        $device = $this->find((int) $id);
+        set_time_limit(600);
+        $files = $_FILES['files'] ?? ['error' => []];
+        foreach ((array) $files['error'] as $i => $code) {
+            $error = \App\Services\DocumentService::uploadError((int) $code);
+            $tmp = (string) ($files['tmp_name'][$i] ?? '');
+            $label = (string) ($files['name'][$i] ?? '') . ': ';
+            if ($error !== null || !is_uploaded_file($tmp)) {
+                flash('error', ($code === UPLOAD_ERR_NO_FILE ? '' : $label) . ($error ?? __('The upload failed. Please try again.')));
+                continue;
+            }
+            try {
+                $r = DevicePull::importUsb((int) $device['id'], (string) file_get_contents($tmp));
+                flash('success', $label . ($r['kind'] === 'people'
+                    ? __(':n people read. Now link their numbers to your employees.', [':n' => $r['read']])
+                    : __(':read punches in the file, :new of them new.', [':read' => number_format($r['read']), ':new' => number_format($r['new'])])));
+            } catch (\RuntimeException $e) {
+                flash('error', $label . $e->getMessage());
+            }
+        }
+        redirect('/devices/' . $id);
+    }
+
     private function pullNow(array $device, ?string $from, string $prefix = ''): void
     {
         set_time_limit(600);
@@ -228,6 +287,12 @@ final class DeviceController
             }
             if ($r['failed']) {
                 $msg .= ' ' . __(':n failed.', [':n' => $r['failed']]);
+            }
+            if ($r['older']) {
+                $msg .= ' ' . __('The latest punches are here; :n older ones follow by themselves in the next downloads.', [':n' => number_format($r['older'])]);
+            }
+            if ($r['held']) {
+                $msg .= ' ' . __(':n employee changes were not sent: the terminal says that nobody is on it although it has punches, and writing to it could replace real people.', [':n' => $r['held']]);
             }
             if ($r['clock']) {
                 $msg .= ' ' . __('The terminal clock was :time and has been set to the server time.', [':time' => $r['clock']]);

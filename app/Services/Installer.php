@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 31;
+    public const SCHEMA_VERSION = 32;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -336,6 +336,12 @@ final class Installer
         }
         if ($version < 31) {
             self::addColumn('devices', 'attendance_only', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER transport');
+        }
+        if ($version < 32) { // IP terminals: the latest punches first, the older ones after them; the list of people before the punches
+            self::addColumn('devices', 'att_gap_from', 'INT UNSIGNED NULL AFTER att_mark');
+            self::addColumn('devices', 'att_gap_to', 'INT UNSIGNED NULL AFTER att_gap_from');
+            self::addColumn('devices', 'users_try_at', 'DATETIME NULL AFTER users_read_at');
+            self::addColumn('devices', 'diagnosis', 'TEXT NULL AFTER users_try_at');
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

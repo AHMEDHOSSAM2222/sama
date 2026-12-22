@@ -134,11 +134,11 @@ final class DevicePull
     {
         $zk = self::connect($device);
         $id = (int) $device['id'];
-        $result = ['read' => 0, 'new' => 0, 'records' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null];
+        $result = ['read' => 0, 'new' => 0, 'records' => 0, 'done' => 0, 'failed' => 0, 'clock' => null, 'people' => null, 'uploaded' => null, 'held' => 0, 'older' => 0];
         $step = 'reading its details';
         try {
             // Refresh after taking the terminal lock: a scheduled worker may have an old snapshot.
-            $current = DB::one('SELECT attendance_only, att_next, att_mark FROM devices WHERE id = ?', [$id]);
+            $current = DB::one('SELECT attendance_only, att_next, att_mark, att_gap_from, att_gap_to FROM devices WHERE id = ?', [$id]);
             $readOnly = $forceReadOnly || !empty($current['attendance_only']);
             if ($readOnly) {
                 $device = $current + $device;
@@ -150,23 +150,44 @@ final class DevicePull
                 $result['clock'] = $info['time'];
             }
 
-            // First contact with a terminal just added: the employees are uploaded only if nobody is on it yet.
-            // A terminal that already has people keeps them as they are, so their numbers can be linked first.
-            if (!$readOnly && empty($device['users_read_at']) && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
+            // The people on the terminal, for linking its numbers to employees: before the punches, so their names are
+            // there even when a long download stops. Read again when their number changed and once an hour.
+            // Some terminals say 0 people although people punch on them: the list itself is asked for, and while it
+            // does not come nobody is written to that terminal (it would replace real people and their fingerprints).
+            $first = empty($device['users_read_at']);
+            $odd = (int) $info['users'] === 0 && (int) $info['records'] > 0;
+            $known = !$odd;
+            $people = null;
+            if (empty($device['users_try_at']) || strtotime((string) $device['users_try_at']) < time() - 3600
+                || (string) $info['users'] !== (string) ($device['user_count'] ?? '')) {
                 $step = 'reading the people on it';
+                DB::update('devices', ['users_try_at' => now(), 'user_count' => $info['users']], 'id = ?', [$id]);
                 try {
-                    $people = count(array_filter($zk->users(true), static fn ($u) => (int) $u['privilege'] === 0));
+                    $people = $zk->users(true);
+                    if ($people || !$odd) {
+                        self::storeUsers($id, $people);
+                        $known = true;
+                    } else {
+                        $people = null;
+                    }
                 } catch (\RuntimeException $e) {
                     if ($e instanceof \PDOException) {
                         throw $e;
                     }
-                    $people = null;   // unknown: nothing is uploaded now, the next download looks again
                     $zk->reconnect(); // the terminal may still be sending the list: start a clean session
                 }
-                if ($people === 0) {
+            } elseif ($odd) {
+                $known = (bool) DB::val('SELECT 1 FROM device_users WHERE device_id = ? LIMIT 1', [$id]);
+            }
+
+            // First contact with a terminal just added: the employees are uploaded only if nobody is on it yet.
+            // A terminal that already has people keeps them as they are, so their numbers can be linked first.
+            if (!$readOnly && $first && $people !== null && !DB::val('SELECT 1 FROM device_commands WHERE device_id = ? LIMIT 1', [$id])) {
+                $n = count(array_filter($people, static fn ($u) => (int) $u['privilege'] === 0));
+                if ($n > 0) {
+                    $result['people'] = $n;
+                } elseif ((int) $info['records'] === 0) {
                     $result['uploaded'] = DeviceService::syncAll($id);
-                } elseif ($people !== null) {
-                    $result['people'] = $people;
                 }
             }
 
@@ -180,50 +201,16 @@ final class DevicePull
                     $result['done']++;
                 } elseif (trim($command) === 'REBOOT') {
                     $reboot[] = (int) $c['id'];
-                } else {
+                } elseif ($known || !preg_match('/^DATA (UPDATE|DELETE) USERINFO /', $command)) {
                     $commands[] = $c;
+                } else {
+                    $result['held']++;   // stays queued until the terminal's list of people is known
                 }
             }
 
-            // Punches first: they matter most, and are saved even if sending employees fails afterwards.
-            // Only the punches after the last one read are downloaded, and they are saved block by block, so a download
-            // that stops half way keeps what it got and the next one carries on from there.
+            // Punches before the queued changes: they matter most, and are saved even if sending employees fails afterwards.
             $step = 'reading punches';
-            $since = $from !== null ? $from . ' 00:00:00' : self::since($id);
-            $cursor = $from !== null ? [0, null] : [(int) ($device['att_next'] ?? 0), $device['att_mark'] ?? null];
-            $save = static function (array $rows, int $next, ?string $mark) use ($id, $since, &$result, &$cursor): void {
-                $result['read'] += count($rows);
-                $result['new'] += DeviceService::storePunches($id, (static function () use ($rows, $since) {
-                    foreach ($rows as $r) {
-                        if ($r['time'] >= $since) {
-                            yield [$r['pin'], $r['time'], $r['state'], $r['verify']];
-                        }
-                    }
-                })());
-                $cursor = [$next, $mark];
-                DB::update('devices', ['att_next' => $next, 'att_mark' => $mark], 'id = ?', [$id]);
-                if (PHP_SAPI !== 'cli') {
-                    @set_time_limit(300);   // each block saved gives it more time (on Windows the limit counts the waiting too)
-                }
-            };
-            for ($try = 1; ; $try++) {
-                $before = $cursor[0];
-                try {
-                    $result['records'] = $zk->punches($cursor[0], $cursor[1], $save);
-                    break;
-                } catch (\RuntimeException $e) {
-                    if ($e instanceof \PDOException) {
-                        throw $e;
-                    }
-                    // Once more on a new session, from the last punch saved: a terminal that stalled half way usually
-                    // carries on. Again while each try gets further, up to three tries.
-                    if ($try >= 3 || ($try > 1 && $cursor[0] === $before)) {
-                        throw new \RuntimeException(sprintf('%s (punches read so far: %d of %d; the next download carries on from there)',
-                            $e->getMessage(), $cursor[0], max($cursor[0], (int) ($info['records'] ?? 0))), (int) $e->getCode(), $e);
-                    }
-                    $zk->reconnect();
-                }
-            }
+            self::readPunches($zk, $device, $info, $from, $result);
 
             $step = 'sending employees';
             foreach ($commands as $c) {
@@ -236,9 +223,7 @@ final class DevicePull
             $sizes = $zk->sizes(true);
             $info = ['users' => $sizes['users'], 'fingers' => $sizes['fingers'], 'records' => $sizes['records']] + $info;
 
-            // The list of people on the terminal (for linking its numbers to employees): when it may have changed.
-            if (!$readOnly && ($commands || (string) $sizes['users'] !== (string) ($device['user_count'] ?? '')
-                || empty($device['users_read_at']) || strtotime((string) $device['users_read_at']) < time() - 3600)) {
+            if ($commands) {   // people were added, changed or removed
                 try {
                     self::storeUsers($id, $zk->users(true));
                 } catch (\RuntimeException $e) {
@@ -269,6 +254,237 @@ final class DevicePull
         return $result;
     }
 
+    /**
+     * Files a terminal writes to a USB drive: attlog.dat (punches, text) or user.dat (people), told apart by what is in them.
+     * @return array{kind:string, read:int, new:int}
+     */
+    public static function importUsb(int $deviceId, string $data): array
+    {
+        $rows = [];
+        $lines = 0;
+        foreach (preg_split('/\r\n|\n|\r/', $data) as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $lines++;
+            // number, time, then the way of checking and the key pressed (their order differs, so only the usual one is used)
+            if (preg_match('/^\s*(\w{1,24})\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})(?:\s+(\d+))?(?:\s+(\d+))?(?:\s+(\d+))?/', $line, $m) && strtotime("$m[2] $m[3]")) {
+                $rows[] = [$m[1], "$m[2] $m[3]", (int) ($m[5] ?? 0), (int) ($m[6] ?? 1)];
+            } elseif ($lines > 20 && !$rows) {
+                break;
+            }
+        }
+        if ($rows) {
+            $new = 0;
+            foreach (array_chunk($rows, 2000) as $part) {
+                $new += DeviceService::storePunches($deviceId, $part);
+            }
+            return ['kind' => 'punches', 'read' => count($rows), 'new' => $new];
+        }
+        $people = $data === '' ? [] : ZkClient::parseUsers($data, ZkClient::userRecordSize($data));
+        $good = array_values(array_filter($people, static fn ($u) => $u['uid'] > 0 && $u['privilege'] <= 15 && preg_match('/^[A-Za-z0-9]{1,24}$/', $u['user_id'])));
+        if (!$good || count($good) < 0.8 * count($people)) {
+            throw new \RuntimeException(__('This is not a file from the terminal. Choose attlog.dat (the punches) or user.dat (the people).'));
+        }
+        self::storeUsers($deviceId, $good);
+        return ['kind' => 'people', 'read' => count($good), 'new' => count($good)];
+    }
+
+    /**
+     * Forgets how far the download got and deletes the terminal's punches that belong to no employee, so that everything
+     * is downloaded again, the latest first. Punches already linked to employees stay.
+     */
+    public static function startOver(int $deviceId): int
+    {
+        return DB::tx(static function () use ($deviceId): int {
+            $n = DB::run("DELETE FROM attendance_logs WHERE device_id = ? AND employee_id IS NULL AND source = 'device'", [$deviceId])->rowCount();
+            DB::update('devices', ['att_next' => null, 'att_mark' => null, 'att_gap_from' => null, 'att_gap_to' => null, 'users_try_at' => null], 'id = ?', [$deviceId]);
+            return $n;
+        });
+    }
+
+    /** Punches of the terminal downloaded so far. */
+    public static function downloaded(array $device): int
+    {
+        return max(0, (int) $device['att_next'] - (int) $device['att_gap_to'] + (int) $device['att_gap_from']);
+    }
+
+    /** A terminal with more new punches than this sends the latest ones first, then the older ones. */
+    public const LATEST = 3000;
+
+    /** Seconds per download for older punches still missing (null: less when somebody is waiting for the page). */
+    public static ?float $olderSeconds = null;
+
+    /** @var array<int, int> when a terminal whose memory is full was last looked at (worker) */
+    private static array $fullSeen = [];
+
+    /**
+     * Downloads the punches not read yet and saves them block by block, so a download that stops keeps what it got.
+     *
+     * A terminal numbers its punches from the oldest on. devices.att_next is the number after the last one read, att_mark
+     * that last punch as the terminal stores it (to see that the log is still the same), and att_gap_from … att_gap_to are
+     * the older ones still missing: when there are many new punches, the latest are read first, so today's attendance is
+     * there within a minute, and the older ones follow, newest first, a part in every download.
+     */
+    private static function readPunches(ZkClient $zk, array $device, array $info, ?string $from, array &$result): void
+    {
+        $id = (int) $device['id'];
+        $s = [
+            'att_next' => (int) ($device['att_next'] ?? 0), 'att_mark' => $device['att_mark'] ?? null,
+            'att_gap_from' => isset($device['att_gap_from']) ? (int) $device['att_gap_from'] : null,
+            'att_gap_to' => isset($device['att_gap_to']) ? (int) $device['att_gap_to'] : null,
+        ];
+        $store = static function (array $rows, array $state) use ($id, &$result, &$s): void {
+            $result['read'] += count($rows);
+            $result['new'] += DeviceService::storePunches($id, array_map(static fn ($r) => [$r['pin'], $r['time'], $r['state'], $r['verify']], $rows));
+            if ($state['att_gap_from'] !== null && $state['att_gap_from'] >= $state['att_gap_to']) {
+                $state['att_gap_from'] = $state['att_gap_to'] = null;
+            }
+            $s = $state;
+            DB::update('devices', $s, 'id = ?', [$id]);
+            if (PHP_SAPI !== 'cli') {
+                @set_time_limit(300);   // each block saved gives it more time (on Windows the limit counts the waiting too)
+            }
+        };
+        $done = static function () use (&$s): int {
+            return $s['att_next'] - ($s['att_gap_to'] ?? 0) + ($s['att_gap_from'] ?? 0);
+        };
+        $latestFailed = false;
+        for ($try = 1; ; $try++) {
+            $before = $done();
+            try {
+                $result['records'] = self::readNew($zk, $id, $s, $from, $latestFailed, $store);
+                break;
+            } catch (\RuntimeException $e) {
+                if ($e instanceof \PDOException) {
+                    throw $e;
+                }
+                // Once more on a new session, from the last punch saved: a terminal that stalled half way usually
+                // carries on. Again while each try gets further, up to three tries.
+                $moved = $done() !== $before;
+                if ($moved) {
+                    $from = null;
+                }
+                if ($try >= 3 || ($try > 1 && !$moved)) {
+                    if (!$moved && !$latestFailed && $from === null && (int) $info['records'] - $s['att_next'] > self::LATEST) {
+                        // The latest punches do not come at all: get at least the next ones after those read before.
+                        $latestFailed = true;
+                        $try = 1;
+                        $first = $e;
+                        $zk->reconnect();
+                        continue;
+                    }
+                    $e = $first ?? $e;
+                    throw new \RuntimeException(sprintf('%s (punches read so far: %d of %d; the next download carries on from there)',
+                        $e->getMessage(), $done(), max($done(), (int) ($info['records'] ?? 0))), (int) $e->getCode(), $e);
+                }
+                $zk->reconnect();
+            }
+        }
+        if ($s['att_gap_from'] !== null) {
+            try {
+                self::readOlder($zk, $s, $store);
+            } catch (\RuntimeException $e) {
+                if ($e instanceof \PDOException) {
+                    throw $e;
+                }
+                $zk->reconnect();   // the new punches are saved; the next download goes on with the older ones
+            }
+        }
+        $zk->closePunches();
+        $result['older'] = $s['att_gap_from'] === null ? 0 : $s['att_gap_to'] - $s['att_gap_from'];
+    }
+
+    /** The punches after the last one read (the latest ones first when there are many). Returns how many the terminal has. */
+    private static function readNew(ZkClient $zk, int $id, array $s, ?string $from, bool $inOrder, \Closure $store): int
+    {
+        $sizes = $zk->sizes(true);
+        $count = $sizes['records'];
+        if ($count === 0) {   // cleared
+            $store([], ['att_next' => 0, 'att_mark' => null, 'att_gap_from' => null, 'att_gap_to' => null]);
+            return 0;
+        }
+        if ($count === $s['att_next'] && $s['att_gap_from'] === null && $from === null) {
+            // A full memory keeps the same count while new punches replace the oldest: look inside, now and then.
+            if ($sizes['rec_cap'] <= 0 || $count < $sizes['rec_cap'] || (self::$fullSeen[$id] ?? 0) > time() - 300) {
+                return $count;
+            }
+        }
+        self::$fullSeen[$id] = time();
+        $n = $zk->openPunches($s['att_mark']);
+        DB::update('devices', ['diagnosis' => $zk->describe()], 'id = ?', [$id]);
+        if ($s['att_next'] > 0 && ($s['att_mark'] === null || $s['att_next'] > $n || $zk->punchHex($s['att_next'] - 1) !== $s['att_mark'])) {
+            $at = $s['att_mark'] === null ? null : $zk->findPunch($s['att_mark']);
+            if ($at === null) {   // a cleared log: everything on it is new
+                $s = ['att_next' => 0, 'att_mark' => null, 'att_gap_from' => null, 'att_gap_to' => null];
+            } else {              // the oldest punches were deleted: the others moved down
+                $moved = $s['att_next'] - 1 - $at;
+                $s['att_next'] = $at + 1;
+                if ($s['att_gap_from'] !== null) {
+                    $s['att_gap_from'] = max(0, $s['att_gap_from'] - $moved);
+                    $s['att_gap_to'] = max(0, $s['att_gap_to'] - $moved);
+                }
+            }
+            $store([], $s);
+        }
+        $have = min($n, $count);   // some terminals announce a bigger table than they have
+        $wanted = $s['att_next'];
+        if ($from !== null) {      // "Re-download punches since …"
+            $wanted = $have > self::LATEST ? max(0, $zk->firstSince($from . ' 00:00:00') - 200) : 0;
+        }
+        $start = !$inOrder && $have - $wanted > self::LATEST ? $have - self::LATEST : $wanted;
+        // The older punches still missing once everything from $start on is read
+        $gapFrom = min($s['att_gap_from'] ?? $s['att_next'], $wanted);
+        $gapTo = $s['att_gap_to'] === null || $start > $wanted || $s['att_next'] < $start ? $start : min($s['att_gap_to'], $start);
+        if ($gapFrom >= $gapTo) {
+            $gapFrom = $gapTo = null;
+        }
+        if ($start < $n) {
+            $zk->readPunches($start, $n, static function (array $rows, int $next, string $mark) use ($store, $gapFrom, $gapTo): void {
+                $store($rows, ['att_next' => $next, 'att_mark' => $mark, 'att_gap_from' => $gapFrom, 'att_gap_to' => $gapTo]);
+            });
+        }
+        return max($n, $count);
+    }
+
+    /**
+     * Part of the older punches still missing, newest first. The new ones are saved, so a problem here does not fail the
+     * download: once more on a new session from the other end (a damaged place in the terminal's memory then is the last
+     * thing missing), else the next download goes on.
+     */
+    private static function readOlder(ZkClient $zk, array &$s, \Closure $store): void
+    {
+        $until = microtime(true) + (self::$olderSeconds ?? (PHP_SAPI === 'cli' ? 25 : 15));
+        for ($up = false; $s['att_gap_from'] !== null && microtime(true) < $until;) {
+            [$a, $b] = [$s['att_gap_from'], $s['att_gap_to']];
+            $size = $zk->punchesPerBlock();
+            [$x, $y] = $up ? [$a, min($b, $a + $size)] : [max($a, $b - $size), $b];
+            try {
+                $rows = [];
+                $next = $zk->readPunches($x, $y, static function (array $r) use (&$rows): void {
+                    array_push($rows, ...$r);
+                });
+                if ($next !== $y) {
+                    throw new \RuntimeException("punches $x to $y did not come complete");
+                }
+                $store($rows, ($up ? ['att_gap_from' => $y] : ['att_gap_to' => $x]) + $s);
+            } catch (\RuntimeException $e) {
+                if ($e instanceof \PDOException) {
+                    throw $e;
+                }
+                $zk->reconnect();
+                if ($up) {
+                    return;
+                }
+                $up = true;
+                $zk->openPunches($s['att_mark']);
+                if ($zk->punchHex($s['att_next'] - 1) !== $s['att_mark']) {
+                    return;   // the log changed meanwhile: the next download sorts it out
+                }
+            }
+        }
+    }
+
     /** Reads the people stored on the terminal (the "Read names from the terminals" button). Returns how many. */
     public static function readUsers(array $device): int
     {
@@ -276,6 +492,9 @@ final class DevicePull
         try {
             $users = $zk->users(true);
             $info = $zk->info() + ['transport' => $zk->transport()];
+            if (!$users && (int) $info['records'] > 0) {
+                throw new \RuntimeException(self::NO_LIST);
+            }
             self::storeUsers((int) $device['id'], $users);
             self::saved($device, $info, null);
         } catch (\Throwable $e) {
@@ -307,9 +526,14 @@ final class DevicePull
         });
     }
 
+    private const NO_LIST = 'the terminal has punches but sent an empty list of people';
+
     /** Turns a connection error into advice for HR (the technical text stays in devices.last_error). */
     public static function explain(string $error, array $device): string
     {
+        if (str_contains($error, self::NO_LIST)) {
+            return __('The terminal has punches but says that nobody is on it, so the names could not be read. Copy the names with a USB drive instead: on the terminal choose Download → User data, then upload the file user.dat on this page.');
+        }
         if (str_contains($error, 'SQLSTATE') || str_contains($error, 'server has gone away')) {
             return __('This is not the terminal: the database (MySQL) closed its connection while the download was running. The system now opens it again by itself, so click "Download punches now" again: what was downloaded is kept. If it happens again, check that MySQL is running (on XAMPP: XAMPP Control Panel → MySQL) and look at its error log. Technical detail: :e', [':e' => $error]);
         }
@@ -324,7 +548,7 @@ final class DevicePull
                 ':done' => $m[1], ':total' => $m[2], ':e' => $error,
             ]);
         }
-        if (preg_match('/stopped answering while (reading its details|setting its clock|reading punches|sending employees)/', $error, $m)) {
+        if (preg_match('/stopped answering while (reading its details|reading the people on it|setting its clock|reading punches|sending employees)/', $error, $m)) {
             return __('Connected to the terminal (the Comm Key is right), but it stopped answering while :step. Click "Download punches now" again: punches already saved are kept and duplicates are ignored. If it keeps stopping at the same step, change Protocol on this page (TCP or UDP), save and try again, and run scripts/zk-test.php on this computer to see where it stops. Technical detail: :e', [
                 ':step' => __($m[1]), ':e' => $error,
             ]);
@@ -435,17 +659,6 @@ final class DevicePull
             'sent_at' => now(),
             'completed_at' => now(),
         ], 'id = ?', [$commandId]);
-    }
-
-    /** Only punches from shortly before the newest stored one are saved again (duplicates are ignored anyway). */
-    private static function since(int $deviceId): string
-    {
-        $last = DB::val('SELECT MAX(punch_time) FROM attendance_logs WHERE device_id = ?', [$deviceId]);
-        if (!$last) {
-            return '2000-01-01 00:00:00';
-        }
-        // A wrong terminal clock can leave punches "in the future": never skip today's punches because of them.
-        return date('Y-m-d H:i:s', min(strtotime((string) $last), time()) - 2 * 86400);
     }
 
     private static function saved(array $device, ?array $info, ?string $error): void

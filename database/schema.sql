@@ -175,9 +175,13 @@ CREATE TABLE IF NOT EXISTS devices (
   log_count     INT NULL,
   att_next      INT UNSIGNED NULL,                 -- IP terminals: punches read so far (the next download starts after them)
   att_mark      VARCHAR(80)  NULL,                 -- the last of them as read (hex), to see that the log was not cleared since
+  att_gap_from  INT UNSIGNED NULL,                 -- older punches still to read: the latest are read first when there are many
+  att_gap_to    INT UNSIGNED NULL,
   attlog_stamp  VARCHAR(30)  NULL,
   operlog_stamp VARCHAR(30)  NULL,
   users_read_at DATETIME NULL,                     -- when the list of people on the terminal was last read (IP terminals)
+  users_try_at  DATETIME NULL,                     -- when it was last asked for
+  diagnosis     TEXT NULL,                         -- what the terminal says about its memory (for support)
   created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_device_branch FOREIGN KEY (branch_id) REFERENCES branches(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
