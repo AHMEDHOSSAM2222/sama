@@ -73,6 +73,10 @@ final class ZkClient
     /** @var (\Closure(array{pin:string, time:string, state:int, verify:int} $punch, string $raw): void)|null */
     private ?\Closure $onPunch = null;
     private string $first = 'tcp';   // tried first when the protocol is automatic
+    /** Called about once a second while something is read, with the seconds this answer has been waited for. @var (\Closure(float): void)|null */
+    public ?\Closure $beat = null;
+    /** Seconds until a block of a prepared table must have started; one that takes longer is not coming. */
+    public float $blockWait = 15.0;
     /** @var (\Closure(string $line): void)|null */
     private ?\Closure $log = null;
 
@@ -146,7 +150,7 @@ final class ZkClient
         }
         $this->close();
         $this->log('-- connecting again');
-        usleep(500_000);
+        self::await(null, 0.5);
         $this->login($t);
         if ($this->watch) {
             $this->watch();
@@ -164,7 +168,7 @@ final class ZkClient
             } catch (\RuntimeException $e) {
                 $this->close();
                 if ($e->getCode() === self::BUSY && $try === 0 && !str_contains($e->getMessage(), 'Comm Key')) {
-                    usleep(2_000_000);   // busy with another program: it may be done in a moment
+                    self::await(null, 2);   // busy with another program: it may be done in a moment
                     continue;
                 }
                 throw $e;
@@ -188,7 +192,7 @@ final class ZkClient
     {
         $this->transport = $t;
         $this->log(strtoupper($t) . " connect {$this->host}:{$this->port}");
-        $sock = @stream_socket_client($t . '://' . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout);
+        [$sock, $errstr] = $this->dial($t . '://' . $this->host . ':' . $this->port, $t === 'tcp' && \Fiber::getCurrent() !== null);
         if (!$sock) {
             $this->log("  failed: $errstr");
             throw new \RuntimeException(stripos((string) $errstr, 'refused') !== false
@@ -197,7 +201,6 @@ final class ZkClient
         }
         $this->sock = $sock;
         [$this->asked, $this->earlier, $this->numbered, $this->counted] = [null, [], 0, null];
-        $this->wait($this->timeout);
         if ($t === 'udp' && function_exists('socket_import_stream')) {
             // A table arrives as a burst of UDP packets; Windows' default receive buffer is small.
             $raw = @socket_import_stream($sock);
@@ -205,6 +208,31 @@ final class ZkClient
                 @socket_set_option($raw, SOL_SOCKET, SO_RCVBUF, 1 << 20);
             }
         }
+    }
+
+    /**
+     * @param bool $together other terminals go on while this one is waited for (see Tasks)
+     * @return array{0:resource|null, 1:string} the connection, or why there is none
+     */
+    private function dial(string $address, bool $together): array
+    {
+        $flags = STREAM_CLIENT_CONNECT | ($together ? STREAM_CLIENT_ASYNC_CONNECT : 0);
+        $sock = @stream_socket_client($address, $errno, $errstr, $this->timeout, $flags);
+        if (!$sock || !$together) {
+            return [$sock ?: null, (string) $errstr];
+        }
+        if (!self::await($sock, $this->timeout, true)) {
+            $errstr = 'Connection timed out';
+        } elseif (stream_socket_get_name($sock, true) === false) {
+            $raw = function_exists('socket_import_stream') ? @socket_import_stream($sock) : false;
+            $code = $raw ? (int) @socket_get_option($raw, SOL_SOCKET, SO_ERROR) : 0;
+            $errstr = $code ? socket_strerror($code) : 'Connection refused';
+        } else {
+            stream_set_blocking($sock, true);
+            return [$sock, ''];
+        }
+        fclose($sock);
+        return [null, $errstr];
     }
 
     private function close(): void
@@ -249,6 +277,26 @@ final class ZkClient
         }
     }
 
+    /**
+     * Waits until the socket has something to read (or, with $write, can be written to). False: nothing in time.
+     * In a task of App\Core\Tasks the other terminals go on meanwhile.
+     * @param resource|null $sock null: only waits
+     */
+    public static function await($sock, float $seconds, bool $write = false): bool
+    {
+        $seconds = max(0.0, $seconds);
+        if (\Fiber::getCurrent() !== null) {
+            return (bool) \Fiber::suspend([$sock, microtime(true) + $seconds, $write]);
+        }
+        if ($sock === null) {
+            usleep((int) ($seconds * 1e6));
+            return false;
+        }
+        $r = $write ? [] : [$sock];
+        $w = $e = $write ? [$sock] : [];
+        return (bool) @stream_select($r, $w, $e, (int) $seconds, (int) (($seconds - (int) $seconds) * 1e6));
+    }
+
     // ------------------------------------------------------------------ live punches
 
     /**
@@ -277,12 +325,7 @@ final class ZkClient
     /** Takes what the terminal has sent by itself so far, waiting up to $seconds for the first of it. Returns the number of punches. */
     public function listen(float $seconds = 0.0): int
     {
-        for ($n = 0; $this->sock; $seconds = 0.0) {
-            $r = [$this->sock];
-            $w = $e = null;
-            if (!@stream_select($r, $w, $e, (int) $seconds, (int) (($seconds - (int) $seconds) * 1e6))) {
-                break;
-            }
+        for ($n = 0; $this->sock && self::await($this->sock, $seconds); $seconds = 0.0) {
             $packet = $this->packet($this->timeout);
             if (unpack('v', $packet)[1] === self::CMD_REG_EVENT) {
                 $n += $this->event($packet) ? 1 : 0;
@@ -695,13 +738,25 @@ final class ZkClient
         return $i < 0 || $i >= $count ? '' : bin2hex($this->tableBytes($header + $i * $size, $header + ($i + 1) * $size));
     }
 
-    /** The number of the first punch at or after $time (Y-m-d H:i:s). Terminals store punches in the order they happened. */
+    /**
+     * The number of the first punch at or after $time (Y-m-d H:i:s). Terminals store punches in the order they happened.
+     * Looked for from the end on: it is nearly always a recent one.
+     */
     public function firstSince(string $time): int
     {
+        $before = fn (int $i): bool => (self::hexPunch($this->punchHex($i))['time'] ?? '') < $time;
         [$lo, $hi] = [0, $this->table['count']];
+        for ($step = 256; $hi > 0; $step *= 4) {
+            $i = max(0, $hi - $step);
+            if ($before($i)) {
+                $lo = $i + 1;
+                break;
+            }
+            $hi = $i;
+        }
         while ($lo < $hi) {
             $mid = intdiv($lo + $hi, 2);
-            if ((self::hexPunch($this->punchHex($mid))['time'] ?? '') < $time) {
+            if ($before($mid)) {
                 $lo = $mid + 1;
             } else {
                 $hi = $mid;
@@ -897,6 +952,9 @@ final class ZkClient
         $wait ??= $this->timeout;
         $until = microtime(true) + $wait;
         while (true) {
+            if ($this->beat) {
+                ($this->beat)(0.0);
+            }
             $packet = $this->packet(max(0.0, $until - microtime(true)), $wait);
             ['code' => $code, 'id' => $id] = unpack('vcode/vsum/vsession/vid', $packet);
             if ($code === self::CMD_REG_EVENT) {
@@ -926,23 +984,13 @@ final class ZkClient
     {
         $wait ??= $left;
         if ($this->transport === 'tcp') {
-            $this->wait(max(0.001, $left));
-            try {
-                $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $wait));
-                if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
-                    throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
-                }
-                $this->wait(max($this->timeout, $left));
-                return $this->readExact($top['len'], $wait);
-            } finally {
-                if ($this->sock) {
-                    $this->wait($this->timeout);
-                }
+            $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $left, $wait));
+            if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
+                throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
             }
+            return $this->readExact($top['len'], max($this->timeout, $left), $wait);
         }
-        $r = [$this->sock];
-        $w = $e = null;
-        if (!@stream_select($r, $w, $e, (int) $left, (int) (($left - (int) $left) * 1e6))) {
+        if (!$this->ready($left)) {
             $this->log('  < nothing within ' . round($wait, 1) . ' s');
             throw new \RuntimeException('no answer (timeout)');
         }
@@ -953,21 +1001,36 @@ final class ZkClient
         return $packet;
     }
 
-    private function wait(float $seconds): void
+    /** Waits until the terminal has sent something. */
+    private function ready(float $seconds): bool
     {
-        $sec = (int) $seconds;
-        stream_set_timeout($this->sock, $sec, (int) (($seconds - $sec) * 1e6));
+        $start = microtime(true);
+        $until = $start + max(0.0, $seconds);
+        do {
+            $left = max(0.0, $until - microtime(true));
+            if (self::await($this->sock, $this->beat ? min(1.0, $left) : $left)) {
+                return true;
+            }
+            if ($this->beat) {
+                ($this->beat)(microtime(true) - $start);
+            }
+        } while (microtime(true) < $until);
+        return false;
     }
 
-    private function readExact(int $n, ?float $wait = null): string
+    /** $n bytes, waiting up to $left seconds for each part of them. */
+    private function readExact(int $n, float $left, float $wait): string
     {
         $buf = '';
         while (strlen($buf) < $n) {
+            if (!$this->ready($left)) {
+                $this->log('  < nothing within ' . round($wait, 1) . ' s');
+                throw new \RuntimeException('no answer (timeout)');
+            }
             $chunk = @fread($this->sock, $n - strlen($buf));
             if ($chunk === false || $chunk === '') {
-                $meta = stream_get_meta_data($this->sock);
-                $this->log(!empty($meta['timed_out']) ? '  < nothing within ' . round($wait ?? $this->timeout, 1) . ' s' : '  < the terminal closed the connection');
-                throw new \RuntimeException(!empty($meta['timed_out']) ? 'no answer (timeout)' : 'connection closed');
+                $this->log('  < the terminal closed the connection');
+                throw new \RuntimeException('connection closed');
             }
             $buf .= $chunk;
         }
@@ -1071,8 +1134,7 @@ final class ZkClient
             $packets = $this->packets;
             $this->send(self::CMD_READ_CHUNK, pack('VV', $start, $size));
             try {
-                // The table is prepared already: a block that does not start within 15 seconds is not coming.
-                $data = $this->collect(min($this->dataTimeout, max($this->timeout, 15.0)));
+                $data = $this->collect(min($this->dataTimeout, max($this->timeout, $this->blockWait)));
             } catch (\RuntimeException $e) {
                 if ($this->transport === 'tcp') {
                     // The rest of this answer may still come: only a new session is clean. It asks for smaller blocks.
@@ -1080,7 +1142,8 @@ final class ZkClient
                     throw $e;
                 }
                 if ($this->packets === $packets && ++$silent >= 2) {
-                    throw $e;   // no answer at all, twice
+                    $this->block = max(self::MIN_BLOCK, intdiv($size, 4));
+                    throw $e;   // no answer at all, twice: a new session, and less at once there
                 }
                 $data = null;
             }
@@ -1097,7 +1160,7 @@ final class ZkClient
                 $this->log("  block $start:$size incomplete, asking again");
                 $this->drain();   // drop what is left of this answer before asking again
                 if ($try >= 2) {
-                    usleep(300_000 * $try);
+                    self::await(null, 0.3 * $try);
                 }
             }
         }
@@ -1145,12 +1208,7 @@ final class ZkClient
     /** Throws away UDP packets that are still arriving. */
     private function drain(): void
     {
-        while (true) {
-            $r = [$this->sock];
-            $w = $e = null;
-            if (!@stream_select($r, $w, $e, 0, 300000)) {
-                return;
-            }
+        while (self::await($this->sock, 0.3)) {
             $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
             if (strlen($packet) >= 8 && unpack('v', $packet)[1] === self::CMD_REG_EVENT) {
                 $this->event($packet);

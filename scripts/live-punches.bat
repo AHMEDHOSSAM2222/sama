@@ -1,7 +1,7 @@
 @echo off
 rem Sama HR on Windows (XAMPP): shows every punch of the IP terminals the moment it happens, and saves it in the system.
-rem Double-click it and let somebody punch. Close the window to stop. For all day without a window, run
-rem windows-attendance.bat as administrator once instead.
+rem Double-click it and let somebody punch. Close the window to stop. When the system receives the punches in the
+rem background already, the window only shows them.
 setlocal
 chcp 65001 >nul
 for %%I in ("%~dp0..") do set "APP=%%~fI"
@@ -14,8 +14,9 @@ if not exist "%PHP%" (
   exit /b 1
 )
 echo Connecting to the terminals. When it says "waiting for punches", let somebody punch.
+echo Close this window to stop.
 echo.
-"%PHP%" "%APP%\scripts\pull-devices.php" --loop=10
-echo.
-echo It stopped. "Already running" means the background task is receiving the punches: look at the terminal's page.
-pause
+:again
+"%PHP%" "%APP%\scripts\pull-devices.php" --loop=10 --respawn --show
+timeout /t 3 >nul
+goto again

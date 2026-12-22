@@ -2,9 +2,10 @@
 declare(strict_types=1);
 
 // Run once: downloads the new punches of every IP terminal.
-// --loop=10 (at boot, or in a window with scripts\live-punches.bat): stays connected to the terminals, which then send
-// every punch the moment it happens. Optional --device=ID selects a single terminal.
-// --respawn: ends when the system was updated; the scheduled task starts it again with the new version.
+// --loop=10 (at boot, or started by the first page on Windows): stays connected to all the terminals at the same time, and
+// each sends every punch the moment it happens. Optional --device=ID selects a single terminal.
+// --respawn: ends when the system was updated; the scheduled task (or the next page) starts it again with the new version.
+// --show (scripts\live-punches.bat): when it runs already in the background, shows what that one receives.
 
 if (PHP_SAPI !== 'cli') {
     exit("Run from the command line.\n");
@@ -13,19 +14,13 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use App\Core\DB;
 use App\Core\Settings;
+use App\Core\Tasks;
 use App\Services\DeviceLive;
 use App\Services\DevicePull;
 use App\Services\Installer;
 
-$o = getopt('', ['device::', 'loop::', 'respawn']);
+$o = getopt('', ['device::', 'loop::', 'respawn', 'show']);
 $loop = max(0, (int) ($o['loop'] ?? 0));
-
-// One run at a time (a slow terminal must not make runs pile up).
-$lock = fopen(sys_get_temp_dir() . '/sama-pull-devices-' . md5(__DIR__) . '.lock', 'c');
-if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
-    echo "Already running.\n";
-    exit($loop ? 1 : 0);
-}
 
 /** @return list<array<string, mixed>> */
 function terminals(?int $deviceId): array
@@ -34,19 +29,77 @@ function terminals(?int $deviceId): array
     return $deviceId !== null ? DB::all($sql . ' AND id = ?', [$deviceId]) : DB::all($sql . ' ORDER BY id');
 }
 
-/** Stays connected to every terminal and saves each punch as it happens. Returns only when the system was updated (--respawn). */
+function say(string $line): void
+{
+    echo date('Y-m-d H:i:s') . " $line\n";
+    flush();
+}
+
+/**
+ * One background task at a time, for as long as it runs. It holds the lock of the automatic download, so a page or an older
+ * version of this program that still runs downloads nothing meanwhile. False: this version runs already.
+ */
+function myTurn(): bool
+{
+    $next = 'sama_next_' . md5((string) DB::val('SELECT DATABASE()'));
+    for ($waiting = false; !DevicePull::lock(); sleep(2)) {
+        Settings::flush();
+        if (DevicePull::workerActive() || (!$waiting && !DB::lock($next))) {
+            return false;   // it runs, or another one waits already
+        }
+        if (!$waiting) {
+            say('waiting for a download that is running');
+            $waiting = true;
+        }
+    }
+    if ($waiting) {
+        DB::unlock($next);
+    }
+    return true;
+}
+
+/** Shows what the background task receives, until it stops. */
+function show(?int $deviceId): void
+{
+    say('The background task receives the punches. They are shown here as they arrive.');
+    $last = (int) DB::val('SELECT MAX(id) FROM attendance_logs');
+    $told = [];
+    do {
+        foreach (terminals($deviceId) as $d) {
+            $state = DeviceLive::active($d) ? 'connected, waiting for punches'
+                : ($d['last_error'] !== null ? 'NOT CONNECTED: ' . $d['last_error'] : 'connecting');
+            if (($told[$d['id']] ?? '') !== $state) {
+                $told[$d['id']] = $state;
+                say("{$d['name']} ({$d['ip_address']}): $state");
+            }
+        }
+        foreach (DB::all('SELECT a.id, a.device_pin, a.punch_time, a.employee_id, e.first_name, e.last_name, d.name FROM attendance_logs a JOIN devices d ON d.id = a.device_id
+                           LEFT JOIN employees e ON e.id = a.employee_id WHERE a.id > ? AND (? IS NULL OR a.device_id = ?) ORDER BY a.id', [$last, $deviceId, $deviceId]) as $p) {
+            $last = (int) $p['id'];
+            say("{$p['name']}: PUNCH  {$p['device_pin']}  " . ($p['employee_id'] ? full_name($p) : '(number not linked to an employee)') . "  {$p['punch_time']}  saved");
+        }
+        sleep(1);
+        Settings::flush();
+    } while (DevicePull::workerActive());
+    say('The background task stopped.');
+}
+
+/**
+ * Stays connected to every terminal and saves each punch as it happens; each terminal has its own task, so one that is
+ * switched off or slow does not hold up the others. Returns when the system was updated (--respawn).
+ */
 function stayConnected(?int $deviceId, int $interval, bool $respawn): void
 {
-    $say = static function (string $line): void {
-        echo date('Y-m-d H:i:s') . " $line\n";
-        flush();
-    };
-    $version = app_version();
+    [$code, $version] = [code_version(), DevicePull::workerVersion()];
+    $tasks = new Tasks();
     /** @var array<int, DeviceLive> $live */
-    $live = [];
+    $live = $devices = [];
     $none = false;
     while (true) {
         try {
+            if ($deviceId === null && !DevicePull::lock()) {   // asked again: the database may have restarted
+                throw new RuntimeException('another background task has taken over');
+            }
             Settings::flush();
             Settings::applyTimezone();
             if (Installer::needsMigration()) {
@@ -54,31 +107,38 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
             }
             $devices = array_column(terminals($deviceId), null, 'id');
             foreach (array_diff_key($live, $devices) as $id => $gone) {
+                $tasks->stop($id);
                 $gone->close();
                 unset($live[$id]);
             }
             if (!$devices && !$none) {
-                $say('no IP terminals to read');
+                say('no IP terminals to read');
             }
             $none = !$devices;
-            foreach ($devices as $id => $d) {
-                $live[$id] ??= new DeviceLive((int) $id, false, static fn (string $line) => $say("{$d['name']} ({$d['ip_address']}): $line"));
+            foreach (array_keys(array_diff_key($devices, $live)) as $id) {
+                $one = $live[$id] = new DeviceLive($id, false, static function (string $line) use (&$devices, $id): void {
+                    say("{$devices[$id]['name']} ({$devices[$id]['ip_address']}): $line");
+                });
+                $tasks->start($id, static function () use ($one, &$devices, $id): void {
+                    while (true) {
+                        $one->tick($devices[$id]);
+                        $one->rest(1.0);
+                    }
+                });
             }
             $until = microtime(true) + $interval;
             $beat = 0.0;
             do {
-                foreach ($devices as $id => $d) {
-                    if ($deviceId === null && microtime(true) - $beat > 5) {
-                        Settings::set('terminal_worker_seen', (string) time());
-                        $beat = microtime(true);
-                    }
-                    $live[$id]->tick($d);
+                if ($deviceId === null && microtime(true) - $beat > 5) {
+                    DevicePull::workerBeat($version);
+                    $beat = microtime(true);
                 }
-                DeviceLive::wait($live, 1.0);
+                $tasks->step(1.0);
             } while (microtime(true) < $until);
         } catch (Throwable $e) {
             // The database service and network can start later than the scheduled task.
             fwrite(STDERR, date('Y-m-d H:i:s') . ' ' . $e->getMessage() . PHP_EOL);
+            $tasks = new Tasks();
             foreach ($live as $l) {
                 try {
                     $l->close();
@@ -89,8 +149,9 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
             DB::setPdo(null);
             sleep(min(5, $interval));
         }
-        if ($respawn && app_version(true) !== $version) {
-            $say('the system was updated: starting again');
+        if ($respawn && code_version() !== $code) {
+            say('the system was updated: starting again');
+            $tasks = new Tasks();
             foreach ($live as $l) {
                 $l->close();
             }
@@ -139,7 +200,20 @@ function downloadCycle(?int $deviceId): int
 
 $device = isset($o['device']) ? (int) $o['device'] : null;
 if ($loop) {
+    while ($device === null && !myTurn()) {
+        if (!isset($o['show'])) {
+            echo "Already running.\n";
+            exit(0);
+        }
+        show($device);
+    }
     stayConnected($device, $loop, isset($o['respawn']));
+    exit(0);
+}
+// One run at a time (a slow terminal must not make runs pile up).
+$lock = fopen(sys_get_temp_dir() . '/sama-pull-devices-' . md5(__DIR__) . '.lock', 'c');
+if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+    echo "Already running.\n";
     exit(0);
 }
 try {

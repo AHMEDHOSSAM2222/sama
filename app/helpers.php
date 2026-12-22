@@ -24,13 +24,9 @@ function url(string $path = '/', array $query = []): string
     return App::basePath() . '/' . ltrim($path, '/') . ($q ? '?' . http_build_query($q) : '');
 }
 
-/** The code's version: the git commit it runs (short), so support can see that an update reached this server. */
-function app_version(bool $fresh = false): string
+/** The commit of the code on the disk right now (7 characters), '' when it is not a git checkout. */
+function code_version(): string
 {
-    static $v = null;
-    if ($v !== null && !$fresh) {
-        return $v;
-    }
     $git = BASE_PATH . '/.git';
     $head = is_file("$git/HEAD") ? trim((string) @file_get_contents("$git/HEAD")) : '';
     $hash = '';
@@ -44,7 +40,17 @@ function app_version(bool $fresh = false): string
     } elseif (preg_match('/^[0-9a-f]{40}$/', $head)) {
         $hash = $head;
     }
-    $parts = preg_match('/^[0-9a-f]{7,40}$/', $hash) ? [substr($hash, 0, 7)] : [];
+    return preg_match('/^[0-9a-f]{7,40}$/', $hash) ? substr($hash, 0, 7) : '';
+}
+
+/** The code's version (the git commit and the database), so support can see that an update reached this server. */
+function app_version(): string
+{
+    static $v = null;
+    if ($v !== null) {
+        return $v;
+    }
+    $parts = array_filter([code_version()]);
     if (($schema = (string) \App\Core\Settings::get('schema_version', '')) !== '') {
         $parts[] = __('database :n', [':n' => $schema]);
     }

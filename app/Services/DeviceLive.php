@@ -8,7 +8,8 @@ use App\Core\DB;
 /**
  * Live punches from one IP terminal: keeps the connection open, and the terminal sends every punch the moment it happens.
  * This does not touch the terminal's stored punches, so it works at once however many of them there are. The stored ones
- * are read only when something was missed (a punch made while nobody was connected).
+ * are read only when something was missed (a punch made while nobody was connected), the latest first, and live punches
+ * are taken meanwhile too.
  *
  * Used by scripts/pull-devices.php --loop (all terminals, all the time) and by the pages that show live punches.
  */
@@ -18,18 +19,20 @@ final class DeviceLive
     private const FRESH = 35;
     /** Seconds between two looks at the number of stored punches; they also keep the connection open. */
     private const CHECK = 10;
-    /** Seconds before the stored punches are tried again after that failed: it can take minutes and holds up everything else. */
-    private const AGAIN = 600;
+    /** Seconds before the stored punches are tried again after that failed: first soon, then rarely. Live punches do not need them. */
+    private const AGAIN = [60, 600];
 
     private ?ZkClient $zk = null;
     private array $device = [];
     private float $retryAt = 0;
     private float $checkAt = 0;
-    private int $fullAt = 0;            // the whole round (clock, people, queued changes) is done again then
+    private int $fullAt = 0;            // the clock, the people on it and queued changes are looked at again then
     private int $downloadAfter = 0;
     private ?int $records = null;       // punches stored on the terminal when it was last looked at
     private int $events = 0;            // live punches since then
     private int $command = 0;           // the newest queued change seen
+    private int $failed = 0;            // times its stored punches could not be read, one after the other
+    private float $beatAt = 0;
     private bool $busy = false;
 
     /** Punches received or found so far. */
@@ -54,10 +57,7 @@ final class DeviceLive
     {
         $this->device = $device;
         if ($this->zk !== null && DevicePull::wanted($device)) {
-            $this->say('released for another operation');
-            $this->close();
-            DB::update('devices', ['live_at' => null], 'id = ?', [$this->id]);
-            $this->retryAt = microtime(true) + 2;
+            $this->letGo();
         }
         if (microtime(true) < $this->retryAt || ($this->zk !== null && microtime(true) < $this->checkAt)) {
             return;
@@ -66,6 +66,8 @@ final class DeviceLive
         try {
             if ($new) {
                 $this->zk = DevicePull::open($device, true);
+                $this->zk->beat = $this->beat(...);
+                $this->zk->blockWait = 5.0;
                 $this->busy = false;
                 $live = $this->zk->watch(fn (array $punch, string $raw) => $this->save($punch, $raw));
                 $this->say($live ? 'connected, waiting for punches' : 'connected; it cannot send live punches, so its memory is read every ' . self::CHECK . ' seconds');
@@ -73,19 +75,38 @@ final class DeviceLive
                 $this->records = null;
                 $this->events = 0;
             }
+            $this->checkAt = microtime(true) + self::CHECK;
             $this->check();
             $this->error = null;
-            $this->checkAt = microtime(true) + self::CHECK;
         } catch (TerminalBusyException) {
             if (!$this->busy) {
                 $this->say('in use by another program or page, waiting');
             }
             $this->busy = true;
             $this->retryAt = microtime(true) + 2;
+        } catch (TerminalWantedException) {
+            $this->letGo();
         } catch (\PDOException $e) {
             throw $e;
         } catch (\RuntimeException $e) {
             $this->lost($e, $new ? 30 : 3);
+        }
+    }
+
+    /** Waits at most $seconds for the terminal to send something, and takes it. */
+    public function rest(float $seconds): void
+    {
+        try {
+            if (ZkClient::await($this->zk?->socket(), $seconds)) {
+                $this->zk->listen();
+            }
+        } catch (TerminalWantedException) {
+            $this->letGo();
+        } catch (\RuntimeException $e) {
+            if ($e instanceof \PDOException) {
+                throw $e;
+            }
+            $this->lost($e, 3);
         }
     }
 
@@ -94,33 +115,33 @@ final class DeviceLive
     {
         $records = $this->zk->sizes(true)['records'];
         $d = DB::one('SELECT * FROM devices WHERE id = ?', [$this->id]) ?? $this->device;
-        $known = $d['last_error'] === null && $d['last_pull_at'] && strtotime($d['last_pull_at']) > time() - 300;
-        if ($this->records === null && $known && $records === (int) $d['att_next'] && $this->readOnly) {
-            $this->records = $records;   // read by the page a moment ago
+        if ($this->records === null) {   // just connected: the punches made meanwhile
+            $missed = $records !== (int) $d['att_next'];
+            if (!$this->downloadAfter && str_contains((string) $d['last_error'], DevicePull::UNREAD)) {
+                $this->downloadAfter = strtotime((string) $d['last_pull_at']) + self::AGAIN[1];   // another page tried a moment ago
+            }
+        } else {
+            $missed = $records > $this->records + $this->events || $records < $this->records;
         }
-        if ($d['last_error'] !== null && str_contains($d['last_error'], 'while reading punches') && !$this->downloadAfter) {
-            $this->downloadAfter = strtotime((string) $d['last_pull_at']) + self::AGAIN;
-        }
-        $command = $this->readOnly ? 0 : (int) DB::val("SELECT MAX(id) FROM device_commands WHERE device_id = ? AND status = 'pending'", [$this->id]);
-        $due = $this->records === null || $records > $this->records + $this->events || $records < $this->records
-            || (!$this->readOnly && time() >= $this->fullAt) || $command > $this->command;
-        if ($due && time() >= $this->downloadAfter) {
-            $this->command = $command;
+        if (($missed || $d['att_gap_to'] !== null) && time() >= $this->downloadAfter) {
             $this->events = 0;
-            $this->downloadAfter = 0;
             try {
-                $r = DevicePull::run($d, null, $this->readOnly, $this->zk);
+                $r = DevicePull::missed($d, $this->zk);
                 $this->records = $r['records'];
                 $this->heard += $r['new'];
-                $this->fullAt = time() + 3600;
-                $this->say("{$r['new']} new punches from its memory ({$r['read']} read, {$r['records']} on it)" . ($r['done'] ? ", {$r['done']} changes sent" : '')
-                    . ($r['failed'] ? ", {$r['failed']} failed" : '') . ($r['clock'] ? ", clock fixed (was {$r['clock']})" : ''));
+                if ($r['read'] || $missed) {
+                    $this->say("{$r['new']} new punches from its memory ({$r['read']} read, {$r['records']} on it)");
+                }
+                if ($r['older'] && $r['read']) {
+                    $this->checkAt = 0;   // go on with the older ones at once
+                }
+                $this->wait($r['older'] && !$r['read']);
             } catch (\RuntimeException $e) {
                 if ($e instanceof \PDOException) {
                     throw $e;
                 }
                 // Its memory cannot be read now. Live punches do not need it: a clean connection, and go on listening.
-                $this->downloadAfter = time() + self::AGAIN;
+                $this->wait(true);
                 $this->say('its stored punches could not be read, live punches go on: ' . $e->getMessage());
                 $this->zk->reconnect();
                 $this->records = $records;
@@ -128,12 +149,57 @@ final class DeviceLive
         } elseif ($this->records === null) {
             $this->records = $records;
         }
+        if (!$this->readOnly) {
+            $this->round($d);
+        }
         if (!$this->zk->watching()) {
             $this->zk->watch();
         }
         $this->alive();
         if (DB::val('SELECT last_error FROM devices WHERE id = ?', [$this->id]) === null) {
             DB::update('devices', ['last_seen_at' => now(), 'last_pull_at' => now(), 'log_count' => $records], 'id = ?', [$this->id]);
+        }
+    }
+
+    /** The clock, the people on it and the queued changes: when it connects, once an hour, and when somebody changed something. */
+    private function round(array $d): void
+    {
+        $command = (int) DB::val("SELECT MAX(id) FROM device_commands WHERE device_id = ? AND status = 'pending'", [$this->id]);
+        if (time() < $this->fullAt && $command <= $this->command) {
+            return;
+        }
+        $this->command = max($this->command, $command);
+        $this->fullAt = time() + 3600;
+        try {
+            $r = DevicePull::run($d, null, false, $this->zk);
+            if ($r['done'] || $r['failed'] || $r['clock']) {
+                $this->say("{$r['done']} changes sent, {$r['failed']} failed" . ($r['clock'] ? ", clock fixed (was {$r['clock']})" : ''));
+            }
+        } catch (\RuntimeException $e) {
+            if ($e instanceof \PDOException) {
+                throw $e;
+            }
+            $this->fullAt = time() + 600;
+            $this->say('its details could not be read, live punches go on: ' . $e->getMessage());
+            $this->zk->reconnect();
+        }
+    }
+
+    private function wait(bool $failed): void
+    {
+        $this->downloadAfter = $failed ? time() + self::AGAIN[min($this->failed, 1)] : 0;
+        $this->failed = $failed ? $this->failed + 1 : 0;
+    }
+
+    /** While something is read: it is still connected, and a button that needs the terminal gets it. */
+    private function beat(float $waited): void
+    {
+        if (microtime(true) >= $this->beatAt) {
+            $this->beatAt = microtime(true) + 5;
+            $this->alive();
+        }
+        if ($waited > 3 && DevicePull::wanted($this->device)) {
+            throw new TerminalWantedException();
         }
     }
 
@@ -160,38 +226,6 @@ final class DeviceLive
         }
     }
 
-    /** Takes the punches the terminal has sent. */
-    public function receive(): void
-    {
-        try {
-            $this->zk?->listen();
-        } catch (\RuntimeException $e) {
-            if ($e instanceof \PDOException) {
-                throw $e;
-            }
-            $this->lost($e, 3);
-        }
-    }
-
-    /**
-     * Waits up to $seconds until one of the terminals sends something, and takes it.
-     * @param array<self> $all
-     */
-    public static function wait(array $all, float $seconds): void
-    {
-        $r = array_filter(array_map(static fn (self $l) => $l->zk?->socket(), $all));
-        if (!$r) {
-            usleep((int) ($seconds * 1e6));
-            return;
-        }
-        $w = $e = null;
-        if (@stream_select($r, $w, $e, (int) $seconds, (int) (($seconds - (int) $seconds) * 1e6))) {
-            foreach (array_keys($r) as $k) {
-                $all[$k]->receive();
-            }
-        }
-    }
-
     /** For a page: listens until somebody punches, at most $seconds. */
     public static function listen(array $device, float $seconds): self
     {
@@ -203,7 +237,7 @@ final class DeviceLive
                 if ($live->zk === null) {
                     break;
                 }
-                self::wait([$live], max(0.0, min(1.0, $until - microtime(true))));
+                $live->rest(max(0.0, min(1.0, $until - microtime(true))));
             } while (!$live->heard && $live->zk !== null && microtime(true) < $until);
         } finally {
             $live->close();
@@ -220,9 +254,17 @@ final class DeviceLive
     {
         if ($this->zk !== null) {
             $zk = $this->zk;
-            $this->zk = null;
+            $zk->beat = $this->zk = null;
             DevicePull::close($zk, $this->device);
         }
+    }
+
+    private function letGo(): void
+    {
+        $this->say('released for another operation');
+        $this->close();
+        DB::update('devices', ['live_at' => null], 'id = ?', [$this->id]);
+        $this->retryAt = microtime(true) + 2;
     }
 
     private function lost(\RuntimeException $e, int $wait): void

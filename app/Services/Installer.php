@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 33;
+    public const SCHEMA_VERSION = 34;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -348,6 +348,10 @@ final class Installer
             self::addColumn('devices', 'live_at', 'DATETIME NULL AFTER last_contact_at');
             self::addColumn('devices', 'live_info', 'VARCHAR(255) NULL AFTER live_at');
             DB::run("UPDATE devices SET att_since = ?, att_gap_from = NULL, att_gap_to = NULL WHERE mode = 'pull' AND att_since IS NULL", [today()]);
+        }
+        if ($version < 34) { // from today on, also where older punches were asked for by mistake ("Re-download" said a month ago)
+            DB::run("UPDATE devices SET att_since = ?, att_gap_from = NULL, att_gap_to = NULL WHERE mode = 'pull'", [today()]);
+            DB::run("UPDATE devices SET last_error = NULL WHERE mode = 'pull' AND last_error LIKE '%while reading punches%'");   // tried again at once
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

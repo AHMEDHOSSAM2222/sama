@@ -9,18 +9,60 @@ use App\Core\Settings;
 
 /**
  * "Pull" terminals: the server connects to the terminal's IP on port 4370, runs the queued commands
- * (add / remove employees …) and downloads new punches. Run by scripts/pull-devices.php every few
- * minutes, and by the "Download now" buttons.
+ * (add / remove employees …) and downloads new punches. Used by the background task (scripts/pull-devices.php --loop, see
+ * DeviceLive), by the "Download now" buttons, and every few minutes after a page where that task does not run.
  */
 final class DevicePull
 {
     /** Minutes between automatic downloads from IP terminals. */
     public const EVERY = 5;
 
+    /** The background task (scripts/pull-devices.php --loop) runs, and with this version of the system. */
     public static function workerActive(): bool
     {
-        $age = time() - Settings::int('terminal_worker_seen');
-        return $age >= 0 && $age < 35;
+        [$seen, $version] = explode(' ', Settings::get('terminal_worker', '') . ' ');
+        $age = time() - (int) $seen;
+        return $age >= 0 && $age < 35 && $version === self::workerVersion();
+    }
+
+    public static function workerVersion(): string
+    {
+        return code_version() . '/' . Installer::SCHEMA_VERSION;
+    }
+
+    /** The background task says that it runs. $version: the one it was started with. */
+    public static function workerBeat(?string $version = null): void
+    {
+        Settings::set('terminal_worker', time() . ' ' . ($version ?? self::workerVersion()));
+    }
+
+    /** On Windows (XAMPP) a page starts the background task when it does not run: checked on every page, so it only reads settings. */
+    public static function mayStart(): bool
+    {
+        return PHP_OS_FAMILY === 'Windows' && Settings::bool('device_auto_pull') && !self::workerActive()
+            && abs(time() - Settings::int('terminal_worker_try')) >= 60;
+    }
+
+    /**
+     * Starts the background task, which stays connected to the IP terminals after the page is done, until the computer is
+     * switched off. A second one ends by itself, so nothing happens where Windows' Task Scheduler runs it already.
+     * @param (\Closure(string $command): bool)|null $run for the tests
+     */
+    public static function startWorker(?\Closure $run = null): bool
+    {
+        Settings::set('terminal_worker_try', (string) time());
+        if (!DB::val("SELECT 1 FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL LIMIT 1")) {
+            return false;
+        }
+        // Under Apache PHP_BINARY is Apache: php.exe is next to php.ini
+        foreach ([dirname((string) php_ini_loaded_file()), dirname(BASE_PATH, 2) . '\\php', 'C:\\xampp\\php', PHP_BINDIR] as $dir) {
+            if ($run || is_file("$dir\\php.exe")) {
+                $command = 'start "" /B "' . $dir . '\\php.exe" "' . BASE_PATH . '\\scripts\\pull-devices.php" --loop=10 --respawn > NUL 2>&1';
+                $run ??= static fn (string $c): bool => function_exists('popen') && ($h = @popen($c, 'r')) && pclose($h) !== -1;
+                return $run($command);
+            }
+        }
+        return false;
     }
 
     /** True when the automatic download is due (checked on every page load, so it only reads a setting). */
@@ -156,7 +198,7 @@ final class DevicePull
     /**
      * Runs the queued commands and stores new punches.
      * @param string|null $from re-read punches since this date (Y-m-d) instead of only the latest ones
-     * @param ZkClient|null $open a connection from open(), which stays open afterwards
+     * @param ZkClient|null $open the connection of DeviceLive, which stays open and reads the punches itself (missed())
      * @return array{read:int, new:int, records:int, done:int, failed:int, clock:?string}
      *         read = punches downloaded this time (the ones after those read before), records = punches on the terminal
      */
@@ -238,7 +280,9 @@ final class DevicePull
 
             // Punches before the queued changes: they matter most, and are saved even if sending employees fails afterwards.
             $step = 'reading punches';
-            self::readPunches($zk, $device, $info, $from, $result);
+            if ($open === null || $from !== null) {
+                self::readPunches($zk, $device, $info, $from, $result);
+            }
 
             $step = 'sending employees';
             foreach ($commands as $c) {
@@ -268,7 +312,13 @@ final class DevicePull
                 self::finish($cid, $zk->restart() ? 0 : -1);
                 $result['done']++;
             }
+            $unread = $open !== null ? (string) DB::val('SELECT last_error FROM devices WHERE id = ?', [$id]) : '';
             self::saved($device, $info, null);
+            if (str_contains($unread, self::UNREAD)) {
+                DB::update('devices', ['last_error' => $unread], 'id = ?', [$id]);   // still true: they were not read here
+            }
+        } catch (TerminalWantedException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             if ($e instanceof \RuntimeException && !$e instanceof \PDOException) {
                 // Say which step stopped: connecting and the Comm Key worked.
@@ -282,6 +332,32 @@ final class DevicePull
             }
         }
         return $result;
+    }
+
+    /** In last_error: the punches stored on the terminal could not be read. */
+    public const UNREAD = 'while reading punches';
+
+    /**
+     * Only the punches made while nobody was connected, over the connection that receives the live ones: the latest first,
+     * and no further back than the day the terminal started here. One try: what cannot be read must not hold up the live punches.
+     * @return array{read:int, new:int, records:int, older:int}
+     */
+    public static function missed(array $device, ZkClient $zk): array
+    {
+        $id = (int) $device['id'];
+        $device = DB::one('SELECT att_next, att_mark, att_gap_from, att_gap_to, att_since FROM devices WHERE id = ?', [$id]) + $device;
+        $result = ['read' => 0, 'new' => 0, 'records' => 0, 'older' => 0];
+        try {
+            self::readPunches($zk, $device, ['records' => $zk->sizes()['records']], null, $result, 1);
+            DB::update('devices', ['last_pull_at' => now(), 'last_seen_at' => now(), 'last_error' => null], 'id = ?', [$id]);
+            return $result;
+        } catch (\RuntimeException $e) {
+            if (!$e instanceof \PDOException) {
+                $e = new \RuntimeException('connected, but the terminal stopped answering ' . self::UNREAD . ': ' . $e->getMessage(), (int) $e->getCode(), $e);
+                self::saved($device, null, $e->getMessage());
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -354,10 +430,11 @@ final class DevicePull
      * A terminal numbers its punches from the oldest on. devices.att_next is the number after the last one read, att_mark
      * that last punch as the terminal stores it (to see that the log is still the same), and att_gap_from … att_gap_to are
      * the older ones still missing: when there are many new punches, the latest are read first, so today's attendance is
-     * there within a minute, and the older ones follow, newest first, a part in every download. Punches before the day
-     * devices.att_since (the day the terminal was added) are not downloaded unless somebody asks for them.
+     * there within a minute, and the older ones follow, newest first, a part in every download. With devices.att_since
+     * (the day the terminal was added) that ends at the first punch of that day: the ones before are not downloaded, nor
+     * looked at, unless somebody asks for them.
      */
-    private static function readPunches(ZkClient $zk, array $device, array $info, ?string $from, array &$result): void
+    private static function readPunches(ZkClient $zk, array $device, array $info, ?string $from, array &$result, int $tries = 3): void
     {
         $id = (int) $device['id'];
         $s = [
@@ -371,10 +448,15 @@ final class DevicePull
             $since = $from;
             DB::update('devices', ['att_since' => $since], 'id = ?', [$id]);
         }
-        $asked = $since !== null ? $from : null;   // "since …" means it, also where the terminal's punches are read from the start
-        $store = static function (array $rows, array $state) use ($id, $asked, &$result, &$s): void {
-            if ($asked !== null) {
-                $rows = array_filter($rows, static fn ($r) => $r['time'] >= "$asked 00:00:00");
+        // "Re-download since …" goes back to that day; when older ones were on their way, to where those go back.
+        $stop = $since !== null && $from !== null && $s['att_gap_from'] === null ? $from : $since;
+        $store = static function (array $rows, array $state) use ($id, $zk, $stop, &$result, &$s): void {
+            if ($stop !== null && $rows) {
+                $all = count($rows);
+                $rows = array_filter($rows, static fn ($r) => $r['time'] >= "$stop 00:00:00");
+                if ($all >= 16 && count($rows) * 2 < $all) {   // mostly from before that day: the ones before them are older still
+                    $state['att_gap_from'] = $state['att_gap_to'] = null;
+                }
             }
             $result['read'] += count($rows);
             $result['new'] += DeviceService::storePunches($id, array_map(static fn ($r) => [$r['pin'], $r['time'], $r['state'], $r['verify']], $rows));
@@ -386,6 +468,9 @@ final class DevicePull
             if (PHP_SAPI !== 'cli') {
                 @set_time_limit(300);   // each block saved gives it more time (on Windows the limit counts the waiting too)
             }
+            if ($zk->beat) {
+                ($zk->beat)(INF);   // a good moment to let go of the terminal when somebody waits for it
+            }
         };
         $done = static function () use (&$s): int {
             return $s['att_next'] - ($s['att_gap_to'] ?? 0) + ($s['att_gap_from'] ?? 0);
@@ -394,7 +479,7 @@ final class DevicePull
         for ($try = 1; ; $try++) {
             $before = $done();
             try {
-                $result['records'] = self::readNew($zk, $id, $s, $from, $since, $latestFailed, $store);
+                $result['records'] = self::readNew($zk, $id, $s, $from, $since !== null, $latestFailed, $store);
                 break;
             } catch (\RuntimeException $e) {
                 if ($e instanceof \PDOException) {
@@ -406,7 +491,7 @@ final class DevicePull
                 if ($moved) {
                     $from = null;
                 }
-                if ($try >= 3 || ($try > 1 && !$moved)) {
+                if ($try >= $tries || ($try > 1 && !$moved)) {
                     if (!$moved && !$latestFailed && $from === null && $since === null && (int) $info['records'] - $s['att_next'] > self::LATEST) {
                         // The latest punches do not come at all: get at least the next ones after those read before.
                         $latestFailed = true;
@@ -424,7 +509,7 @@ final class DevicePull
         }
         if ($s['att_gap_from'] !== null) {
             try {
-                self::readOlder($zk, $s, $store);
+                self::readOlder($zk, $s, $store, $since !== null);
             } catch (\RuntimeException $e) {
                 if ($e instanceof \PDOException) {
                     throw $e;
@@ -436,8 +521,11 @@ final class DevicePull
         $result['older'] = $s['att_gap_from'] === null ? 0 : $s['att_gap_to'] - $s['att_gap_from'];
     }
 
-    /** The punches after the last one read (the latest ones first when there are many). Returns how many the terminal has. */
-    private static function readNew(ZkClient $zk, int $id, array $s, ?string $from, ?string $since, bool $inOrder, \Closure $store): int
+    /**
+     * The punches after the last one read (the latest ones first when there are many). Returns how many the terminal has.
+     * @param bool $back back to a day ($store knows which): only the last block here, readOlder() goes on from there
+     */
+    private static function readNew(ZkClient $zk, int $id, array $s, ?string $from, bool $back, bool $inOrder, \Closure $store): int
     {
         $sizes = $zk->sizes(true);
         $count = $sizes['records'];
@@ -468,19 +556,15 @@ final class DevicePull
             }
             $store([], $s);
         }
-        if ($from === null && $since !== null && $s['att_next'] < $n
-            && (ZkClient::hexPunch($zk->punchHex($s['att_next']))['time'] ?? '') < "$since 00:00:00") {
-            // Old punches nobody asked for: go on with the first one of that day.
-            $s['att_next'] = max($s['att_next'], $zk->firstSince("$since 00:00:00"));
-            $s['att_mark'] = $s['att_next'] > 0 ? $zk->punchHex($s['att_next'] - 1) : null;
-            $store([], $s);
-        }
         $have = min($n, $count);   // some terminals announce a bigger table than they have
         $wanted = $s['att_next'];
-        if ($from !== null) {      // "Re-download punches since …"
+        $latest = $back ? $zk->punchesPerBlock() : self::LATEST;
+        if ($from !== null && $back) {
+            $wanted = 0;
+        } elseif ($from !== null) {      // "Re-download punches since …"
             $wanted = $have > self::LATEST ? max(0, $zk->firstSince($from . ' 00:00:00') - 200) : 0;
         }
-        $start = !$inOrder && $have - $wanted > self::LATEST ? $have - self::LATEST : $wanted;
+        $start = !$inOrder && $have - $wanted > $latest ? $have - $latest : $wanted;
         // The older punches still missing once everything from $start on is read
         $gapFrom = min($s['att_gap_from'] ?? $s['att_next'], $wanted);
         $gapTo = $s['att_gap_to'] === null || $start > $wanted || $s['att_next'] < $start ? $start : min($s['att_gap_to'], $start);
@@ -500,7 +584,7 @@ final class DevicePull
      * download: once more on a new session from the other end (a damaged place in the terminal's memory then is the last
      * thing missing), else the next download goes on.
      */
-    private static function readOlder(ZkClient $zk, array &$s, \Closure $store): void
+    private static function readOlder(ZkClient $zk, array &$s, \Closure $store, bool $back): void
     {
         $until = microtime(true) + (self::$olderSeconds ?? (PHP_SAPI === 'cli' ? 25 : 15));
         for ($up = false; $s['att_gap_from'] !== null && microtime(true) < $until;) {
@@ -521,8 +605,8 @@ final class DevicePull
                     throw $e;
                 }
                 $zk->reconnect();
-                if ($up) {
-                    return;
+                if ($up || $back) {
+                    return;   // (going back to a day, the other end has only older ones that nobody wants)
                 }
                 $up = true;
                 $zk->openPunches($s['att_mark']);
@@ -589,10 +673,10 @@ final class DevicePull
             return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
         }
         if (str_contains($error, 'another download from this terminal is still running')) {
-            return __('A download from this terminal is still running (the automatic one every 5 minutes, the scheduled task or another user). The terminal talks to one program at a time; wait a minute and try again.');
+            return __('A download from this terminal is still running (the automatic one or another user). The terminal talks to one program at a time; wait a minute and try again.');
         }
         if (preg_match('/stopped answering while reading punches.*punches read so far: (\d+) of (\d+)/', $error, $m)) {
-            return __('Connected to the terminal (the Comm Key is right), but it stopped answering while reading punches. The punches read so far are saved (:done of :total) and the next download carries on from where this one stopped, by itself within 5 minutes or when you click "Download punches now". If it stops again and again, change Protocol on this page (TCP or UDP), save and try again. Technical detail: :e', [
+            return __('Connected to the terminal (the Comm Key is right), but it stopped answering while reading punches. The punches read so far are saved (:done of :total) and the next download carries on from where this one stopped, by itself or when you click "Download punches now". If it stops again and again, change Protocol on this page (TCP or UDP), save and try again. Technical detail: :e', [
                 ':done' => $m[1], ':total' => $m[2], ':e' => $error,
             ]);
         }
@@ -612,9 +696,19 @@ final class DevicePull
             return __('Something at :ip answered, but port :port is closed. Check the port on the terminal (Menu → Comm. → PC Connection, usually 4370) and that :ip is the terminal\'s address (Menu → Comm. → Ethernet). Technical detail: :e', $where);
         }
         if (preg_match('/cannot reach|no answer|timeout|timed out|port closed/', $error)) {
-            return __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where) . $only;
+            $wrong = self::strangeAddress($device);
+            return ($wrong !== null ? $wrong . ' ' : '') . __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where) . $only;
         }
         return __('Cannot connect to the terminal: :e', [':e' => $error]);
+    }
+
+    /** An address on the internet instead of the company's network is nearly always a typing mistake (130.… for 10.…). */
+    public static function strangeAddress(array $device): ?string
+    {
+        $ip = (string) $device['ip_address'];
+        return $device['last_contact_at'] === null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
+            ? __(':ip is an address on the internet. Addresses inside a company start with 10, 172.16 to 172.31 or 192.168: compare it with the one on the terminal (Menu → Comm. → Ethernet).', [':ip' => $ip])
+            : null;
     }
 
     /**
@@ -629,6 +723,7 @@ final class DevicePull
         if (!self::take($device, $polite)) {
             throw new TerminalBusyException('another download from this terminal is still running');   // not saved as the terminal's error
         }
+        $zk = null;
         try {
             try {
                 $zk = self::client($device)->connect();
@@ -646,12 +741,13 @@ final class DevicePull
             DB::update('devices', ['last_contact_at' => now()], 'id = ?', [$device['id']]);   // it answers: address and Comm Key are right
             return $zk;
         } catch (\RuntimeException $e) {
-            try {
-                self::saved($device, null, $e->getMessage());
-            } finally {
-                DB::unlock(self::deviceLock($device));
-            }
+            $zk = null;
+            self::saved($device, null, $e->getMessage());
             throw $e;
+        } finally {
+            if ($zk === null) {
+                DB::unlock(self::deviceLock($device));   // also when this task was ended meanwhile
+            }
         }
     }
 

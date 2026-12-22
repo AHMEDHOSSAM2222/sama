@@ -53,8 +53,12 @@ try {
         if (\App\Services\Mailer::isDue()) { // emails that waited for their time of day
             \App\Services\Mailer::afterResponse(null);
         }
-        // Opening a terminal to test or download must not start a competing background job.
-        if (!preg_match('~^/devices(?:/|$)~', $path) && \App\Services\DevicePull::isDue()) { // punches from IP terminals every few minutes, after this page is sent
+        // Live punches from IP terminals: on Windows the first page starts the program that stays connected to them.
+        if (\App\Services\DevicePull::mayStart()) {
+            \App\Services\Mailer::afterResponse(static fn () => \App\Services\DevicePull::startWorker());
+        } elseif (!preg_match('~^/devices(?:/|$)~', $path) && \App\Services\DevicePull::isDue()) {
+            // Where that program does not run: every few minutes, after a page is sent. Not from a terminal's own page, where
+            // somebody tests or downloads.
             \App\Services\Mailer::afterResponse(static fn () => \App\Services\DevicePull::runDue());
         }
     }

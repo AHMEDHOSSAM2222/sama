@@ -1458,13 +1458,15 @@ test('background worker suppresses web polling until its heartbeat expires', fun
     Settings::set('device_auto_pull', '1');
     Settings::set('device_pull_next', '0');
     try {
-        Settings::set('terminal_worker_seen', (string) time());
+        DevicePull::workerBeat();
         assert_true(DevicePull::workerActive() && !DevicePull::isDue());
-        Settings::set('terminal_worker_seen', (string) (time() - 40));
+        DevicePull::workerBeat('0000000/33');
+        assert_true(!DevicePull::workerActive(), 'one from before an update does not count');
+        Settings::set('terminal_worker', (time() - 40) . ' ' . DevicePull::workerVersion());
         assert_true(!DevicePull::workerActive() && DevicePull::isDue());
     } finally {
         Settings::set('device_auto_pull', '0');
-        Settings::set('terminal_worker_seen', '0');
+        Settings::set('terminal_worker', '');
     }
 });
 
@@ -1718,8 +1720,8 @@ test('pull terminal: when the latest punches cannot be read at all, the ones bef
     $timeout = DevicePull::$dataTimeout;
     DevicePull::$dataTimeout = 0.5;
     try {
-        assert_throws(fn () => DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id])), RuntimeException::class, 'punches read so far: 1024 of 5000');
-        assert_eq(1024, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ?', [$id]));
+        assert_throws(fn () => DevicePull::run(DB::one('SELECT * FROM devices WHERE id = ?', [$id])), RuntimeException::class, 'punches read so far: 1856 of 5000');
+        assert_eq(1856, (int) DB::val('SELECT COUNT(*) FROM attendance_logs WHERE device_id = ?', [$id]), 'in smaller parts, close to the place that cannot be read');
     } finally {
         DevicePull::$dataTimeout = $timeout;
         stop_server($big);
@@ -1766,7 +1768,7 @@ test('live punches: arrive at once and count for the linked employee; old punche
             $punch('2323', $now);
             $t = microtime(true);
             while (!$rows() && microtime(true) - $t < 5) {
-                DeviceLive::wait([$live], 1.0);
+                $live->rest(1.0);
             }
             assert_true(microtime(true) - $t < 2, "$what: took " . round(microtime(true) - $t, 1) . ' s');
             assert_eq(["2323 $now"], $rows(), $what);
@@ -1809,6 +1811,60 @@ test('live punches: arrive at once and count for the linked employee; old punche
     DB::run('DELETE FROM employees WHERE id = ?', [$person]);
 });
 
+test('pull terminal: only today: read back from the end of a full memory to the first punch of the day, nothing before it is looked at', function () use ($zkDir) {
+    // 20,000 old punches of 16 bytes, then 2,500 of today (three blocks) which the terminal has while nobody is connected
+    $n = 20000;
+    $midnight = strtotime(today() . ' 00:00:00');
+    $old = array_map(static fn ($i) => ['pin' => (string) (100 + $i % 60), 'time' => date('Y-m-d H:i:s', $midnight - ($n - $i) * 60), 'state' => 0, 'verify' => 1], range(0, $n - 1));
+    $new = array_map(static fn ($i) => ['pin' => (string) (100 + $i % 60), 'time' => date('Y-m-d H:i:s', $midnight + $i), 'state' => 0, 'verify' => 1], range(0, 2499));
+    $zk = start_fake_zk("$zkDir/today.json", ['serial' => 'TODAY1', 'tcp' => false, 'att_size' => 16, 'users' => [], 'attendance' => [...$old, ...$new]]);
+    $id = DB::insert('devices', ['serial_number' => 'TODAY1', 'name' => 'Today', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => $zk['port'], 'transport' => 'udp', 'approved' => 1, 'att_since' => today()]);
+    $row = static fn () => DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+    $saved = static fn () => array_values(DB::one('SELECT COUNT(*), MIN(punch_time), MAX(punch_time) FROM attendance_logs WHERE device_id = ?', [$id]));
+    $live = new DeviceLive($id);
+    try {
+        for ($i = 0; $i < 10 && ($row()['att_next'] === null || $row()['att_gap_to'] !== null); $i++) {
+            $live->tick($row());
+        }
+        assert_eq([null, 2500, $new[0]['time'], $new[2499]['time']], [$live->error, ...$saved()], 'all of today, nothing else');
+        $asked = fake_zk_state($zk)['chunk_log'];
+        assert_true(count($asked) <= 5 && min(array_column($asked, 0)) >= 4 + ($n - 1100) * 16, 'only the end of its memory: ' . json_encode($asked));
+        assert_eq([$n + 2500, null], [(int) $row()['att_next'], $row()['last_error']]);
+
+        // The oldest punches are deleted on it, more than were added: only the new ones are read, still from the end
+        fake_zk_state($zk, static fn ($s) => ['chunk_log' => [], 'attendance' => [...array_slice($s['attendance'], 3000), ['pin' => '150', 'time' => date('Y-m-d H:i:s', $midnight + 3000), 'state' => 0, 'verify' => 1]]] + $s);
+        $live->close();
+        $live->tick($row());
+        assert_eq([2501, $n - 499, null], [$saved()[0], (int) $row()['att_next'], $row()['att_gap_to']]);
+        $asked = fake_zk_state($zk)['chunk_log'];
+        assert_true(count($asked) < 20 && min(array_column($asked, 0)) > ($n - 5000) * 16, json_encode($asked));
+    } finally {
+        $live->close();
+        stop_server($zk);
+        DB::run('DELETE FROM attendance_logs WHERE device_id = ?', [$id]);
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+    }
+});
+
+test('IP terminals: a page on Windows starts the background task; an address on the internet is pointed out', function () {
+    $id = DB::insert('devices', ['serial_number' => 'IP-130-30-30-14', 'name' => 'alex', 'mode' => 'pull', 'ip_address' => '130.30.30.14', 'port' => 4370, 'transport' => 'auto', 'approved' => 1]);
+    try {
+        $command = '';
+        assert_true(DevicePull::startWorker(static function (string $c) use (&$command): bool {
+            $command = $c;
+            return true;
+        }));
+        assert_true(preg_match('~^start "" /B "[^"]+\\\\php\.exe" "[^"]+\\\\scripts\\\\pull-devices\.php" --loop=10 --respawn > NUL 2>&1$~', $command) === 1, $command);
+        assert_true(!DevicePull::mayStart(), 'not again within a minute, and only on Windows');
+        $d = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+        assert_true(str_contains(DevicePull::explain('UDP: no answer (timeout) / TCP: cannot reach the address', $d), '130.30.30.14 is an address on the internet'));
+        assert_eq([null, null], [DevicePull::strangeAddress(['ip_address' => '10.30.30.14'] + $d), DevicePull::strangeAddress(['last_contact_at' => now()] + $d)]);
+    } finally {
+        DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        Settings::set('terminal_worker_try', '0');
+    }
+});
+
 test('pull terminal: old punches somebody asked for all come, also when the download stops half way', function () use ($zkDir) {
     $old = array_map(static fn ($i) => ['pin' => (string) (100 + $i % 60), 'time' => date('Y-m-d H:i:s', strtotime('-60 days') + $i * 600), 'state' => 0, 'verify' => 1], range(0, 4999));
     $zk = start_fake_zk("$zkDir/asked.json", ['serial' => 'ASKED1', 'tcp' => false, 'att_size' => 16, 'users' => [], 'attendance' => $old]);
@@ -1822,16 +1878,15 @@ test('pull terminal: old punches somebody asked for all come, also when the down
         assert_eq([0, 0], [DevicePull::run($row())['new'], $count()], 'nothing old by itself');
         $from = substr($old[1000]['time'], 0, 10);
         $all = count(array_filter($old, static fn ($p) => $p['time'] >= "$from 00:00:00"));
-        fake_zk_state($zk, static fn ($s) => ['chunk_limit' => 16] + $s);   // the search takes some blocks, then the punches stop half way
-        assert_throws(fn () => DevicePull::run($row(), $from), RuntimeException::class, 'punches read so far');
-        $n = $count();
-        assert_true($n > 0 && $n < 3000, "stopped after $n");
+        fake_zk_state($zk, static fn ($s) => ['chunk_limit' => 3] + $s);   // the last one read before, the latest two blocks, then the punches stop
+        assert_true(DevicePull::run($row(), $from)['older'] > 0);
+        assert_eq(2048, $count());
         fake_zk_state($zk, static function ($s) {
             unset($s['chunk_limit']);
             return $s;
         });
         DevicePull::run($row());   // the automatic one
-        assert_true($count() >= $all && $count() <= $all + 200, "$all wanted, " . $count() . ' saved');
+        assert_eq($all, $count());
         assert_eq([$from, 5000, null], [$row()['att_since'], (int) $row()['att_next'], $row()['att_gap_to']]);
     } finally {
         [DevicePull::$dataTimeout, DevicePull::$olderSeconds] = [$timeout, $older];
@@ -1841,15 +1896,21 @@ test('pull terminal: old punches somebody asked for all come, also when the down
     }
 });
 
-test('scripts/pull-devices.php --loop: stays connected to every terminal, saves punches as they happen, lets a button use the terminal', function () use ($zkDir) {
+test('scripts/pull-devices.php --loop: stays connected to every terminal, saves punches as they happen, lets a button use the terminal; one that is off or slow holds up nobody', function () use ($zkDir) {
     $zk = $id = [];
+    // Nobody answers here (UDP is silent, TCP refused): like a wrong address
+    $silent = stream_socket_server('udp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND);
+    $off = DB::insert('devices', ['serial_number' => 'LOOPOFF', 'name' => 'Off', 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => (int) substr(strrchr(stream_socket_get_name($silent, false), ':'), 1),
+        'transport' => 'auto', 'approved' => 1, 'att_since' => today()]);
     foreach ([0, 1] as $k) {
-        $zk[$k] = start_fake_zk("$zkDir/loop$k.json", ['serial' => "LOOP0$k", 'tcp' => false, 'att_size' => 16, 'users' => [], 'attendance' => []]);
+        // The first one needs 6 seconds to prepare its memory, with a punch in it that nobody received
+        $zk[$k] = start_fake_zk("$zkDir/loop$k.json", ['serial' => "LOOP0$k", 'tcp' => false, 'att_size' => 16, 'users' => [],
+            'attendance' => $k ? [] : [['pin' => '7000', 'time' => date('Y-m-d H:i:s', time() - 1), 'state' => 0, 'verify' => 1]]] + ($k ? [] : ['slow' => ['1503' => 6]]));
         $id[$k] = DB::insert('devices', ['serial_number' => "LOOP0$k", 'name' => "Loop $k", 'mode' => 'pull', 'ip_address' => '127.0.0.1', 'port' => $zk[$k]['port'],
             'transport' => 'udp', 'approved' => 1, 'attendance_only' => 1, 'att_since' => today()]);
     }
-    $others = array_column(DB::all("SELECT id FROM devices WHERE mode = 'pull' AND approved = 1 AND id NOT IN (?, ?)", $id), 'id');
-    DB::run("UPDATE devices SET approved = 0 WHERE mode = 'pull' AND id NOT IN (?, ?)", $id);
+    $others = array_column(DB::all("SELECT id FROM devices WHERE mode = 'pull' AND approved = 1 AND id NOT IN (?, ?, ?)", [...$id, $off]), 'id');
+    DB::run("UPDATE devices SET approved = 0 WHERE mode = 'pull' AND id NOT IN (?, ?, ?)", [...$id, $off]);
     $log = "$zkDir/loop.log";
     $worker = proc_open([PHP_BINARY, dirname(__DIR__) . '/scripts/pull-devices.php', '--loop=10'], [1 => ['file', $log, 'w'], 2 => ['file', $log, 'a']], $pipes);
     $until = static function (callable $ok, float $seconds): bool {
@@ -1867,24 +1928,38 @@ test('scripts/pull-devices.php --loop: stays connected to every terminal, saves 
         assert_true($until(static fn () => 2 === (int) DB::val('SELECT COUNT(*) FROM devices WHERE id IN (?, ?) AND live_at IS NOT NULL', $id), 15), (string) file_get_contents($log));
         Settings::flush();
         assert_true(DevicePull::workerActive());
-        $punch(0, '7001', 0);
+        assert_true(!$saved('7000'), 'the first one still prepares its memory');
+        $t = microtime(true);
         $punch(1, '7002', 0);
-        assert_true($until(static fn () => $saved('7001') && $saved('7002'), 4), 'both terminals: ' . file_get_contents($log));
+        assert_true($until(static fn () => $saved('7002'), 4) && microtime(true) - $t < 1.5 && !$saved('7000'), 'the second one meanwhile: ' . file_get_contents($log));
+        assert_true($until(static fn () => $saved('7000'), 12), 'what was missed: ' . file_get_contents($log));
+        assert_true(DevicePull::lock() === false, 'no other download meanwhile, also not from an older version of this program');
+        assert_eq("Already running.\n", shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/pull-devices.php') . ' --loop=10 --respawn'));
+        $window = proc_open([PHP_BINARY, dirname(__DIR__) . '/scripts/pull-devices.php', '--loop=10', '--show'], [1 => ['file', "$zkDir/window.log", 'w']], $pipes);
+        assert_true($until(static fn () => str_contains((string) file_get_contents("$zkDir/window.log"), 'Loop 1 (127.0.0.1): connected'), 5));
+        $punch(0, '7001', 0);
+        assert_true($until(static fn () => $saved('7001'), 4), 'the first one too: ' . file_get_contents($log));
+        assert_true($until(static fn () => preg_match('/Loop 0: PUNCH  7001 .* saved/', (string) file_get_contents("$zkDir/window.log")), 4), (string) file_get_contents("$zkDir/window.log"));
+        assert_true($until(static fn () => str_contains((string) DB::val('SELECT last_error FROM devices WHERE id = ?', [$off]), 'no answer'), 15), 'the one that is off says so');
         assert_true(str_contains((string) file_get_contents($log), 'PUNCH  7001  (number not linked to an employee)'));
         $info = DevicePull::test(DB::one('SELECT * FROM devices WHERE id = ?', [$id[0]]));
         assert_eq('LOOP00', $info['serial'], 'the worker let go of it');
         $punch(0, '7003', 1);
-        assert_true($until(static fn () => $saved('7003'), 8), 'connected again: ' . file_get_contents($log));
+        assert_true($until(static fn () => $saved('7003'), 14), 'connected again: ' . file_get_contents($log));
     } finally {
-        proc_terminate($worker);
-        proc_close($worker);
+        foreach (array_filter([$window ?? null, $worker]) as $p) {
+            proc_terminate($p);
+            proc_close($p);
+        }
+        fclose($silent);
+        DB::run('DELETE FROM devices WHERE id = ?', [$off]);
         array_map(stop_server(...), $zk);
         DB::run('DELETE FROM attendance_logs WHERE device_id IN (?, ?)', $id);
         DB::run('DELETE FROM devices WHERE id IN (?, ?)', $id);
         foreach ($others as $o) {
             DB::update('devices', ['approved' => 1], 'id = ?', [$o]);
         }
-        Settings::set('terminal_worker_seen', '0');
+        Settings::set('terminal_worker', '');
     }
 });
 
@@ -2311,11 +2386,14 @@ test('attendance only: live read by exact code, missing punch, checkout, pending
         assert_eq("$d 17:04:00", $day()['out']);
         $newest = json_decode($post('live')[1], true)['newest'];
         assert_eq((int) DB::val('SELECT MAX(id) FROM attendance_logs WHERE device_id = ?', [$id]), $newest);
-        // An old background task that is not connected to the terminal does not stop the page from listening itself
+        // Where the background task runs the page leaves the terminal to it; one from before an update does not count
         DB::update('devices', ['live_at' => null], 'id = ?', [$id]);
-        Settings::set('terminal_worker_seen', (string) time());
+        DevicePull::workerBeat();
+        $answer = json_decode($post('live', ['after' => $newest, 'wait' => 5])[1], true);
+        assert_eq([$newest, false, null], [$answer['newest'], $answer['live'], DB::val('SELECT live_at FROM devices WHERE id = ?', [$id])]);
+        DevicePull::workerBeat('0000000/33');
         $answer = json_decode($post('live', ['after' => $newest, 'wait' => 1])[1], true);   // nobody punched
-        Settings::set('terminal_worker_seen', '0');
+        Settings::set('terminal_worker', '');
         assert_true(DB::val('SELECT live_at FROM devices WHERE id = ?', [$id]) !== null, 'the page listened');
         assert_eq([$newest, true], [$answer['newest'], $answer['live']]);
         assert_true(str_contains($answer['message'], '846321'));

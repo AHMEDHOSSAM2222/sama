@@ -128,7 +128,7 @@ final class DeviceController
                 'branch_id' => $this->branchInput(),
                 'mode' => $pull ? 'pull' : 'push',
                 'attendance_only' => (int) ($pull && input('attendance_only')),
-                'att_since' => $pull ? ($device['att_since'] ?? ($device['mode'] === 'pull' ? null : today())) : null,
+                'att_since' => $pull ? ($device['att_since'] ?? today()) : null,
             ] + ($pull ? $this->connectionInput('/devices/' . $id) : []), 'id = ?', [$device['id']]);
             flash('success', __('Terminal updated.'));
         }
@@ -171,7 +171,7 @@ final class DeviceController
                 flash('success', __(':n employees queued for upload.', [':n' => $n]));
                 break;
             case 'pull':
-                $from = valid_date(input('from')) ? input('from') : add_days(today(), -30);
+                $from = valid_date(input('from')) ? input('from') : today();
                 DeviceService::queue((int) $device['id'], sprintf("DATA QUERY ATTLOG StartTime=%s 00:00:00\tEndTime=%s 23:59:59", $from, today()));
                 DB::update('devices', ['attlog_stamp' => null], 'id = ?', [$device['id']]);
                 flash('success', __('The terminal will re-send punches since :d.', [':d' => $from]));
@@ -224,7 +224,7 @@ final class DeviceController
             case 'download':
                 break;
             case 'pull':
-                $from = valid_date(input('from')) ? (string) input('from') : add_days(today(), -30);
+                $from = valid_date(input('from')) ? (string) input('from') : today();
                 break;
             case 'start_over':
                 if (DevicePull::inProgress($device)) {
@@ -375,12 +375,13 @@ final class DeviceController
             : (int) DB::val('SELECT MAX(id) FROM attendance_logs WHERE device_id = ?', [$id]);
         $after = input('after') !== null ? (int) input('after') : $newest();
         $error = null;
-        // The background task may run without being connected to this terminal (just started, or still the version from
-        // before an update): then the page listens itself, for shorter, so the task gets its turn.
+        // Where the background task runs, it is connected to the terminal and saves the punches: the page only looks.
         $worker = DevicePull::workerActive();
         $listening = $worker && DeviceLive::active($d);
-        if (!$listening) {
-            $wait = $worker ? min(8, $wait) : $wait;
+        if ($worker && !$listening && !$d['last_error']) {
+            json_response(['message' => __('Connecting to the terminal…'), 'newest' => $newest(), 'live' => false]);
+        }
+        if (!$worker) {
             if (DevicePull::inProgress($d)) {
                 json_response(['message' => __('Terminal in use'), 'newest' => $newest(), 'live' => false]);
             }
@@ -391,7 +392,7 @@ final class DeviceController
                 $until = 0;
             }
         }
-        while ($error === null && $newest() <= $after && microtime(true) < $until) {
+        while ($error === null && $listening && $newest() <= $after && microtime(true) < $until) {
             usleep(700_000);   // somebody else is listening (the background task or another page) and saves the punches
         }
         $d = $this->find((int) $id);

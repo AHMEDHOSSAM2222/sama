@@ -13,8 +13,11 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
   <div class="alert alert-warn"><?= e(__(':pins numbers on the terminals are not linked to an employee (:punches punches). Their punches are kept, but count for nobody until you link them.', [':pins' => (int) $unlinked['pins'], ':punches' => (int) $unlinked['punches']])) ?>
     <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><b><?= e(__('Link them')) ?></b></a></div>
 <?php endif; ?>
+<?php foreach ($devices as $d): if ($d['mode'] === 'pull' && $d['last_error'] && ($wrong = App\Services\DevicePull::strangeAddress($d))): ?>
+  <div class="alert alert-error"><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a>: <?= e($wrong) ?></div>
+<?php endif; endforeach; ?>
 <?php if ($late): ?>
-  <div class="alert alert-warn"><?= e(__('No automatic download from :names in the last 20 minutes. Punches are downloaded every 5 minutes while the system is in use; for downloads even when nobody has it open, schedule scripts/pull-devices.php (on Windows: run scripts\\windows-tasks.bat as administrator once).', [':names' => implode(', ', array_column($late, 'name'))])) ?></div>
+  <div class="alert alert-warn"><?= e(__('Nothing received from :names in the last 20 minutes. Open its page to see why.', [':names' => implode(', ', array_column($late, 'name'))])) ?></div>
 <?php endif; ?>
 <div class="grid grid-sidebar">
   <div class="card">
@@ -33,11 +36,11 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
           <td>
             <?php if (!$d['approved']): ?><span class="badge badge-pending"><?= e(__('Pending approval')) ?></span>
             <?php else: ?><?= DeviceService::badge($d) ?><?php endif; ?>
-            <?php if ($pull && $d['log_count'] !== null && App\Services\DevicePull::downloaded($d) < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format(App\Services\DevicePull::downloaded($d)), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
+            <?php if ($pull && $d['att_since'] === null && $d['log_count'] !== null && App\Services\DevicePull::downloaded($d) < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format(App\Services\DevicePull::downloaded($d)), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
             <?php if ($d['pending_cmds']): ?><br><small class="muted"><?= e(__(':n commands queued', [':n' => (int) $d['pending_cmds']])) ?></small><?php endif; ?>
           </td>
-          <td class="nowrap"><small><?= e($d['last_seen_at'] ?? '—') ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>
-            <?php if ($pull && $d['last_error']): ?><br><small class="error-text" title="<?= e($d['last_error']) ?>"><?= e(__('Last try :time failed', [':time' => substr((string) $d['last_pull_at'], 11, 5)])) ?></small><?php endif; ?></td>
+          <td><small class="nowrap"><?= e($d['last_seen_at'] ?? '—') ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>
+            <?php if ($pull && $d['last_error'] && !App\Services\DeviceLive::active($d)): ?><br><small class="error-text" title="<?= e($d['last_error']) ?>"><?= e(__('Last try :time failed', [':time' => substr((string) $d['last_pull_at'], 11, 5)])) ?></small><?php endif; ?></td>
           <td class="right num"><?= e((int) $d['people'] ?: ($pull && (int) $d['user_count'] === 0 && (int) $d['log_count'] > 0 ? '—' : ($d['user_count'] ?? '—'))) ?></td>
           <td class="right num"><?= e($d['fp_count'] ?? '—') ?></td>
           <td class="nowrap"><small><?= e($d['last_punch'] ?? '—') ?></small></td>
@@ -78,12 +81,12 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
   <div class="card">
     <div class="card-header"><h2>2. <?= e(__('By IP address (pull)')) ?></h2></div>
     <div class="card-body">
-      <p style="margin-top:0"><?= e(__('For terminals without a Cloud server option, e.g. older TX628 / K14 / F18. The server connects to the terminal on port 4370 and downloads the punches.')) ?></p>
+      <p style="margin-top:0"><?= e(__('For terminals without a Cloud server option, e.g. older TX628 / K14 / F18. The server stays connected to the terminal on port 4370, and the terminal sends every punch as it happens.')) ?></p>
       <ol class="hint" style="padding-inline-start:18px;margin:0 0 8px">
         <li><?= e(__('On the terminal: Menu → Comm. → Ethernet — give it a fixed IP address.')) ?></li>
         <li><?= e(__('Menu → Comm. → PC Connection — note the Comm Key (0 = none) and the port (4370).')) ?></li>
         <li><?= e(__('Click "Add terminal", choose "By IP address", then "Test connection".')) ?></li>
-        <li><?= e(__('Punches are then downloaded every 5 minutes while the system is in use. To download even when nobody has it open, schedule scripts/pull-devices.php (on Windows: run scripts\\windows-tasks.bat as administrator once).')) ?></li>
+        <li><?= e(__('From then on every punch arrives the moment it happens. On Windows the system starts the program that receives them by itself; to have it run from the moment the computer starts, right-click scripts\\windows-attendance.bat → Run as administrator, once.')) ?></li>
         <li><?= e(__('Open "Link terminal numbers" and choose the employee of each number on the terminal.')) ?></li>
       </ol>
       <p class="hint"><?= e(__('The server must be able to reach the terminal\'s IP: same network, a VPN between the branches, or port 4370 forwarded on the branch router. For a terminal the server cannot reach, run scripts/zk-bridge.php on a PC in that branch.')) ?></p>

@@ -77,14 +77,14 @@
           <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
           <?php if ($pull): ?>
             <dt><?= e(__('Background task')) ?></dt>
-            <dd><?= e(App\Services\DevicePull::workerActive() ? __('On: every punch arrives as it happens') : __('Off: punches arrive as they happen only while this page or Attendance is open. For all day, right-click scripts\\windows-attendance.bat → Run as administrator, once.')) ?></dd>
+            <dd><?= e(App\Services\DevicePull::workerActive() ? __('On: every punch arrives as it happens') : __('Off: punches arrive as they happen only while this page or Attendance is open. On Windows it starts by itself within a minute; if it stays off, right-click scripts\\windows-attendance.bat → Run as administrator, once.')) ?></dd>
           <?php endif; ?>
           <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e($device['last_contact_at'] ?? '—') ?></dd><?php endif; ?>
-          <?php if ($pull && $device['log_count'] !== null && ($got = App\Services\DevicePull::downloaded($device)) < (int) $device['log_count']): ?>
+          <?php if ($pull && $device['att_since'] === null && $device['log_count'] !== null && ($got = App\Services\DevicePull::downloaded($device)) < (int) $device['log_count']): ?>
           <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format($got)) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
-            <br><small class="muted"><?= e(__($device['att_gap_to'] !== null ? 'The latest punches are here. The older ones follow by themselves, a part in every download.' : 'The next download carries on from there, by itself every 5 minutes.')) ?></small></dd>
+            <br><small class="muted"><?= e(__($device['att_gap_to'] !== null ? 'The latest punches are here. The older ones follow by themselves, a part in every download.' : 'The next download carries on from there, by itself.')) ?></small></dd>
           <?php endif; ?>
-          <?php if ($pull && $device['att_since']): ?><dt><?= e(__('Punches since')) ?></dt><dd><?= e($device['att_since']) ?><br><small class="muted"><?= e(__('Older ones stay on the terminal. To get some of them, use "Re-download punches".')) ?></small></dd><?php endif; ?>
+          <?php if ($pull && $device['att_since']): ?><dt><?= e(__('Punches since')) ?></dt><dd><?= e($device['att_since']) ?><br><small class="muted"><?= e(__('Older ones stay on the terminal. To get some of them, use "Older punches" below.')) ?></small></dd><?php endif; ?>
           <dt><?= e(__('System version')) ?></dt><dd class="mono" data-version><?= e(app_version()) ?></dd>
           <dt><?= e(__('People read from it')) ?></dt><dd><?= (int) $people ?><?php if ($pull && !$people && (int) $device['log_count'] > 0): ?>
             <br><small class="error-text"><?= e(__('The terminal has punches but has not sent its list of people yet, so nothing is written to it. Its names can also come with a USB drive (see below).')) ?></small><?php endif; ?></dd>
@@ -123,13 +123,20 @@
         <?php else: ?>
           <?= $cmd('sync', __('Upload all employees & fingerprints')) ?>
         <?php endif; ?>
+        <?php ob_start(); ?>
         <form method="post" action="<?= e(url('/devices/' . $device['id'] . '/command')) ?>" class="row"><?= csrf_field() ?><input type="hidden" name="action" value="pull">
-          <input type="date" name="from" value="<?= e(add_days(today(), -30)) ?>" style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
-        <?php if (!$pull): ?><?= $cmd('info', __('Refresh device info')) ?><?php endif; ?>
+          <input type="date" name="from" value="<?= e(today()) ?>" max="<?= e(today()) ?>" required style="flex:1"><button class="btn"><?= e(__('Re-download punches')) ?></button></form>
+        <?php $again = ob_get_clean(); ?>
+        <?php if (!$pull): ?><?= $again ?><?= $cmd('info', __('Refresh device info')) ?><?php endif; ?>
         <?php if ($pull): ?><?= $cmd('start_over', __('Delete unlinked punches and start from today'), __('Delete the punches of this terminal that belong to no employee, and go on with today\'s punches? Everything stays on the terminal, and the punches linked to employees stay here.')) ?><?php endif; ?>
         <?php if (!$device['attendance_only']): ?>
         <?= $cmd('reboot', __('Reboot terminal'), __('Reboot the terminal now?')) ?>
         <?= $cmd('clear_log', __('Clear punches stored on terminal'), __('Delete all punches stored in the terminal memory? Make sure they were uploaded first.')) ?>
+        <?php endif; ?>
+        <?php if ($pull): ?>
+        <details><summary class="muted"><?= e(__('Older punches')) ?></summary>
+          <small class="muted" style="display:block;margin:8px 0"><?= e(__('Today\'s punches come by themselves. Only for older ones: downloads the punches stored on the terminal from this day on.')) ?></small>
+          <?= $again ?></details>
         <?php endif; ?>
       </div>
     </div>

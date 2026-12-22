@@ -55,7 +55,7 @@
       }
       status.textContent = message || panel.dataset.error;
       panel.toggleAttribute('data-live-on', !!live);
-      wait = live ? 300 : 5000;
+      wait = live ? 300 : 3000;
     } catch {
       if (!signal.aborted) {
         status.textContent = panel.dataset.error;
