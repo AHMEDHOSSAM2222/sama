@@ -167,6 +167,8 @@ CREATE TABLE IF NOT EXISTS devices (
   approved      TINYINT(1)   NOT NULL DEFAULT 0,
   last_seen_at  DATETIME NULL,
   last_contact_at DATETIME NULL,                   -- IP terminals: when it last answered (even if the download then stopped)
+  live_at       DATETIME NULL,                     -- IP terminals: when punches were last being received as they happen
+  live_info     VARCHAR(255) NULL,                 -- the last one as the terminal sent it (for support)
   last_ip       VARCHAR(45)  NULL,
   push_version  VARCHAR(20)  NULL,
   firmware      VARCHAR(80)  NULL,
@@ -177,6 +179,7 @@ CREATE TABLE IF NOT EXISTS devices (
   att_mark      VARCHAR(80)  NULL,                 -- the last of them as read (hex), to see that the log was not cleared since
   att_gap_from  INT UNSIGNED NULL,                 -- older punches still to read: the latest are read first when there are many
   att_gap_to    INT UNSIGNED NULL,
+  att_since     DATE NULL,                         -- punches before this day stay on the terminal unless asked for
   attlog_stamp  VARCHAR(30)  NULL,
   operlog_stamp VARCHAR(30)  NULL,
   users_read_at DATETIME NULL,                     -- when the list of people on the terminal was last read (IP terminals)

@@ -14,6 +14,7 @@ namespace App\Services;
  */
 final class ZkClient
 {
+    public const CMD_REG_EVENT = 500;   // sent to ask for live events; also the code of every event the terminal then sends
     public const CMD_CONNECT = 1000;
     public const CMD_EXIT = 1001;
     public const CMD_ENABLEDEVICE = 1002;
@@ -41,6 +42,7 @@ final class ZkClient
     public const ACK_ERROR = 2001;
     public const ACK_UNAUTH = 2005;
 
+    public const EF_ATTLOG = 1;         // live event: somebody punched
     public const FCT_USER = 5;
     public const REFUSED = 1;   // exception code: the terminal answered "no" (the connection itself is fine)
     public const BUSY = 2;      // exception code: TCP connection accepted, then closed unanswered (another program is connected)
@@ -66,6 +68,11 @@ final class ZkClient
     private string $sizesRaw = '';
     /** @var array{total:int, header:int, size:int, count:int, data:?string, uids:array<int, string>}|null the open punch table */
     private ?array $table = null;
+    private bool $watch = false;     // live punches are wanted: asked for again on every new session
+    private bool $watching = false;  // the terminal agreed to send them on this session
+    /** @var (\Closure(array{pin:string, time:string, state:int, verify:int} $punch, string $raw): void)|null */
+    private ?\Closure $onPunch = null;
+    private string $first = 'tcp';   // tried first when the protocol is automatic
     /** @var (\Closure(string $line): void)|null */
     private ?\Closure $log = null;
 
@@ -83,6 +90,13 @@ final class ZkClient
     public function transport(): string
     {
         return $this->transport;
+    }
+
+    /** With the automatic protocol, tries this one first: the one that worked last time saves seconds on every connection. */
+    public function prefer(string $transport): self
+    {
+        $this->first = $transport === 'udp' ? 'udp' : 'tcp';
+        return $this;
     }
 
     /** Reports every step and packet (scripts/zk-test.php uses it to show what the terminal answers). */
@@ -104,7 +118,7 @@ final class ZkClient
     public function connect(): self
     {
         $errors = [];
-        foreach ($this->mode === 'auto' ? ['tcp', 'udp'] : [$this->mode] as $t) {
+        foreach ($this->mode === 'auto' ? ($this->first === 'udp' ? ['udp', 'tcp'] : ['tcp', 'udp']) : [$this->mode] as $t) {
             try {
                 return $this->login($t);
             } catch (\RuntimeException $e) {
@@ -133,7 +147,11 @@ final class ZkClient
         $this->close();
         $this->log('-- connecting again');
         usleep(500_000);
-        return $this->login($t);
+        $this->login($t);
+        if ($this->watch) {
+            $this->watch();
+        }
+        return $this;
     }
 
     private function login(string $t): self
@@ -195,6 +213,7 @@ final class ZkClient
             @fclose($this->sock);
         }
         $this->sock = null;
+        $this->watching = false;
         $this->sizes = $this->users = $this->table = null;
     }
 
@@ -228,6 +247,83 @@ final class ZkClient
         if ($code !== self::ACK_OK) {
             throw new \RuntimeException('the terminal refused the connection (code ' . $code . ')');
         }
+    }
+
+    // ------------------------------------------------------------------ live punches
+
+    /**
+     * Asks the terminal to send every punch the moment it happens, for as long as this session lasts. $save gets each
+     * one, also those that arrive while something else is being read. False: this firmware cannot do it.
+     * @param (\Closure(array{pin:string, time:string, state:int, verify:int} $punch, string $raw): void)|null $save
+     */
+    public function watch(?\Closure $save = null): bool
+    {
+        $this->onPunch = $save ?? $this->onPunch;
+        $this->watch = true;
+        return $this->watching = $this->command(self::CMD_REG_EVENT, pack('V', self::EF_ATTLOG))[0] === self::ACK_OK;
+    }
+
+    public function watching(): bool
+    {
+        return $this->watching;
+    }
+
+    /** @return resource|null for stream_select(): readable when the terminal sent something */
+    public function socket()
+    {
+        return $this->sock;
+    }
+
+    /** Takes what the terminal has sent by itself so far, waiting up to $seconds for the first of it. Returns the number of punches. */
+    public function listen(float $seconds = 0.0): int
+    {
+        for ($n = 0; $this->sock; $seconds = 0.0) {
+            $r = [$this->sock];
+            $w = $e = null;
+            if (!@stream_select($r, $w, $e, (int) $seconds, (int) (($seconds - (int) $seconds) * 1e6))) {
+                break;
+            }
+            $packet = $this->packet($this->timeout);
+            if (unpack('v', $packet)[1] === self::CMD_REG_EVENT) {
+                $n += $this->event($packet) ? 1 : 0;
+            }   // anything else is a late answer to a question nobody waits for any more
+        }
+        return $n;
+    }
+
+    /** Something the terminal sent by itself: confirmed (it sends it again otherwise) and, when it is a punch, passed on. */
+    private function event(string $packet): bool
+    {
+        $data = substr($packet, 8);
+        $this->log('  < event  ' . bin2hex(substr($packet, 0, 64)));
+        $ack = pack('v4', self::ACK_OK, self::checksum(pack('v4', self::ACK_OK, 0, $this->session, self::USHRT_MAX - 1)), $this->session, 0);
+        @fwrite($this->sock, $this->transport === 'tcp' ? pack('vvV', 0x5050, 0x7282, strlen($ack)) . $ack : $ack);
+        $punch = self::eventPunch($data);
+        if ($punch !== null && $this->onPunch) {
+            ($this->onPunch)($punch, bin2hex($data));
+        }
+        return $punch !== null;
+    }
+
+    /**
+     * The punch in a live event: the number (text of 24 bytes, or a number of 4 or 2 bytes on older firmware), how the
+     * person was recognised, the key pressed, then year, month, day, hour, minute and second, one byte each.
+     * @return array{pin:string, time:string, state:int, verify:int}|null null: not a punch
+     */
+    public static function eventPunch(string $data): ?array
+    {
+        $n = strlen($data);
+        foreach ($n >= 32 ? [24] : ($n === 14 ? [2, 4] : [4, 2]) as $id) {
+            if ($n < $id + 8) {
+                continue;
+            }
+            $b = array_values(unpack('C8', substr($data, $id, 8)));
+            $pin = $id === 24 ? trim(self::cstr(substr($data, 0, 24))) : (string) unpack($id === 4 ? 'V' : 'v', $data)[1];
+            if ($pin !== '' && $pin !== '0' && $b[2] >= 1 && $b[2] < 100 && checkdate($b[3], $b[4], 2000 + $b[2]) && $b[5] < 24 && $b[6] < 60 && $b[7] < 60) {
+                return ['pin' => $pin, 'time' => sprintf('20%02d-%02d-%02d %02d:%02d:%02d', ...array_slice($b, 2)), 'state' => $b[1], 'verify' => $b[0]];
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ device info
@@ -799,44 +895,21 @@ final class ZkClient
     private function receive(?float $wait = null): array
     {
         $wait ??= $this->timeout;
-        if ($this->transport === 'tcp') {
-            if ($wait !== $this->timeout) {
-                $this->wait($wait);
+        $until = microtime(true) + $wait;
+        while (true) {
+            $packet = $this->packet(max(0.0, $until - microtime(true)), $wait);
+            ['code' => $code, 'id' => $id] = unpack('vcode/vsum/vsession/vid', $packet);
+            if ($code === self::CMD_REG_EVENT) {
+                $this->event($packet);   // somebody punched while the terminal was answering
+                continue;
             }
-            try {
-                $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $wait));
-                if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
-                    throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
-                }
-                $packet = $this->readExact($top['len'], $wait);
-            } finally {
-                if ($wait !== $this->timeout && $this->sock) {
-                    $this->wait($this->timeout);
-                }
+            // An answer carries the number of its question. One that comes late, after the question was asked again
+            // or another one was asked, must not be taken for the answer to the new question.
+            if ($this->transport === 'udp' && $this->numbered >= 3 && $id !== $this->asked && in_array($id, $this->earlier, true)) {
+                $this->log("  < late answer to question $id dropped");
+                continue;
             }
-        } else {
-            $until = microtime(true) + $wait;
-            do {
-                $r = [$this->sock];
-                $w = $e = null;
-                $left = max(0.0, $until - microtime(true));
-                $sec = (int) $left;
-                if (!@stream_select($r, $w, $e, $sec, (int) (($left - $sec) * 1e6))) {
-                    $this->log('  < nothing within ' . round($wait, 1) . ' s');
-                    throw new \RuntimeException('no answer (timeout)');
-                }
-                $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
-                if (strlen($packet) < 8) {
-                    throw new \RuntimeException('no answer');
-                }
-                // An answer carries the number of its question. One that comes late, after the question was asked again
-                // or another one was asked, must not be taken for the answer to the new question.
-                $id = unpack('v', $packet, 6)[1];
-                $late = $this->numbered >= 3 && $id !== $this->asked && in_array($id, $this->earlier, true);
-                if ($late) {
-                    $this->log("  < late answer to question $id dropped");
-                }
-            } while ($late);
+            break;
         }
         $this->packets++;
         $h = unpack('vcode/vsum/vsession/vreply', $packet);
@@ -846,6 +919,38 @@ final class ZkClient
         }
         $this->log(sprintf('  < reply %d  session %d  %d bytes  %s', $h['code'], $h['session'], strlen($packet), bin2hex(substr($packet, 0, 48))));
         return [$h['code'], $h['session'], $h['reply'], substr($packet, 8)];
+    }
+
+    /** The next packet from the terminal, waiting up to $left seconds for it. */
+    private function packet(float $left, ?float $wait = null): string
+    {
+        $wait ??= $left;
+        if ($this->transport === 'tcp') {
+            $this->wait(max(0.001, $left));
+            try {
+                $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $wait));
+                if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
+                    throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
+                }
+                $this->wait(max($this->timeout, $left));
+                return $this->readExact($top['len'], $wait);
+            } finally {
+                if ($this->sock) {
+                    $this->wait($this->timeout);
+                }
+            }
+        }
+        $r = [$this->sock];
+        $w = $e = null;
+        if (!@stream_select($r, $w, $e, (int) $left, (int) (($left - (int) $left) * 1e6))) {
+            $this->log('  < nothing within ' . round($wait, 1) . ' s');
+            throw new \RuntimeException('no answer (timeout)');
+        }
+        $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
+        if (strlen($packet) < 8) {
+            throw new \RuntimeException('no answer');
+        }
+        return $packet;
     }
 
     private function wait(float $seconds): void
@@ -966,7 +1071,8 @@ final class ZkClient
             $packets = $this->packets;
             $this->send(self::CMD_READ_CHUNK, pack('VV', $start, $size));
             try {
-                $data = $this->collect();
+                // The table is prepared already: a block that does not start within 15 seconds is not coming.
+                $data = $this->collect(min($this->dataTimeout, max($this->timeout, 15.0)));
             } catch (\RuntimeException $e) {
                 if ($this->transport === 'tcp') {
                     // The rest of this answer may still come: only a new session is clean. It asks for smaller blocks.
@@ -1004,9 +1110,9 @@ final class ZkClient
     }
 
     /** Receives a reply that is either one DATA packet or PREPARE_DATA, DATA… and a final ACK_OK. */
-    private function collect(): string
+    private function collect(?float $wait = null): string
     {
-        [$code, , $reply, $data] = $this->receive($this->dataTimeout);
+        [$code, , $reply, $data] = $this->receive($wait ?? $this->dataTimeout);
         $this->reply = $reply;
         $this->announced = null;
         if ($code === self::CMD_DATA) {
@@ -1045,7 +1151,10 @@ final class ZkClient
             if (!@stream_select($r, $w, $e, 0, 300000)) {
                 return;
             }
-            @stream_socket_recvfrom($this->sock, 65535);
+            $packet = (string) @stream_socket_recvfrom($this->sock, 65535);
+            if (strlen($packet) >= 8 && unpack('v', $packet)[1] === self::CMD_REG_EVENT) {
+                $this->event($packet);
+            }
         }
     }
 

@@ -20,9 +20,10 @@ powershell.exe -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference='Stop';" ^
   "$name='Sama HR - terminals';" ^
   "$script=Join-Path $env:APP 'scripts\pull-devices.php';" ^
-  "$argsLine=([char]34).ToString()+$script+[char]34+' --loop=10';" ^
+  "$argsLine=([char]34).ToString()+$script+[char]34+' --loop=10 --respawn';" ^
   "$action=New-ScheduledTaskAction -Execute $env:PHP -Argument $argsLine -WorkingDirectory $env:APP;" ^
-  "$trigger=New-ScheduledTaskTrigger -AtStartup;" ^
+  "$trigger=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)));" ^
+  "Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue;" ^
   "$settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1);" ^
   "$principal=New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount;" ^
   "Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null;" ^

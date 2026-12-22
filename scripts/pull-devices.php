@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
 
-// Run once, or start at boot with --loop=10. Optional --device=ID selects a single terminal.
-// The loop targets start-to-start intervals and never overlaps a slow download.
+// Run once: downloads the new punches of every IP terminal.
+// --loop=10 (at boot, or in a window with scripts\live-punches.bat): stays connected to the terminals, which then send
+// every punch the moment it happens. Optional --device=ID selects a single terminal.
+// --respawn: ends when the system was updated; the scheduled task starts it again with the new version.
 
 if (PHP_SAPI !== 'cli') {
     exit("Run from the command line.\n");
@@ -11,10 +13,11 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use App\Core\DB;
 use App\Core\Settings;
+use App\Services\DeviceLive;
 use App\Services\DevicePull;
 use App\Services\Installer;
 
-$o = getopt('', ['device::', 'loop::']);
+$o = getopt('', ['device::', 'loop::', 'respawn']);
 $loop = max(0, (int) ($o['loop'] ?? 0));
 
 // One run at a time (a slow terminal must not make runs pile up).
@@ -24,7 +27,79 @@ if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit($loop ? 1 : 0);
 }
 
-function downloadCycle(?int $deviceId, int $interval): int
+/** @return list<array<string, mixed>> */
+function terminals(?int $deviceId): array
+{
+    $sql = "SELECT * FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL";
+    return $deviceId !== null ? DB::all($sql . ' AND id = ?', [$deviceId]) : DB::all($sql . ' ORDER BY id');
+}
+
+/** Stays connected to every terminal and saves each punch as it happens. Returns only when the system was updated (--respawn). */
+function stayConnected(?int $deviceId, int $interval, bool $respawn): void
+{
+    $say = static function (string $line): void {
+        echo date('Y-m-d H:i:s') . " $line\n";
+        flush();
+    };
+    $version = app_version();
+    /** @var array<int, DeviceLive> $live */
+    $live = [];
+    $none = false;
+    while (true) {
+        try {
+            Settings::flush();
+            Settings::applyTimezone();
+            if (Installer::needsMigration()) {
+                Installer::migrate();
+            }
+            $devices = array_column(terminals($deviceId), null, 'id');
+            foreach (array_diff_key($live, $devices) as $id => $gone) {
+                $gone->close();
+                unset($live[$id]);
+            }
+            if (!$devices && !$none) {
+                $say('no IP terminals to read');
+            }
+            $none = !$devices;
+            foreach ($devices as $id => $d) {
+                $live[$id] ??= new DeviceLive((int) $id, false, static fn (string $line) => $say("{$d['name']} ({$d['ip_address']}): $line"));
+            }
+            $until = microtime(true) + $interval;
+            $beat = 0.0;
+            do {
+                foreach ($devices as $id => $d) {
+                    if ($deviceId === null && microtime(true) - $beat > 5) {
+                        Settings::set('terminal_worker_seen', (string) time());
+                        $beat = microtime(true);
+                    }
+                    $live[$id]->tick($d);
+                }
+                DeviceLive::wait($live, 1.0);
+            } while (microtime(true) < $until);
+        } catch (Throwable $e) {
+            // The database service and network can start later than the scheduled task.
+            fwrite(STDERR, date('Y-m-d H:i:s') . ' ' . $e->getMessage() . PHP_EOL);
+            foreach ($live as $l) {
+                try {
+                    $l->close();
+                } catch (Throwable) {
+                }
+            }
+            $live = [];
+            DB::setPdo(null);
+            sleep(min(5, $interval));
+        }
+        if ($respawn && app_version(true) !== $version) {
+            $say('the system was updated: starting again');
+            foreach ($live as $l) {
+                $l->close();
+            }
+            return;
+        }
+    }
+}
+
+function downloadCycle(?int $deviceId): int
 {
     Settings::flush();
     Settings::applyTimezone();
@@ -36,18 +111,14 @@ function downloadCycle(?int $deviceId, int $interval): int
         return 0;
     }
     try {
-        if ($deviceId === null && $interval === 10) {
-            Settings::set('terminal_worker_seen', (string) time());
-        }
-        $sql = "SELECT * FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL";
-        $devices = $deviceId !== null ? DB::all($sql . ' AND id = ?', [$deviceId]) : DB::all($sql . ' ORDER BY id');
+        $devices = terminals($deviceId);
         if (!$devices) {
             echo date('Y-m-d H:i:s') . " no IP terminals to read\n";
         }
         $failed = 0;
         foreach ($devices as $d) {
             $label = date('Y-m-d H:i:s') . " {$d['name']} ({$d['ip_address']})";
-            if (DevicePull::inProgress($d)) {
+            if (DevicePull::inProgress($d) || DeviceLive::active($d)) {
                 echo "$label: already in use, skipped\n";
                 continue;
             }
@@ -66,22 +137,15 @@ function downloadCycle(?int $deviceId, int $interval): int
     }
 }
 
-do {
-    $start = hrtime(true);
-    try {
-        $failed = downloadCycle(isset($o['device']) ? (int) $o['device'] : null, $loop);
-    } catch (Throwable $e) {
-        // The database service and network can start later than the scheduled task.
-        $failed = 1;
-        fwrite(STDERR, date('Y-m-d H:i:s') . ' download cycle: ' . $e->getMessage() . PHP_EOL);
-    } finally {
-        DB::setPdo(null);
-    }
-    if ($loop) {
-        $elapsed = (hrtime(true) - $start) / 1e9;
-        $wait = max(0.25, $loop - $elapsed);
-        sleep((int) $wait);
-        usleep((int) (($wait - (int) $wait) * 1e6));
-    }
-} while ($loop);
+$device = isset($o['device']) ? (int) $o['device'] : null;
+if ($loop) {
+    stayConnected($device, $loop, isset($o['respawn']));
+    exit(0);
+}
+try {
+    $failed = downloadCycle($device);
+} catch (Throwable $e) {
+    $failed = 1;
+    fwrite(STDERR, date('Y-m-d H:i:s') . ' download: ' . $e->getMessage() . PHP_EOL);
+}
 exit($failed ? 1 : 0);

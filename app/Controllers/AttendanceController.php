@@ -38,7 +38,7 @@ final class AttendanceController
         view('attendance/daily', [
             'title' => __('Attendance'),
             'liveDevices' => $date === today() && Auth::can('devices')
-                ? DB::all("SELECT id, name FROM devices WHERE mode = 'pull' AND approved = 1 AND attendance_only = 1 ORDER BY name") : [],
+                ? DB::all("SELECT id, name FROM devices WHERE mode = 'pull' AND approved = 1 ORDER BY name") : [],
             'date' => $date,
             'rows' => $rows,
             'pager' => $pager,

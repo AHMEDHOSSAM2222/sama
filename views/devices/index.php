@@ -3,7 +3,7 @@ use App\Services\DeviceService;
 
 // IP terminals the automatic download has not reached for a while (scheduled task off, or the terminal unreachable)
 $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && $d['mode'] === 'pull'
-    && (!$d['last_pull_at'] || strtotime((string) $d['last_pull_at']) < time() - 20 * 60)));
+    && !App\Services\DeviceLive::active($d) && (!$d['last_pull_at'] || strtotime((string) $d['last_pull_at']) < time() - 20 * 60)));
 ?>
 <div class="toolbar">
   <span class="spacer"></span>

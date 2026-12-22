@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\App;
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\DeviceLive;
 use App\Services\DevicePull;
 use App\Services\DeviceService;
 use App\Services\TerminalBusyException;
@@ -57,6 +58,7 @@ final class DeviceController
             'branch_id' => $this->branchInput(),
             'mode' => $pull ? 'pull' : 'push',
             'approved' => 1,
+            'att_since' => $pull ? today() : null,   // punches from before stay on the terminal unless asked for
         ] + $conn);
         if (!$pull) {
             DeviceService::syncAll($id);
@@ -105,6 +107,8 @@ final class DeviceController
             "saved {$saved['n']} punches, {$saved['pins']} numbers, {$saved['first']} to {$saved['last']}" . ($removed ? " · $removed unlinked from removed terminals" : ''),
             $top ? 'most punches: ' . implode(', ', array_map(static fn ($t) => "{$t['device_pin']} ({$t['n']})", $top)) : '',
             (string) $d['diagnosis'],
+            'live punches ' . ($d['live_at'] ? "until {$d['live_at']}" : 'off') . ($d['live_info'] ? ", last {$d['live_info']}" : '') . ' · background task '
+                . (DevicePull::workerActive() ? 'on' : 'off') . ' · from ' . ($d['att_since'] ?? 'the start'),
             $d['last_error'] ? "last error {$d['last_pull_at']}: {$d['last_error']}" : '',
         ]));
     }
@@ -124,6 +128,7 @@ final class DeviceController
                 'branch_id' => $this->branchInput(),
                 'mode' => $pull ? 'pull' : 'push',
                 'attendance_only' => (int) ($pull && input('attendance_only')),
+                'att_since' => $pull ? ($device['att_since'] ?? ($device['mode'] === 'pull' ? null : today())) : null,
             ] + ($pull ? $this->connectionInput('/devices/' . $id) : []), 'id = ?', [$device['id']]);
             flash('success', __('Terminal updated.'));
         }
@@ -352,29 +357,57 @@ final class DeviceController
         Auth::requirePermission('devices');
         Auth::requirePermission(...Auth::SEE_ATTENDANCE);
         $d = $this->find((int) $id);
-        if (!$d['approved'] || $d['mode'] !== 'pull' || !$d['attendance_only']) {
-            abort(400, __('Attendance only'));
+        if (!$d['approved'] || $d['mode'] !== 'pull') {
+            abort(400, __('This terminal sends its punches by itself.'));
         }
         session_write_close();
-        if (!DevicePull::workerActive() && DevicePull::inProgress($d)) {
-            json_response(['message' => __('Terminal in use')]);
+        // The page asks again at once, so a punch shows a second after it happens. PHP's own small server (development)
+        // serves one page at a time: there it must not wait long.
+        $wait = max(0, min(20, (int) input('wait', 0)));
+        if (PHP_SAPI === 'cli-server' && !getenv('PHP_CLI_SERVER_WORKERS')) {
+            $wait = min(2, $wait);
         }
-        try {
-            if (!DevicePull::workerActive() && (!$d['last_pull_at'] || strtotime($d['last_pull_at']) <= time() - 9)) {
-                DevicePull::run($d, null, true);
-                $d = $this->find((int) $id);
+        set_time_limit(300);
+        $until = microtime(true) + $wait;
+        // "after": the newest punch the page shows. All terminals together on the attendance page.
+        $newest = static fn (): int => input('all')
+            ? (int) DB::val('SELECT MAX(id) FROM attendance_logs')
+            : (int) DB::val('SELECT MAX(id) FROM attendance_logs WHERE device_id = ?', [$id]);
+        $after = input('after') !== null ? (int) input('after') : $newest();
+        $error = null;
+        // The background task may run without being connected to this terminal (just started, or still the version from
+        // before an update): then the page listens itself, for shorter, so the task gets its turn.
+        $worker = DevicePull::workerActive();
+        $listening = $worker && DeviceLive::active($d);
+        if (!$listening) {
+            $wait = $worker ? min(8, $wait) : $wait;
+            if (DevicePull::inProgress($d)) {
+                json_response(['message' => __('Terminal in use'), 'newest' => $newest(), 'live' => false]);
             }
-        } catch (TerminalBusyException) {
-            json_response(['message' => __('Terminal in use')]);
-        } catch (\Throwable $e) {
-            error_log($e->getMessage());
-            json_response(['message' => __('Download failed. Check the terminal page.')], 502);
+            $live = DeviceLive::listen($d, $newest() > $after ? 0 : $wait);
+            $error = $live->error;
+            $listening = $error === null;
+            if ($live->heard) {
+                $until = 0;
+            }
         }
-        if ($d['last_error']) {
-            json_response(['message' => __('Download failed. Check the terminal page.')], 502);
+        while ($error === null && $newest() <= $after && microtime(true) < $until) {
+            usleep(700_000);   // somebody else is listening (the background task or another page) and saves the punches
         }
-        $unknown = DB::val("SELECT COUNT(DISTINCT device_pin) FROM attendance_logs WHERE device_id = ? AND employee_id IS NULL AND punch_time >= ?", [$id, today() . ' 00:00:00']);
-        json_response(['message' => __('Last successful download') . ' ' . $d['last_pull_at'] . ' · ' . __('Not linked') . ' ' . (int) $unknown]);
+        $d = $this->find((int) $id);
+        if ($error !== null || (!$listening && $d['last_error'])) {
+            error_log('terminal ' . $d['name'] . ': ' . ($error ?? $d['last_error']));
+            json_response(['message' => DevicePull::explain((string) ($error ?? $d['last_error']), $d), 'newest' => $newest(), 'live' => false], 502);
+        }
+        $last = DB::one("SELECT a.device_pin, a.punch_time, a.employee_id, e.first_name, e.last_name FROM attendance_logs a LEFT JOIN employees e ON e.id = a.employee_id
+                          WHERE a.device_id = ? ORDER BY a.id DESC LIMIT 1", [$id]);
+        json_response([
+            'message' => __('Live: waiting for the next punch.') . ($last ? ' ' . __('Last one: :pin, :name, :time', [
+                ':pin' => $last['device_pin'], ':name' => $last['employee_id'] ? full_name($last) : __('Not linked'), ':time' => $last['punch_time'],
+            ]) : ''),
+            'newest' => $newest(),
+            'live' => true,
+        ]);
     }
 
     private function find(int $id): array

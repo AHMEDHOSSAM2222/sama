@@ -597,3 +597,10 @@ tr.row-total td { font-weight: 650; background: var(--surface-2); }
 td.part { padding-inline-start: 30px; }
 .dl dt.part { padding-inline-start: 14px; }
 td.cell-total { background: var(--surface-2); }
+
+/* Live punches: grey while connecting, green while the terminal is being listened to */
+.live-panel { display: flex; align-items: center; gap: 8px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.live-panel > .dot { flex: none; }
+.live-panel[data-live-on] > .dot { color: var(--ok); animation: live-dot 1.6s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-panel[data-live-on] > .dot { animation: none; } }

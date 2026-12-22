@@ -235,7 +235,8 @@ final class DeviceService
     /** The status badge of a terminal (see status()). */
     public static function badge(array $device): string
     {
-        [$class, $label] = match (isset($device['id']) && DevicePull::inProgress($device) ? 'busy' : self::status($device)) {
+        [$class, $label] = match (DeviceLive::active($device) ? 'live' : (isset($device['id']) && DevicePull::inProgress($device) ? 'busy' : self::status($device))) {
+            'live' => ['badge-online', __('Live')],
             'busy' => ['badge-pending', __('Terminal in use')],
             'online' => ['badge-online', __('Online')],
             'auth_failed' => ['badge-late', __('Responding, Comm Key rejected')],

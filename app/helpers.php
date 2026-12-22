@@ -25,10 +25,10 @@ function url(string $path = '/', array $query = []): string
 }
 
 /** The code's version: the git commit it runs (short), so support can see that an update reached this server. */
-function app_version(): string
+function app_version(bool $fresh = false): string
 {
     static $v = null;
-    if ($v !== null) {
+    if ($v !== null && !$fresh) {
         return $v;
     }
     $git = BASE_PATH . '/.git';

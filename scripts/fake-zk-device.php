@@ -25,7 +25,8 @@ declare(strict_types=1);
  * say_users (N = reports N people, whatever is in the list), hide_users (true = sends an empty list of people),
  * bad_area ([from, to] = never answers a block with these bytes of the punch table, like damaged memory),
  * late (true = over UDP, sends the end of the block before once more before each block, like packets that come late),
- * users[], attendance[].
+ * no_events (true = refuses to send live punches, like very old firmware), event_acks (live punches confirmed so far),
+ * users[], attendance[]. A punch added while a program listens for live punches is sent to it at once.
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -55,12 +56,27 @@ function save_state(string $file, array $s): void
     file_put_contents($file, json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
 }
 
-if (isset($o['punch'])) {
-    $s = load_state($stateFile);
-    foreach (explode(',', (string) $o['punch']) as $pin) {
-        $s['attendance'][] = ['pin' => trim($pin), 'time' => $o['time'] ?? date('Y-m-d H:i:s'), 'state' => 0, 'verify' => 1];
+/** Runs $fn while nobody else (a test, --punch) reads or changes the state file. */
+function locked(string $file, callable $fn): mixed
+{
+    $lock = fopen($file . '.lock', 'c');
+    flock($lock, LOCK_EX);
+    try {
+        return $fn();
+    } finally {
+        fclose($lock);
     }
-    save_state($stateFile, $s);
+}
+
+if (isset($o['punch'])) {
+    $s = locked($stateFile, static function () use ($stateFile, $o): array {
+        $s = load_state($stateFile);
+        foreach (explode(',', (string) $o['punch']) as $pin) {
+            $s['attendance'][] = ['pin' => trim($pin), 'time' => $o['time'] ?? date('Y-m-d H:i:s'), 'state' => 0, 'verify' => 1];
+        }
+        save_state($stateFile, $s);
+        return $s;
+    });
     echo 'Stored ' . count($s['attendance']) . " punches.\n";
     exit(0);
 }
@@ -110,6 +126,7 @@ final class Conn
     public bool $authed = false;
     public string $pending = '';   // table waiting to be read in chunks
     public array $lastBlock = [];
+    public bool $live = false;     // wants every punch as it happens
 
     public function __construct(public mixed $sock, public ?string $peer = null)
     {
@@ -141,6 +158,11 @@ function handle(Conn $c, string $packet, string $stateFile): array
         return $out;
     };
     $cmd = $h['cmd'];
+    if ($cmd === Zk::ACK_OK) {   // confirms a live punch
+        $s['event_acks'] = ($s['event_acks'] ?? 0) + 1;
+        save_state($stateFile, $s);
+        return [];
+    }
     if (in_array($cmd, $s['mute'] ?? [], true)) {
         save_state($stateFile, $s);
         return [];
@@ -169,6 +191,10 @@ function handle(Conn $c, string $packet, string $stateFile): array
     }
     $out = [$reply(Zk::ACK_OK)];
     switch ($cmd) {
+        case Zk::CMD_REG_EVENT:
+            $c->live = empty($s['no_events']) && (unpack('V', $data)[1] & Zk::EF_ATTLOG);
+            $out = [$reply(empty($s['no_events']) ? Zk::ACK_OK : Zk::ACK_ERROR)];
+            break;
         case Zk::CMD_GET_VERSION:
             $out = [$reply(Zk::ACK_OK, $s['firmware'] . "\0")];
             break;
@@ -256,7 +282,7 @@ function handle(Conn $c, string $packet, string $stateFile): array
             $c->pending = '';
             break;
         case Zk::CMD_EXIT:
-            $c->authed = false;
+            $c->authed = $c->live = false;
             break;
         case Zk::CMD_REFRESHDATA:
         case Zk::CMD_ENABLEDEVICE:
@@ -268,6 +294,15 @@ function handle(Conn $c, string $packet, string $stateFile): array
     }
     save_state($stateFile, $s);
     return $out;
+}
+
+/** The packet a terminal sends by itself when somebody punches. */
+function live_event(array $s, array $punch): string
+{
+    [$y, $mo, $d, $h, $i, $sec] = array_map('intval', preg_split('/\D+/', $punch['time']));
+    return pack('v4', Zk::CMD_REG_EVENT, 0, Zk::EF_ATTLOG, 0)
+        . ((int) $s['att_size'] === 40 ? pack('a24', $punch['pin']) : pack('V', (int) $punch['pin']))
+        . pack('C8', $punch['verify'], $punch['state'], $y - 2000, $mo, $d, $h, $i, $sec);
 }
 
 $udp = stream_socket_server("udp://$host:$port", $errno, $errstr, STREAM_SERVER_BIND);
@@ -282,7 +317,19 @@ echo "Fake ZKTeco terminal listening on $host:$port (" . ($tcp ? 'TCP + UDP' : '
 $tcpConns = [];
 /** @var array<string, Conn> $udpConns */
 $udpConns = [];
+$known = count(load_state($stateFile)['attendance']);
 while (true) {
+    $listening = array_filter([...array_values($tcpConns), ...array_values($udpConns)], static fn ($c) => $c->live);
+    $s = $listening ? locked($stateFile, static fn () => load_state($stateFile)) : null;
+    if ($s) {
+        foreach (array_slice($s['attendance'], $known) as $punch) {
+            foreach ($listening as $conn) {
+                $out = live_event($s, $punch);
+                $conn->peer !== null ? stream_socket_sendto($udp, $out, 0, $conn->peer) : @fwrite($conn->sock, pack('vvV', 0x5050, 0x7282, strlen($out)) . $out);
+            }
+        }
+        $known = count($s['attendance']);
+    }
     $read = [$udp];
     if ($tcp) {
         $read[] = $tcp;
@@ -291,21 +338,26 @@ while (true) {
         $read[] = $conn->sock;
     }
     $w = $e = null;
-    if (!stream_select($read, $w, $e, 60)) {
+    if (!stream_select($read, $w, $e, $listening ? 0 : 60, $listening ? 100000 : 0)) {
         continue;
     }
     foreach ($read as $sock) {
         if ($sock === $udp) {
             $packet = stream_socket_recvfrom($udp, 65535, 0, $peer);
-            if (strlen($packet) >= 8 && empty(load_state($stateFile)['busy'])) {
+            if (strlen($packet) >= 8 && empty(locked($stateFile, static fn () => load_state($stateFile))['busy'])) {
                 $conn = $udpConns[$peer] ??= new Conn($udp, $peer);
-                foreach (handle($conn, $packet, $stateFile) as $out) {
+                $was = $conn->live;
+                $answers = locked($stateFile, static fn () => handle($conn, $packet, $stateFile));
+                if ($conn->live && !$was && !$listening) {
+                    $known = count(locked($stateFile, static fn () => load_state($stateFile))['attendance']);
+                }
+                foreach ($answers as $out) {
                     stream_socket_sendto($udp, $out, 0, $peer);
                 }
             }
         } elseif ($sock === $tcp) {
             $client = @stream_socket_accept($tcp, 5);
-            if ($client && !empty(load_state($stateFile)['busy'])) {
+            if ($client && !empty(locked($stateFile, static fn () => load_state($stateFile))['busy'])) {
                 fclose($client);
             } elseif ($client) {
                 $tcpConns[(int) $client] = new Conn($client);
@@ -330,7 +382,12 @@ while (true) {
                 }
                 $packet = substr($conn->buf, 8, $top['len']);
                 $conn->buf = (string) substr($conn->buf, 8 + $top['len']);
-                foreach (handle($conn, $packet, $stateFile) as $out) {
+                $was = $conn->live;
+                $answers = locked($stateFile, static fn () => handle($conn, $packet, $stateFile));
+                if ($conn->live && !$was && !$listening) {
+                    $known = count(locked($stateFile, static fn () => load_state($stateFile))['attendance']);
+                }
+                foreach ($answers as $out) {
                     fwrite($sock, pack('vvV', 0x5050, 0x7282, strlen($out)) . $out);
                 }
             }

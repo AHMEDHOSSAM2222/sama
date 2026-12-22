@@ -223,11 +223,14 @@ function start_fake_zk(string $stateFile, array $state): array
 /** Reads / changes the fake terminal's memory (it re-reads the file before every command). */
 function fake_zk_state(array $fake, ?callable $change = null): array
 {
+    $lock = fopen($fake['state'] . '.lock', 'c');   // the fake terminal holds it while it answers
+    flock($lock, LOCK_EX);
     $s = json_decode((string) file_get_contents($fake['state']), true);
     if ($change) {
         $s = $change($s);
         file_put_contents($fake['state'], json_encode($s));
     }
+    fclose($lock);
     return $s;
 }
 

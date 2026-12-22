@@ -29,12 +29,12 @@ $total = array_sum($counts);
       <?php endforeach; ?>
     </select>
   </label>
-  <small class="muted"><?= e(__('Every 10 seconds while visible. First punch in, last punch out.')) ?></small>
+  <small class="muted"><?= e(__('Punches show here as they happen. First punch in, last punch out.')) ?></small>
   <span role="status" data-live-status></span>
   <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><?= e(__('Link terminal numbers')) ?></a>
 </div>
 <?php endif; ?>
-<div data-daily-results>
+<div data-live-results>
 <div class="chips" style="margin-bottom:14px">
   <?php foreach ($chips as $key => $label): $n = $key === '' ? $total : ($counts[$key] ?? 0); if ($key !== '' && !$n) continue; ?>
     <a class="chip<?= $filters['status'] === $key ? ' active' : '' ?>" href="<?= e(url('/attendance', ['date' => $date, 'department_id' => $filters['department_id'], 'company_id' => $filters['company_id'], 'team_id' => $filters['team_id'], 'branch_id' => $filters['branch_id'], 'status' => $key])) ?>"><?= e(__($label)) ?> <b><?= $n ?></b></a>

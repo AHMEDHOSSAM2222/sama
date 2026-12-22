@@ -8,6 +8,7 @@
 !/storage/documents/.gitkeep
 /storage/leave-attachments/
 /scripts/fake-zk*.json
+/scripts/fake-zk*.json.lock
 /scripts/zk-bridge-*.json
 /storage/messages/
 /zk-test-result.txt

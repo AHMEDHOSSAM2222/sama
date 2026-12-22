@@ -253,8 +253,8 @@ if [ "$HAS_SYSTEMD" -eq 1 ]; then
 else
   cat > "/etc/cron.d/$NAME-terminals" <<CRON
 # Fallback for systems without systemd. A second instance exits immediately.
-@reboot www-data php "$APP/scripts/pull-devices.php" --loop=10 >/dev/null 2>&1
-* * * * * www-data php "$APP/scripts/pull-devices.php" --loop=10 >/dev/null 2>&1
+@reboot www-data php "$APP/scripts/pull-devices.php" --loop=10 --respawn >/dev/null 2>&1
+* * * * * www-data php "$APP/scripts/pull-devices.php" --loop=10 --respawn >/dev/null 2>&1
 CRON
   chmod 644 "/etc/cron.d/$NAME-terminals"
 fi

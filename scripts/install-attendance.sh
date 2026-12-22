@@ -20,7 +20,7 @@ Wants=network-online.target
 [Service]
 User=www-data
 WorkingDirectory=$APP
-ExecStart=/usr/bin/php "$APP/scripts/pull-devices.php" --loop=10
+ExecStart=/usr/bin/php "$APP/scripts/pull-devices.php" --loop=10 --respawn
 Restart=always
 RestartSec=10
 NoNewPrivileges=true
