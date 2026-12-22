@@ -14,6 +14,7 @@ use App\Core\Settings;
  *   − absence    = absent days × daily rate × absence rate
  *   − lateness   = (late + early-leave minutes) × minute rate × late rate
  *   − unpaid     = unpaid leave days × daily rate
+ * Absent days, overtime days and late minutes are what is left after HR's adjustments of the month (MonthAdjustment).
  * Each payslip keeps its daily rate, so a deduction can also be shown in days (amount ÷ daily rate).
  * Base salary and allowances are pro-rated for employees hired during the month.
  */
@@ -41,25 +42,26 @@ final class PayrollService
         });
     }
 
-    public static function calculate(int $runId, string $period): void
+    /** Works out a draft again: everyone, or one employee (whose attendance HR adjusted). */
+    public static function calculate(int $runId, string $period, ?int $employeeId = null): void
     {
-        DB::tx(static function () use ($runId, $period): void {
+        DB::tx(static function () use ($runId, $period, $employeeId): void {
             $status = DB::val('SELECT status FROM payroll_runs WHERE id = ? AND period = ? FOR UPDATE', [$runId, $period]);
             if ($status !== 'draft') {
                 throw new \DomainException(__('Only a draft payroll can be changed.'));
             }
-            self::calculateDraft($runId, $period);
+            self::calculateDraft($runId, $period, $employeeId);
         });
     }
 
-    private static function calculateDraft(int $runId, string $period): void
+    private static function calculateDraft(int $runId, string $period, ?int $employeeId): void
     {
         [$from, $to] = month_bounds($period);
-        $data = AttendanceEngine::computeChunked($from, $to, ['include_inactive' => true]);
+        $data = AttendanceEngine::computeChunked($from, $to, ['include_inactive' => true, 'employee_id' => $employeeId]);
 
         // Keep manual adjustments when recalculating.
         $adjust = [];
-        foreach (DB::all('SELECT employee_id, bonus, other_deductions, note FROM payslips WHERE run_id = ?', [$runId]) as $p) {
+        foreach (DB::all('SELECT employee_id, bonus, other_deductions, note FROM payslips WHERE run_id = ?' . ($employeeId ? ' AND employee_id = ' . $employeeId : ''), [$runId]) as $p) {
             $adjust[(int) $p['employee_id']] = $p;
         }
 
@@ -72,7 +74,7 @@ final class PayrollService
 
         foreach ($data as $empId => $row) {
             $emp = $row['employee'];
-            $t = AttendanceEngine::summarize($row['days']);
+            $t = AttendanceEngine::totals($row);
             $employedDays = count(array_filter($row['days'], static fn ($d) => $d['status'] !== 'not_hired'));
             // not employed this month (before the hire date / after the last working day), or marked
             // inactive with no last working day and no activity

@@ -185,13 +185,16 @@ final class Notifier
                         __('Employee') => full_name($s) . ' (' . $s['code'] . ')',
                         __('Working days') => (int) $s['working_days'],
                         __('Present') => (int) $s['present_days'],
-                        __('Absent') => (int) $s['absent_days'],
+                        __('Absent') => (float) $s['absent_days'],
                         __('Leave') => __('Paid') . ' ' . (float) $s['paid_leave_days'] . ' · ' . __('Unpaid') . ' ' . (float) $s['unpaid_leave_days'],
                         __('Late / early leave') => (fmt_minutes((int) $s['late_minutes']) ?: '0:00') . ' / ' . (fmt_minutes((int) $s['early_leave_minutes']) ?: '0:00'),
                         __('Overtime days') => fmt_overtime($s['overtime_days'] ?? 0) === '—' ? '0' : fmt_overtime($s['overtime_days']),
                     ];
                     foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
                         $rows[__('Deductions (days)') . ': ' . __($label)] = fmt_days(deduction_days($s, $f));
+                    }
+                    foreach (MonthAdjustment::ofMonth((int) $s['employee_id'], (string) $s['period'], false) as $i => $a) {
+                        $rows[__('HR took off') . ($i ? ' (' . ($i + 1) . ')' : '')] = MonthAdjustment::text($a) . ' — ' . $a['reason'];
                     }
                     if ($s['note']) {
                         $rows[__('Note')] = $s['note'];
@@ -206,7 +209,7 @@ final class Notifier
             Lang::using(self::language(), static function () use ($slips, $period, $runId): void {
                 $title = __('Payslips for :p', [':p' => $period]);
                 $rows = array_map(static fn ($s) => [
-                    full_name($s) . ' (' . $s['code'] . ')', (int) $s['working_days'], (int) $s['present_days'], (int) $s['absent_days'],
+                    full_name($s) . ' (' . $s['code'] . ')', (int) $s['working_days'], (int) $s['present_days'], (float) $s['absent_days'],
                     (float) $s['paid_leave_days'] . ' / ' . (float) $s['unpaid_leave_days'], fmt_days(deduction_days($s, 'total_deductions')),
                 ], $slips);
                 $html = Mailer::page($title, Mailer::paragraph(__(':n employees got their payslip.', [':n' => count($slips)]))
@@ -309,6 +312,10 @@ final class Notifier
                 'body' => __(':m late; your shift starts at :t.', [':m' => fmt_minutes((int) ($d['late'] ?? 0)), ':t' => $d['start'] ?? ''])],
             'attendance_absent' => ['title' => __('You were absent on :date', [':date' => fmt_date($d['date'] ?? '')]),
                 'body' => __('No punch was recorded and no leave or mission covers the day. If this is a mistake, tell HR.')],
+            'attendance_adjusted' => ['title' => __('HR changed your attendance for :month', [':month' => $d['period'] ?? '']),
+                'body' => __('Taken off: :what.', [':what' => MonthAdjustment::text($d)]) . ' “' . ($d['reason'] ?? '') . '”'],
+            'attendance_unadjusted' => ['title' => __('HR cancelled a change to your attendance for :month', [':month' => $d['period'] ?? '']),
+                'body' => __('It counts again: :what.', [':what' => MonthAdjustment::text($d)])],
             'attendance_month' => ['title' => __('Your attendance in :month', [':month' => $d['month'] ?? '']),
                 'body' => __('Present :p of :s days · late :l days (:m) · absent :a', [
                     ':p' => $d['present'] ?? 0, ':s' => $d['scheduled'] ?? 0, ':l' => $d['late_days'] ?? 0,

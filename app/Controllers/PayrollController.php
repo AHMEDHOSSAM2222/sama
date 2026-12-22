@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Services\MonthAdjustment;
 use App\Services\Notifier;
 use App\Services\PayrollService;
 
@@ -60,6 +61,7 @@ final class PayrollController
         }
         $count = count($slips);
         [$slips, $pager] = paginate($slips); // totals above are for everyone
+        $adjusted = MonthAdjustment::active(array_map('intval', array_column($slips, 'employee_id')), $run['period'], $run['period']);
         $people = DB::one(
             // The person's name when the login belongs to an employee, else the username
             "SELECT COALESCE(TRIM(CONCAT(se.first_name, ' ', se.last_name)), s.username) AS submitted_by_name,
@@ -86,6 +88,8 @@ final class PayrollController
             'financeApproval' => PayrollService::needsFinance(),
             'financeUsers' => count($finance),
             'approverNames' => $approverNames,
+            'adjusted' => $adjusted,
+            'seesAttendance' => Auth::can(Auth::SEE_ATTENDANCE, $user),
         ]);
     }
 
@@ -190,7 +194,7 @@ final class PayrollController
              'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],
             array_map(static fn ($s) => [
                 $s['code'], full_name($s), $s['department'], $s['company'], $s['team'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
-                $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'],
+                (float) $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'],
                 $s['overtime_pay'], $s['bonus'], $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
                 $s['gross_pay'], $s['total_deductions'], $s['net_pay'], $s['note'],
             ], $this->slips((int) $run['id'], org_filter())));
@@ -212,7 +216,8 @@ final class PayrollController
         }
         // An employee opening their own payslip sees the attendance and the deductions; the pay is for HR and Finance
         $seesPay = Auth::can(self::VIEW, $user);
-        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip, 'seesPay' => $seesPay], 'layout_print');
+        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip, 'seesPay' => $seesPay,
+            'adjustments' => MonthAdjustment::ofMonth((int) $slip['employee_id'], (string) $slip['period'], false)], 'layout_print');
     }
 
     public function adjust(string $id): void

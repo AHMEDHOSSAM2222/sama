@@ -55,6 +55,8 @@ $r->post('/attendance/logs', [C\AttendanceController::class, 'storeLog']);
 $r->post('/attendance/logs/{id}/delete', [C\AttendanceController::class, 'deleteLog']);
 $r->get('/attendance/monthly', [C\AttendanceController::class, 'monthly']);
 $r->get('/attendance/employee/{id}', [C\AttendanceController::class, 'employee']);
+$r->post('/attendance/employee/{id}/adjust', [C\AttendanceController::class, 'adjust']);
+$r->post('/attendance/adjustments/{id}/cancel', [C\AttendanceController::class, 'cancelAdjustment']);
 
 // Leaves
 $r->get('/leaves', [C\LeaveController::class, 'index']);

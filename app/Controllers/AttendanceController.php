@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Services\AttendanceEngine;
+use App\Services\MonthAdjustment;
 
 final class AttendanceController
 {
@@ -146,16 +147,17 @@ final class AttendanceController
         }
         $rows = [];
         foreach (AttendanceEngine::computeChunked($from, $to, $filter) as $row) { // the export keeps only the totals
-            $rows[] = ['employee' => $row['employee'], 'days' => $pager ? $row['days'] : [], 'total' => AttendanceEngine::summarize($row['days'])];
+            $rows[] = ['employee' => $row['employee'], 'days' => $pager ? $row['days'] : [], 'total' => AttendanceEngine::totals($row)];
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Missing check-out', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Late (min) taken off by HR'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
                     $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
                     round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], $r['total']['incomplete'],
+                    $r['total']['removed']['absent'], $r['total']['removed']['overtime'], $r['total']['removed']['late'] + $r['total']['removed']['early'],
                 ], $rows));
         }
         view('attendance/monthly', [
@@ -186,11 +188,44 @@ final class AttendanceController
             'month' => $month,
             'emp' => $row['employee'],
             'days' => $row['days'],
-            'total' => AttendanceEngine::summarize($row['days']),
+            'total' => AttendanceEngine::totals($row),
             'punches' => $this->punchesByDay((int) $id, $from, $to),
+            'adjust' => MonthAdjustment::page((int) $id, $month),
             'backUrl' => url('/employees/' . (int) $id),
             'monthUrl' => '/attendance/employee/' . (int) $id,
         ]);
+    }
+
+    /** HR takes absent or overtime days off a month, or one day's absence or lateness. */
+    public function adjust(string $id): void
+    {
+        $user = Auth::requirePermission('attendance');
+        $month = (string) input('month', '');
+        if (!valid_month($month) || !DB::val('SELECT id FROM employees WHERE id = ?', [(int) $id])) {
+            abort(404, __('Employee not found.'));
+        }
+        try {
+            MonthAdjustment::add((int) $id, $month, [
+                'date' => input('date'), 'absent_days' => input('absent_days'), 'overtime_days' => input('overtime_days'),
+                'late_minutes' => input('late_minutes'), 'early_minutes' => input('early_minutes'),
+            ], (string) input('reason', ''), $user);
+            flash('success', __('Saved. The employee was told and sees the change on their attendance page.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        back('/attendance/employee/' . (int) $id . '?month=' . $month);
+    }
+
+    public function cancelAdjustment(string $id): void
+    {
+        $user = Auth::requirePermission('attendance');
+        try {
+            MonthAdjustment::cancel((int) $id, $user);
+            flash('success', __('The change was cancelled and the employee was told.'));
+        } catch (\DomainException $e) {
+            flash('error', $e->getMessage());
+        }
+        back('/attendance/monthly');
     }
 
     /** @return array<string,list<array>> punches grouped by calendar date */

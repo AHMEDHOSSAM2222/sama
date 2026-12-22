@@ -124,7 +124,7 @@ if ($tab === 'access') {
 <?php elseif ($tab === 'attendance'): ?>
   <?= render('attendance/employee', [
       'month' => $month, 'emp' => $emp + ['shift' => $shift], 'days' => $days, 'total' => $summary,
-      'punches' => $punches, 'backUrl' => null, 'monthUrl' => '/employees/' . $eid, 'extraQuery' => ['tab' => 'attendance'],
+      'punches' => $punches, 'adjust' => $adjust, 'backUrl' => null, 'monthUrl' => '/employees/' . $eid, 'extraQuery' => ['tab' => 'attendance'],
   ]) ?>
 
 <?php elseif ($tab === 'leaves'): ?>

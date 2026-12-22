@@ -222,7 +222,8 @@ final class AttendanceEngine
     }
 
     /**
-     * @return array<int,array{employee:array,days:array<string,array>}>
+     * 'adjustments': what HR took off the month (MonthAdjustment); the days show the punches as they are, totals() counts both.
+     * @return array<int,array{employee:array,days:array<string,array>,adjustments:list<array>}>
      */
     public static function compute(string $from, string $to, array $filter = []): array
     {
@@ -292,6 +293,7 @@ final class AttendanceEngine
         $nowTs = wall_ts(now());
         $otMin = Settings::int('overtime_min_minutes');
         $dates = date_range($from, $to);
+        $adjustments = MonthAdjustment::active($ids, $from, $to);
         $result = [];
 
         $after = add_days($to, 1);
@@ -319,7 +321,7 @@ final class AttendanceEngine
                 );
                 $plan = $next;
             }
-            $result[$id] = ['employee' => $emp, 'days' => $days];
+            $result[$id] = ['employee' => $emp, 'days' => $days, 'adjustments' => $adjustments[$id] ?? []];
         }
         return $result;
     }
@@ -481,6 +483,59 @@ final class AttendanceEngine
             $t['permission'] += $d['permission'];
         }
         return $t;
+    }
+
+    /**
+     * A whole month (or several) of compute() with what HR took off it: what the reports show and the payroll counts.
+     * 'removed' says how much was taken off, 'day_removed' the same for single days.
+     * @param array{days:array<string,array>, adjustments:list<array>} $row
+     */
+    public static function totals(array $row): array
+    {
+        $days = $row['days'];
+        $removed = ['absent' => 0, 'overtime' => 0, 'late' => 0, 'early' => 0, 'late_days' => 0];
+        $byDay = [];
+        $month = ['absent' => 0.0, 'overtime' => 0.0];
+        foreach ($row['adjustments'] as $a) {
+            $date = $a['work_date'];
+            if ($date === null) {
+                $month['absent'] += (float) $a['absent_days'];
+                $month['overtime'] += (float) $a['overtime_days'];
+                continue;
+            }
+            if (!isset($days[$date])) {
+                continue;
+            }
+            $byDay[$date] ??= ['absent' => 0, 'late' => 0, 'early' => 0];
+            if ((float) $a['absent_days'] && $days[$date]['status'] === 'absent') { // not when a punch or a leave was added since
+                $days[$date]['status'] = 'excused';
+                $byDay[$date]['absent'] = 1;
+                $removed['absent']++;
+            }
+            foreach (['late', 'early'] as $k) {
+                $cut = min($days[$date][$k], (int) $a[$k . '_minutes']);
+                $days[$date][$k] -= $cut;
+                $byDay[$date][$k] += $cut;
+                $removed[$k] += $cut;
+            }
+            if ($days[$date]['status'] === 'late' && $days[$date]['late'] === 0) {
+                $days[$date]['status'] = 'present';
+                $removed['late_days']++;
+            }
+        }
+        $t = self::summarize($days);
+        foreach ($month as $k => $cut) {
+            $cut = min($t[$k], $cut);
+            $t[$k] = self::whole($t[$k] - $cut);
+            $removed[$k] = self::whole($removed[$k] + $cut);
+        }
+        return $t + ['removed' => $removed, 'day_removed' => $byDay];
+    }
+
+    /** 3.0 as 3, 2.5 as it is. */
+    private static function whole(int|float $n): int|float
+    {
+        return fmod((float) $n, 1.0) === 0.0 ? (int) $n : $n;
     }
 
     /**

@@ -59,8 +59,8 @@ final class LeaveService
 
     /**
      * Days each employee was absent in the year up to today: working days with no punch, no leave and no mission,
-     * as the attendance reports count them. Days before the first punch in the system are not counted: nobody
-     * punched then because the system was not in use yet. @return array<int, int> employee id => days
+     * as the attendance reports count them (without the absences HR took off). Days before the first punch in the system are not counted: nobody
+     * punched then because the system was not in use yet. @return array<int, int|float> employee id => days
      */
     public static function absences(array $employeeIds, int $year): array
     {
@@ -76,10 +76,12 @@ final class LeaveService
         }
         foreach (AttendanceEngine::computeChunked($from, $to, ['employee_ids' => array_keys($out)], 100) as $row) {
             $id = (int) $row['employee']['id'];
-            foreach ($row['days'] as $d) {
-                if ($d['status'] === 'absent' && isset($out[$id])) {
-                    $out[$id]++;
-                }
+            $months = [];
+            foreach ($row['days'] as $date => $d) {
+                $months[substr($date, 0, 7)][$date] = $d;
+            }
+            foreach (isset($out[$id]) ? $months : [] as $month => $days) { // HR's changes belong to one month each
+                $out[$id] += AttendanceEngine::totals(['days' => $days, 'adjustments' => array_filter($row['adjustments'], static fn ($a) => $a['period'] === $month)])['absent'];
             }
         }
         return $out;

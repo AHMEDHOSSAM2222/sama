@@ -349,6 +349,8 @@ a.hbar-row:hover, a.hbar-row:focus-visible { background: var(--surface-2); text-
 .cal-day.off { background: var(--surface-2); }
 .cal-day.empty { visibility: hidden; }
 .cal-day .t { font-variant-numeric: tabular-nums; color: var(--muted); }
+.cal-adjust { align-self: flex-start; margin-top: auto; padding: 4px 0; font-weight: 600; }
+.stat-value small { font-size: 13px; font-weight: 500; }
 .heat { display: inline-block; width: 18px; height: 18px; border-radius: 4px; font-size: 10px; line-height: 18px; text-align: center; font-weight: 700; }
 .heat-present { background: var(--ok-soft); color: var(--ok); }
 .heat-late { background: var(--warn-soft); color: var(--warn); }
@@ -403,6 +405,9 @@ body.print-page { background: var(--bg); padding: 24px; }
 .payslip td, .payslip th { border-bottom: 1px solid #ece6d4; color: #111; }
 .payslip .net { font-size: 20px; font-weight: 800; color: #7a5c00; text-align: end; }
 .payslip .dl dt { color: #555; }
+.payslip-adjust { margin-bottom: 14px; padding: 10px 14px; background: #f8f3e3; border-radius: 8px; }
+.payslip-adjust ul { margin: 6px 0 0; padding-inline-start: 18px; }
+small.adjusted { color: var(--ok); }
 
 @media print {
   .no-print, .sidebar, .topbar, .toolbar, .form-actions { display: none !important; }
@@ -428,6 +433,7 @@ body.print-page { background: var(--bg); padding: 24px; }
   .user-name, .lang-switch .icon { display: none; }
   .calendar { gap: 3px; }
   .cal-day { min-height: 64px; padding: 4px; font-size: 11px; }
+  .cal-day .badge { max-width: 100%; padding: 1px 3px; border-radius: 6px; font-size: 9.5px; line-height: 1.35; white-space: normal; text-align: center; }
   .dl { grid-template-columns: 110px 1fr; }
 }
 

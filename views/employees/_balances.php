@@ -18,6 +18,6 @@
   <?php endforeach; ?>
   </tbody>
   <tfoot>
-    <tr><td><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></td><td colspan="4" class="right num"><b><?= (int) ($absent ?? 0) ?></b></td></tr>
+    <tr><td><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></td><td colspan="4" class="right num"><b><?= e($absent ?? 0) ?></b></td></tr>
   </tfoot>
 </table></div>

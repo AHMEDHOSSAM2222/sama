@@ -102,7 +102,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
           <dt<?= $row['part'] ? ' class="part"' : '' ?>><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></dt>
           <dd><?= $b['entitled'] === null ? '<span class="muted">' . e(__('Unlimited')) . '</span>' : e((float) $b['remaining']) . ' / ' . e((float) $b['entitled']) ?></dd>
         <?php endif; endforeach; ?>
-          <dt><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></dt><dd><b><?= (int) $absent ?></b></dd>
+          <dt><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></dt><dd><b><?= e($absent) ?></b></dd>
         </dl>
       </div>
     </div>

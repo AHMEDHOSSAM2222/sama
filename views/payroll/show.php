@@ -81,10 +81,11 @@ $base = '/payroll/' . $run['id'];
   <tbody>
   <?php foreach ($slips as $s): ?>
     <tr>
-      <td><b><?= e(full_name($s)) ?></b><br><small class="muted"><?= e($s['code']) ?><?= $s['department'] ? ' · ' . e($s['department']) : '' ?></small></td>
+      <td><b><?= e(full_name($s)) ?></b><br><small class="muted"><?= e($s['code']) ?><?= $s['department'] ? ' · ' . e($s['department']) : '' ?></small>
+        <?php foreach ($adjusted[(int) $s['employee_id']] ?? [] as $a): ?><br><small class="adjusted" title="<?= e($a['reason']) ?>"><?= e(__('HR took off')) ?>: <?= e(App\Services\MonthAdjustment::text($a)) ?></small><?php endforeach; ?></td>
       <td class="right num"><?= e(money($s['earned_base'], false)) ?></td>
       <td class="right num"><?= e(money($s['allowances'], false)) ?></td>
-      <td class="right num nowrap" title="<?= e(__('Present')) ?> / <?= e(__('Working days')) ?> · <?= e(__('Absent')) ?>"><?= (int) $s['present_days'] ?>/<?= (int) $s['working_days'] ?><?= $s['absent_days'] ? ' <small style="color:var(--danger)">−' . (int) $s['absent_days'] . '</small>' : '' ?></td>
+      <td class="right num nowrap" title="<?= e(__('Present')) ?> / <?= e(__('Working days')) ?> · <?= e(__('Absent')) ?>"><?= (int) $s['present_days'] ?>/<?= (int) $s['working_days'] ?><?= (float) $s['absent_days'] ? ' <small style="color:var(--danger)">−' . (float) $s['absent_days'] . '</small>' : '' ?></td>
       <td class="right num"><?= e(money($s['overtime_pay'], false)) ?><?php if ((float) $s['overtime_days']): ?><br><small class="muted"><?= e(__(':n days', [':n' => fmt_overtime($s['overtime_days'])])) ?></small><?php endif; ?></td>
       <td class="right num"><?= e(money($s['bonus'], false)) ?></td>
       <td class="right num"><?= e(money($s['absence_deduction'], false)) ?></td>
@@ -95,6 +96,7 @@ $base = '/payroll/' . $run['id'];
       <td class="actions">
         <?php if ($edit): ?><button type="button" class="link-btn" data-open="adjust-dialog" data-action="<?= e(url('/payslips/' . $s['id'])) ?>" data-title="<?= e(full_name($s)) ?>"
           data-values="<?= e(json_encode(['bonus' => (float) $s['bonus'], 'other_deductions' => (float) $s['other_deductions'], 'note' => $s['note'] ?? ''])) ?>"><?= e(__('Adjust')) ?></button> &nbsp;<?php endif; ?>
+        <?php if ($seesAttendance): ?><a href="<?= e(url('/attendance/employee/' . $s['employee_id'], ['month' => $run['period']])) ?>"><?= e(__('Attendance')) ?></a> &nbsp;<?php endif; ?>
         <a href="<?= e(url('/payslips/' . $s['id'])) ?>"><?= e(__('Payslip')) ?></a>
       </td>
     </tr>

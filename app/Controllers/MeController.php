@@ -9,6 +9,7 @@ use App\Core\DB;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
+use App\Services\MonthAdjustment;
 use App\Services\RequestService;
 use App\Services\Team;
 use App\Services\Workflow;
@@ -44,7 +45,7 @@ final class MeController
             'browserPunch' => FingerprintController::enabled(),
             'selfPunch' => Settings::bool('allow_self_punch'),
             'ipAllowed' => ip_allowed(App::clientIp(), (string) Settings::get('punch_allowed_ips')),
-            'month' => AttendanceEngine::summarize($monthData[$id]['days']),
+            'month' => AttendanceEngine::totals($monthData[$id]),
             'balances' => LeaveService::balances($id, (int) date('Y')),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'team' => $this->teamToday($id),
@@ -104,8 +105,9 @@ final class MeController
             'month' => $month,
             'emp' => $row['employee'],
             'days' => $row['days'],
-            'total' => AttendanceEngine::summarize($row['days']),
+            'total' => AttendanceEngine::totals($row),
             'punches' => AttendanceController::punchesByDay($id, $from, $to),
+            'adjust' => ['can' => false, 'locked' => null] + MonthAdjustment::page($id, $month), // here they only read it
             'backUrl' => null,
             'monthUrl' => '/me/attendance',
         ]);

@@ -103,6 +103,23 @@
   );
   $$('[data-close]').forEach((btn) => btn.addEventListener('click', () => btn.closest('dialog').close()));
 
+  // HR adjusts a month or a day: show only the parts this day has, never more than it has, and what stays after it
+  $$('form[data-adjust]').forEach((form) => {
+    const left = () => $$('[data-left]', form).forEach((out) => {
+      const from = Number(out.dataset.from);
+      out.textContent = String(Math.max(0, from - (Number(form.elements[out.dataset.left].value) || 0)));
+    });
+    form.addEventListener('input', left);
+    form.addEventListener('values-applied', () => {
+      $$('[data-when]', form).forEach((box) => {
+        const input = form.elements[box.dataset.when];
+        box.classList.toggle('hidden', !Number(input.value));
+        if (input.type === 'number') input.max = input.value;
+      });
+      left();
+    });
+  });
+
   // Users and Departments pages: picking a role fills in its usual pages; an admin opens every page, so the boxes are locked
   $$('select[data-role-select]').forEach((select) => {
     const form = select.form;

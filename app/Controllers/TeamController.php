@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
+use App\Services\MonthAdjustment;
 use App\Services\Team;
 use App\Services\Workflow;
 
@@ -58,7 +59,7 @@ final class TeamController
         }
         $rows = [];
         foreach (AttendanceEngine::compute($from, $to, ['employee_ids' => $ids]) as $row) {
-            $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::summarize($row['days'])];
+            $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::totals($row)];
         }
         if (input('export')) {
             excel_download("team-$month.xlsx",
@@ -96,8 +97,9 @@ final class TeamController
             'month' => $month,
             'emp' => $row['employee'],
             'days' => $row['days'],
-            'total' => AttendanceEngine::summarize($row['days']),
+            'total' => AttendanceEngine::totals($row),
             'punches' => AttendanceController::punchesByDay($id, $from, $to),
+            'adjust' => MonthAdjustment::page($id, $month),
             'balances' => LeaveService::balances($id, (int) date('Y')),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'requests' => $this->openRequests($id),

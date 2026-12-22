@@ -14,7 +14,7 @@ final class Auth
      */
     public const PERMISSIONS = [
         'employees'       => ['Employees', 'add and edit employees, their documents, logins and fingerprints'],
-        'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches'],
+        'attendance'      => ['Attendance', 'dashboard, daily and monthly reports, punch log, manual punches, changes to a month before payroll'],
         'attendance_view' => ['See attendance', 'dashboard, daily and monthly reports and the punch log, without changing anything'],
         'requests'        => ['Leaves, permissions and missions', 'everyone\'s requests and the HR approval step'],
         'leaves_view'     => ['See leaves, permissions and missions', 'everyone\'s leaves, permissions and missions and the leave balances, without deciding or adding them'],

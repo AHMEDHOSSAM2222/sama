@@ -5,7 +5,7 @@
     <div style="text-align:end"><b><?= e(full_name($slip)) ?></b><br><?= e($slip['code']) ?><br><?= e($slip['job_title'] ?? '') ?><?= $slip['department'] ? ' · ' . e($slip['department']) : '' ?></div>
   </div>
   <dl class="dl" style="margin-bottom:18px">
-    <dt><?= e(__('Working days')) ?></dt><dd><?= (int) $slip['working_days'] ?> · <?= e(__('Present')) ?> <?= (int) $slip['present_days'] ?> · <?= e(__('Absent')) ?> <?= (int) $slip['absent_days'] ?></dd>
+    <dt><?= e(__('Working days')) ?></dt><dd><?= (int) $slip['working_days'] ?> · <?= e(__('Present')) ?> <?= (int) $slip['present_days'] ?> · <?= e(__('Absent')) ?> <?= e((float) $slip['absent_days']) ?></dd>
     <dt><?= e(__('Leave')) ?></dt><dd><?= e(__('Paid')) ?> <?= e((float) $slip['paid_leave_days']) ?> · <?= e(__('Unpaid')) ?> <?= e((float) $slip['unpaid_leave_days']) ?></dd>
     <dt><?= e(__('Late / early leave')) ?></dt><dd><?= e(fmt_minutes((int) $slip['late_minutes'])) ?> / <?= e(fmt_minutes((int) $slip['early_leave_minutes'])) ?></dd>
     <dt><?= e(__('Overtime days')) ?></dt><dd><?= e(fmt_overtime($slip['overtime_days'])) ?></dd>
@@ -34,6 +34,10 @@
       </tbody>
     </table>
   </div>
+  <?php if ($adjustments): ?>
+  <div class="payslip-adjust"><b><?= e(__('HR took off before the deductions')) ?></b>
+    <ul><?php foreach ($adjustments as $a): ?><li><?= e(App\Services\MonthAdjustment::text($a)) ?> <small>— <?= e($a['reason']) ?></small></li><?php endforeach; ?></ul></div>
+  <?php endif; ?>
   <?php if ($slip['note']): ?><p><small><?= e($slip['note']) ?></small></p><?php endif; ?>
   <?php if ($seesPay): ?><div class="net"><?= e(__('Net pay')) ?>: <?= e(money($slip['net_pay'])) ?></div><?php endif; ?>
 </div>

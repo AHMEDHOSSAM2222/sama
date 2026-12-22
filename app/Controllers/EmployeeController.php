@@ -10,6 +10,7 @@ use App\Services\AttendanceEngine;
 use App\Services\DeviceService;
 use App\Services\DocumentService;
 use App\Services\LeaveService;
+use App\Services\MonthAdjustment;
 use App\Services\LoginRole;
 use App\Services\RequestService;
 use App\Services\Team;
@@ -210,7 +211,7 @@ final class EmployeeController
             'seesPay'  => self::seesPay(),
             'month'    => $month,
             'days'     => $att['days'] ?? [],
-            'summary'  => $att ? AttendanceEngine::summarize($att['days']) : null,
+            'summary'  => $att ? AttendanceEngine::totals($att) : null,
             'shift'    => $att['employee']['shift'] ?? null,
             'balances' => LeaveService::balances($eid, (int) date('Y')),
             'absent'   => LeaveService::absences([$eid], (int) date('Y'))[$eid],
@@ -224,6 +225,7 @@ final class EmployeeController
         switch ($tab) {
             case 'attendance':
                 $data['punches'] = AttendanceController::punchesByDay($eid, $from, $to);
+                $data['adjust'] = MonthAdjustment::page($eid, $month);
                 break;
             case 'leaves':
                 $data['leaves'] = $this->leaves($eid);

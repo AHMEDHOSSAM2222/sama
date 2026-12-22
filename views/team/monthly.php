@@ -19,10 +19,10 @@
       <tr>
         <td><a href="<?= e(url('/team/' . $r['employee']['id'], ['month' => $month])) ?>"><?= e(full_name($r['employee'])) ?></a> <small class="muted"><?= e($r['employee']['code']) ?></small></td>
         <td class="right num"><?= $t['scheduled'] ?></td><td class="right num"><?= $t['present'] ?></td><td class="right num"><?= $t['late_days'] ?></td>
-        <td class="right num"><?= $t['absent'] ? '<b style="color:var(--danger)">' . $t['absent'] . '</b>' : 0 ?></td>
+        <td class="right num"><?= $t['absent'] ? '<b style="color:var(--danger)">' . $t['absent'] . '</b>' : 0 ?><?= taken_off($t['absent'], $t['removed']['absent']) ?></td>
         <td class="right num"><?= $t['paid_leave'] + $t['unpaid_leave'] ?></td><td class="right num"><?= $t['mission'] ?></td>
         <td class="right num"><?= e(fmt_minutes($t['worked'])) ?></td><td class="right num"><?= e(fmt_minutes($t['late'])) ?></td>
-        <td class="right num"><?= e(fmt_overtime($t['overtime'])) ?></td><td class="right num"><?= $t['incomplete'] ?: '—' ?></td>
+        <td class="right num"><?= e(fmt_overtime($t['overtime'])) ?><?= taken_off($t['overtime'], $t['removed']['overtime']) ?></td><td class="right num"><?= $t['incomplete'] ?: '—' ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>

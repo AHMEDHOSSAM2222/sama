@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 34;
+    public const SCHEMA_VERSION = 35;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -352,6 +352,9 @@ final class Installer
         if ($version < 34) { // from today on, also where older punches were asked for by mistake ("Re-download" said a month ago)
             DB::run("UPDATE devices SET att_since = ?, att_gap_from = NULL, att_gap_to = NULL WHERE mode = 'pull'", [today()]);
             DB::run("UPDATE devices SET last_error = NULL WHERE mode = 'pull' AND last_error LIKE '%while reading punches%'");   // tried again at once
+        }
+        if ($version < 35) { // HR can take half a day off someone's absences
+            DB::run('ALTER TABLE payslips MODIFY absent_days DECIMAL(5,1) NOT NULL DEFAULT 0');
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

@@ -14,7 +14,7 @@
           <?php else: ?><b><?= e((float) $b['remaining']) ?></b><small class="muted">/<?= e((float) $b['entitled']) ?></small><?php endif; ?>
         </td>
       <?php endforeach; ?>
-      <td class="right num"><a href="<?= e(url('/attendance/employee/' . $r['employee']['id'], ['month' => $year === (int) date('Y') ? date('Y-m') : $year . '-12'])) ?>"<?= $r['absent'] ? ' class="text-danger"' : '' ?>><b><?= (int) $r['absent'] ?></b></a></td>
+      <td class="right num"><a href="<?= e(url('/attendance/employee/' . $r['employee']['id'], ['month' => $year === (int) date('Y') ? date('Y-m') : $year . '-12'])) ?>"<?= $r['absent'] ? ' class="text-danger"' : '' ?>><b><?= e($r['absent']) ?></b></a></td>
     </tr>
   <?php endforeach; ?>
   </tbody>

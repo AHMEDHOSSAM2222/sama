@@ -1,5 +1,5 @@
 <?= render('attendance/employee', [
-    'month' => $month, 'emp' => $emp, 'days' => $days, 'total' => $total, 'punches' => $punches,
+    'month' => $month, 'emp' => $emp, 'days' => $days, 'total' => $total, 'punches' => $punches, 'adjust' => $adjust,
     'backUrl' => url('/team'), 'backLabel' => __('My team'), 'monthUrl' => '/team/' . $emp['id'],
 ]) ?>
 <div class="grid grid-2" style="margin-top:16px">

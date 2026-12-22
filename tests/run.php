@@ -39,6 +39,7 @@ use App\Services\AttendanceEngine;
 use App\Services\Cbor;
 use App\Services\Installer;
 use App\Services\LeaveService;
+use App\Services\MonthAdjustment;
 use App\Services\PayrollService;
 use App\Services\Registration;
 use App\Services\WebAuthn;
@@ -432,6 +433,104 @@ test('whole-day mission is not an absence and payroll does not deduct it', funct
     assert_eq([0, 1], [$t['absent'], $t['mission']]);
     assert_throws(fn () => RequestService::createMission($emp, '2025-03-06', '2025-03-07', null, null, 'Again', null), DomainException::class, 'overlaps');
     assert_throws(fn () => RequestService::createMission($emp, '2025-03-12', '2025-03-13', '10:00', '12:00', 'X', null), DomainException::class, 'single day');
+});
+
+test('HR adjusts a month: absent and overtime days each on their own, one day\'s lateness or absence; payroll and the employee follow', function () use ($deptId, $userFor) {
+    // February 2025 (weekend Friday and Saturday): absent Sunday 2nd to Thursday 6th, worked on 3 days off (7th, 8th, 14th),
+    // 45 minutes late on the 10th, left 30 minutes early on the 11th. Base 30,000: a day is 1,000.
+    $id = DB::insert('employees', ['code' => 'ADJ-1', 'first_name' => 'Mona', 'last_name' => 'Adjust', 'hire_date' => '2025-02-01', 'base_salary' => 30000, 'department_id' => $deptId]);
+    $user = $userFor($id);
+    $hr = ['id' => DB::insert('users', ['username' => 'adj.hr', 'password_hash' => 'x', 'role' => 'hr']), 'role' => 'hr', 'employee_id' => null];
+    foreach (date_range('2025-02-07', '2025-02-28') as $d) {
+        if (in_array((int) gmdate('w', wall_ts("$d 00:00:00")), [5, 6], true) && !in_array($d, ['2025-02-07', '2025-02-08', '2025-02-14'], true)) {
+            continue;
+        }
+        DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => $d === '2025-02-10' ? "$d 09:45:00" : "$d 08:58:00", 'source' => 'manual']);
+        DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => $d === '2025-02-11' ? "$d 16:30:00" : "$d 17:01:00", 'source' => 'manual']);
+    }
+    $totals = static fn () => AttendanceEngine::totals(AttendanceEngine::compute('2025-02-01', '2025-02-28', ['employee_id' => $id])[$id]);
+    $year = static fn () => LeaveService::absences([$id], 2025)[$id];
+    $slip = static fn (int $run) => DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+    $punches = static fn () => DB::all('SELECT * FROM attendance_logs WHERE employee_id = ? ORDER BY id', [$id]);
+    $inUse = DB::insert('attendance_logs', ['device_pin' => '99999', 'punch_time' => '2025-01-15 09:00:00', 'source' => 'manual']); // the year's absences count from the first punch
+    $before = $punches();
+    $t = $totals();
+    assert_eq([5, 3, 45, 30, 1, 0], [$t['absent'], $t['overtime'], $t['late'], $t['early'], $t['late_days'], $t['removed']['absent']]);
+    $yearBefore = $year();
+    $run = PayrollService::generate('2025-02', null);
+    $s = $slip($run);
+    assert_eq(['5.0', '5000.00', '4500.00'], [$s['absent_days'], $s['absence_deduction'], $s['overtime_pay']]);
+
+    // 2 absent days and 2 overtime days off: the draft payslip follows by itself
+    $first = MonthAdjustment::add($id, '2025-02', ['absent_days' => '2', 'overtime_days' => '2'], ' worked on days off ', $hr);
+    $t = $totals();
+    assert_eq([3, 1, 2, 2], [$t['absent'], $t['overtime'], $t['removed']['absent'], $t['removed']['overtime']]);
+    $s = $slip($run);
+    assert_eq(['3.0', '3000.00', '1.0', '1500.00'], [$s['absent_days'], $s['absence_deduction'], $s['overtime_days'], $s['overtime_pay']]);
+    assert_eq($yearBefore - 2, $year(), 'the absent days next to the leave balances agree');
+    // no fixed rate between the two: absence alone, and half days
+    $half = MonthAdjustment::add($id, '2025-02', ['absent_days' => '1.5', 'overtime_days' => ''], 'agreed with the manager', $hr);
+    assert_eq([1.5, 1], [$totals()['absent'], $totals()['overtime']]);
+    assert_eq('1500.00', $slip($run)['absence_deduction']);
+
+    // one day: part of its lateness, then the rest; early leave; an absence
+    MonthAdjustment::add($id, '2025-02', ['date' => '2025-02-10', 'late_minutes' => '15'], 'road closed', $hr);
+    assert_eq([30, 1], [$totals()['late'], $totals()['late_days']]);
+    MonthAdjustment::add($id, '2025-02', ['date' => '2025-02-10', 'late_minutes' => '30'], 'road closed', $hr);
+    MonthAdjustment::add($id, '2025-02', ['date' => '2025-02-11', 'early_minutes' => '30'], 'sick', $hr);
+    $t = $totals();
+    assert_eq([0, 0, 0, '0.00'], [$t['late'], $t['late_days'], $t['early'], $slip($run)['late_deduction']]);
+    $day = MonthAdjustment::add($id, '2025-02', ['date' => '2025-02-03', 'absent_days' => '1'], 'was in court', $hr);
+    assert_eq([0.5, 1], [$totals()['absent'], $totals()['day_removed']['2025-02-03']['absent']]);
+    assert_eq($before, $punches(), 'the punches stay as they are');
+
+    // refused: more than there is, nothing, no reason, a third of a day, another month's day, a normal day
+    $refused = static function (array $change, string $why, string $reason = 'x') use ($id, $hr): void {
+        assert_throws(static fn () => MonthAdjustment::add($id, '2025-02', $change, $reason, $hr), DomainException::class, $why);
+    };
+    $refused(['absent_days' => '1'], 'Only 0.5 absent days');
+    $refused(['overtime_days' => '2'], 'Only 1 overtime days');
+    $refused(['date' => '2025-02-10', 'late_minutes' => '5'], 'Only 0:00 of lateness');
+    $refused(['date' => '2025-02-12', 'absent_days' => '1'], 'absent days are left');
+    $refused(['date' => '2025-03-02', 'late_minutes' => '5'], 'day of this month');
+    $refused(['absent_days' => '0'], 'how much');
+    $refused(['absent_days' => '0.3'], 'whole or half');
+    $refused(['absent_days' => '-1'], 'whole or half');
+    $refused(['absent_days' => '0.5'], 'reason', '  ');
+    assert_throws(static fn () => MonthAdjustment::add($id, '2025-02', ['absent_days' => '0.5'], 'mine', ['employee_id' => $id] + $hr), DomainException::class, 'your own');
+
+    // the employee is told what was taken off and why
+    $bell = DB::all("SELECT * FROM notifications WHERE user_id = ? AND kind = 'attendance_adjusted' ORDER BY id", [$user['id']]);
+    assert_eq(6, count($bell));
+    assert_eq(['HR changed your attendance for 2025-02', 'Taken off: Absence: 2 days · Overtime: 2 days. “worked on days off”', '/me/attendance?month=2025-02'],
+        [Notifier::text($bell[0])['title'], Notifier::text($bell[0])['body'], $bell[0]['url']]);
+
+    // cancelled: it counts again, stays in the list, and the employee is told once
+    MonthAdjustment::cancel($first, $hr);
+    MonthAdjustment::cancel($first, $hr);
+    assert_eq([2.5, 3, '2500.00', '4500.00'], [$totals()['absent'], $totals()['overtime'], $slip($run)['absence_deduction'], $slip($run)['overtime_pay']]);
+    assert_eq([6, 5, 'adj.hr'], [count(MonthAdjustment::ofMonth($id, '2025-02')), count(MonthAdjustment::ofMonth($id, '2025-02', false)), MonthAdjustment::ofMonth($id, '2025-02')[5]['cancelled_by_name']]);
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'attendance_unadjusted'", [$user['id']]));
+
+    // HR adds the forgotten punches of the 3rd: the day is no absence any more, so its change takes nothing else off
+    foreach (['09:00', '17:00'] as $time) {
+        DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "2025-02-03 $time:00", 'source' => 'manual']);
+    }
+    assert_eq([2.5, 1.5], [$totals()['absent'], $totals()['removed']['absent']]);
+    PayrollService::calculate($run, '2025-02');
+    assert_eq('2500.00', $slip($run)['absence_deduction'], 'everyone worked out again gives the same');
+
+    // locked once the payroll left HR
+    foreach (['submitted' => 'waiting for Finance', 'finalized' => 'closed'] as $status => $why) {
+        DB::update('payroll_runs', ['status' => $status], 'id = ?', [$run]);
+        $refused(['absent_days' => '1'], $why);
+        assert_throws(static fn () => MonthAdjustment::cancel($half, $hr), DomainException::class, $why);
+    }
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    DB::run('DELETE FROM attendance_logs WHERE id = ?', [$inUse]);
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM attendance_adjustments WHERE id = ?', [$day]));
+    DB::run('DELETE FROM users WHERE id = ?', [$hr['id']]);
 });
 
 // ================================================================= holidays per department & leave waiting period
@@ -3229,6 +3328,55 @@ test('web: HR places an employee in a bank branch; a branch of another bank is r
 
     [$code] = http('POST', "$base/companies/$bank/delete", http_build_query(['_csrf' => $csrf]), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq($bank, (int) DB::val('SELECT id FROM companies WHERE id = ?', [$bank]), 'A company with active employees is not deleted');
+});
+
+test('web: HR adjusts a month from the employee\'s attendance page; the employee reads it; others cannot change it', function () use ($base, $member) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $emp = web_login($base, 'member.web', 'member123');
+    DB::insert('users', ['username' => 'see.att', 'password_hash' => password_hash('seeatt123', PASSWORD_DEFAULT), 'role' => 'ceo', 'permissions' => 'attendance_view,payroll_view']);
+    $viewer = web_login($base, 'see.att', 'seeatt123');
+    $get = static fn (string $cookie, string $path) => http('GET', $base . $path, '', 'text/plain', [$cookie]);
+    $post = static function (string $cookie, string $path, array $data = []) use ($get, $base): int {
+        preg_match('/name="_csrf" value="([^"]+)"/', $get($cookie, '/account')[1] . $get($cookie, '/me')[1] . $get($cookie, '/attendance')[1], $m);
+        return http('POST', $base . $path, http_build_query(['_csrf' => $m[1] ?? ''] + $data), 'application/x-www-form-urlencoded', [$cookie])[0];
+    };
+    $month = '2025-06'; // the member never punched then: absent on every working day
+    $path = "/attendance/employee/$member?month=$month";
+    foreach ([$path, "/employees/$member?tab=attendance&month=$month"] as $p) {
+        [$code, $page] = $get($hr, $p);
+        assert_true($code === 200 && str_contains($page, 'data-open="adjust-month"') && str_contains($page, 'data-open="adjust-day"'), "HR can adjust from $p");
+    }
+    $change = ['month' => $month, 'absent_days' => '2', 'reason' => 'Came in on two Fridays <b>'];
+    assert_eq(403, $post($emp, "/attendance/employee/$member/adjust", $change));
+    assert_eq(403, $post($viewer, "/attendance/employee/$member/adjust", $change));
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM attendance_adjustments WHERE employee_id = ?', [$member]));
+    assert_eq(302, $post($hr, "/attendance/employee/$member/adjust", $change));
+    $id = (int) DB::val('SELECT id FROM attendance_adjustments WHERE employee_id = ?', [$member]);
+    foreach ([[$hr, $path], [$emp, "/me/attendance?month=$month"], [$viewer, $path]] as $i => [$cookie, $p]) {
+        [$code, $page] = $get($cookie, $p);
+        assert_true($code === 200 && str_contains($page, 'Absence: 2 days') && str_contains($page, 'Came in on two Fridays &lt;b&gt;'), "$p shows the change and its reason");
+        assert_eq($i === 0, str_contains($page, 'adjust-month') || str_contains($page, "/adjustments/$id/cancel"), "only HR can change it ($p)");
+    }
+    assert_true(str_contains($get($hr, "/attendance/monthly?month=$month")[1], ' − 2)'), 'the monthly report says what was taken off');
+
+    // on the payroll and on the payslip the employee gets
+    $run = PayrollService::generate($month, null);
+    $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $member]);
+    assert_true(str_contains($get($viewer, "/payroll/$run")[1], 'HR took off: Absence: 2 days'));
+    DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$run]);
+    [$code, $page] = $get($emp, "/payslips/$slip");
+    assert_true($code === 200 && str_contains($page, 'Absence: 2 days') && str_contains($page, 'Came in on two Fridays'));
+    $page = $get($hr, $path)[1];
+    assert_true(str_contains($page, 'closed, so its attendance cannot be adjusted') && !str_contains($page, 'data-open="adjust'), 'a closed month has no buttons');
+    $post($hr, "/attendance/adjustments/$id/cancel");
+    assert_eq(null, DB::val('SELECT cancelled_at FROM attendance_adjustments WHERE id = ?', [$id]));
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    assert_eq(403, $post($viewer, "/attendance/adjustments/$id/cancel"));
+    assert_eq(302, $post($hr, "/attendance/adjustments/$id/cancel"));
+    [, $page] = $get($emp, "/me/attendance?month=$month");
+    assert_true(str_contains($page, '<s>Absence: 2 days</s>') && str_contains($page, 'Cancelled by'), 'a cancelled change stays readable');
+    DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$member]);
+    DB::run("DELETE FROM users WHERE username = 'see.att'");
 });
 
 test('web: HR sends payroll to Finance; Finance returns it with a note, then approves; payslips appear only after', function () use ($base, $member) {

@@ -320,7 +320,7 @@ CREATE TABLE IF NOT EXISTS payslips (
   allowances             DECIMAL(12,2) NOT NULL DEFAULT 0,
   working_days           SMALLINT NOT NULL DEFAULT 0,
   present_days           SMALLINT NOT NULL DEFAULT 0,
-  absent_days            SMALLINT NOT NULL DEFAULT 0,
+  absent_days            DECIMAL(5,1) NOT NULL DEFAULT 0,
   paid_leave_days        DECIMAL(5,1) NOT NULL DEFAULT 0,
   unpaid_leave_days      DECIMAL(5,1) NOT NULL DEFAULT 0,
   late_minutes           INT NOT NULL DEFAULT 0,
@@ -554,4 +554,27 @@ CREATE TABLE IF NOT EXISTS complaint_messages (
   KEY ix_cm_complaint (complaint_id, id),
   CONSTRAINT fk_cm_complaint FOREIGN KEY (complaint_id) REFERENCES complaints(id) ON DELETE CASCADE,
   CONSTRAINT fk_cm_user      FOREIGN KEY (user_id)      REFERENCES users(id)      ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- What HR takes off an employee's month before payroll: absent or overtime days of the month (work_date empty),
+-- or the absence, lateness or early leave of one day. The punches stay as they are. A cancelled one is kept for the record.
+CREATE TABLE IF NOT EXISTS attendance_adjustments (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  employee_id   INT UNSIGNED NOT NULL,
+  period        CHAR(7) NOT NULL,                     -- YYYY-MM
+  work_date     DATE NULL,
+  absent_days   DECIMAL(4,1) NOT NULL DEFAULT 0,
+  overtime_days DECIMAL(4,1) NOT NULL DEFAULT 0,
+  late_minutes  INT UNSIGNED NOT NULL DEFAULT 0,
+  early_minutes INT UNSIGNED NOT NULL DEFAULT 0,
+  reason        VARCHAR(255) NOT NULL,
+  created_by    INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL,
+  cancelled_by  INT UNSIGNED NULL,
+  cancelled_at  DATETIME NULL,
+  KEY ix_adjust_employee (employee_id, period),
+  KEY ix_adjust_period (period),
+  CONSTRAINT fk_adjust_employee  FOREIGN KEY (employee_id)  REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_adjust_created   FOREIGN KEY (created_by)   REFERENCES users(id)     ON DELETE SET NULL,
+  CONSTRAINT fk_adjust_cancelled FOREIGN KEY (cancelled_by) REFERENCES users(id)     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

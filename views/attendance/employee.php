@@ -1,5 +1,6 @@
 <?php
 $extraQuery = $extraQuery ?? [];
+$off = $total['removed'];
 [$y, $m] = array_map('intval', explode('-', $month));
 $prev = gmdate('Y-m', gmmktime(0, 0, 0, $m - 1, 1, $y));
 $next = gmdate('Y-m', gmmktime(0, 0, 0, $m + 1, 1, $y));
@@ -11,32 +12,44 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <form method="get" action="<?= e(url($monthUrl)) ?>"><?php foreach ($extraQuery as $k => $v): ?><input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>"><?php endforeach; ?><input type="month" name="month" value="<?= e($month) ?>" data-autosubmit></form>
   <a class="btn btn-sm" href="<?= e(url($monthUrl, $extraQuery + ['month' => $next])) ?>">›</a>
   <span class="muted"><?= e(__('Shift')) ?>: <?= e($emp['shift']['name']) ?> (<?= e($emp['shift']['label']) ?>)</span>
+  <?php if ($adjust['can'] && ($total['absent'] || $total['overtime'])): ?><span class="spacer"></span><button type="button" class="btn btn-primary" data-open="adjust-month"><?= icon('edit') ?> <?= e(__('Adjust the month')) ?></button><?php endif; ?>
 </div>
+<?php if ($adjust['locked']): ?><p class="hint" style="margin-top:-6px"><?= e($adjust['locked']) ?></p><?php endif; ?>
 
 <div class="stats">
   <div class="stat"><div class="stat-label"><?= e(__('Working days')) ?></div><div class="stat-value"><?= $total['scheduled'] ?></div></div>
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--ok)"></span><?= e(__('Present')) ?></div><div class="stat-value"><?= $total['present'] ?></div></div>
-  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--warn)"></span><?= e(__('Late days')) ?></div><div class="stat-value"><?= $total['late_days'] ?></div></div>
-  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Absent')) ?></div><div class="stat-value"><?= $total['absent'] ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--warn)"></span><?= e(__('Late days')) ?></div><div class="stat-value"><?= $total['late_days'] ?><?= taken_off($total['late_days'], $off['late_days']) ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Absent')) ?></div><div class="stat-value"><?= e($total['absent']) ?><?= taken_off($total['absent'], $off['absent']) ?></div></div>
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--info)"></span><?= e(__('Leave')) ?></div><div class="stat-value"><?= $total['paid_leave'] + $total['unpaid_leave'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $total['mission'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['worked'])) ?></div></div>
-  <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($total['overtime'])) ?></div></div>
+  <div class="stat"><div class="stat-label"><?= e(__('Overtime days')) ?></div><div class="stat-value"><?= e(fmt_overtime($total['overtime'])) ?><?= taken_off($total['overtime'], $off['overtime']) ?></div></div>
 </div>
+
+<?= render('attendance/_adjustments', ['adjust' => $adjust, 'emp' => $emp, 'month' => $month, 'total' => $total]) ?>
 
 <div class="card card-body" style="margin-bottom:16px">
   <div class="calendar">
     <?php for ($i = 0; $i < 7; $i++): ?><div class="cal-head"><?= e(day_name($i)) ?></div><?php endfor; ?>
     <?php for ($i = 0; $i < $firstDow; $i++): ?><div class="cal-day empty"></div><?php endfor; ?>
-    <?php foreach ($days as $date => $d): ?>
+    <?php foreach ($days as $date => $d):
+        $cut = $total['day_removed'][$date] ?? ['absent' => 0, 'late' => 0, 'early' => 0];
+        $left = ['absent_days' => (int) ($d['status'] === 'absent' && !$cut['absent']), 'late_minutes' => $d['late'] - $cut['late'], 'early_minutes' => $d['early'] - $cut['early']];
+    ?>
       <div class="cal-day<?= $date === today() ? ' today' : '' ?><?= $d['offday'] ? ' off' : '' ?>">
         <div class="row" style="justify-content:space-between"><span class="d"><?= (int) substr($date, 8) ?></span><?= in_array($d['status'], ['upcoming', 'not_hired'], true) ? '' : status_badge($d['status']) ?></div>
         <?php if ($d['in']): ?><span class="t"><?= e(fmt_time($d['in'])) ?> → <?= e($d['out'] ? fmt_time($d['out']) : ($d['open'] ? '…' : '?')) ?></span><?php endif; ?>
         <?php if ($d['late']): ?><small style="color:var(--warn)"><?= e(__('Late')) ?> <?= e(fmt_minutes($d['late'])) ?></small><?php endif; ?>
+        <?php if ($cut['absent']): ?><small style="color:var(--ok)"><?= e(__('HR took the absence off')) ?></small><?php endif; ?>
+        <?php if ($cut['late'] + $cut['early']): ?><small style="color:var(--ok)"><?= e(__('HR took off :time', [':time' => fmt_minutes($cut['late'] + $cut['early'])])) ?></small><?php endif; ?>
         <?php if ($d['overtime']): ?><small style="color:var(--ok)"><?= e(__('Overtime day')) ?></small><?php endif; ?>
         <?php if ($d['holiday']): ?><small class="muted"><?= e($d['holiday']) ?></small><?php elseif ($d['leave'] && !$d['punches']): ?><small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
         <?php if ($d['mission']): ?><small style="color:var(--info)"><?= icon('globe') ?> <?= e($d['mission']) ?></small><?php endif; ?>
         <?php if ($d['permission']): ?><small class="muted"><?= e(__('Permission')) ?> <?= e(fmt_minutes($d['permission'])) ?></small><?php endif; ?>
+        <?php if ($adjust['can'] && ($left['late_minutes'] || $left['early_minutes'] || ($left['absent_days'] && $total['absent'] >= 1))): ?>
+        <button type="button" class="link-btn cal-adjust" data-open="adjust-day" data-title="<?= e(__('Adjust :date', [':date' => fmt_date($date)])) ?>" data-values="<?= e(json_encode(['date' => $date] + $left)) ?>"><?= e(__('Adjust')) ?></button>
+        <?php endif; ?>
       </div>
     <?php endforeach; ?>
   </div>
