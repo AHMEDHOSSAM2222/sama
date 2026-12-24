@@ -25,7 +25,7 @@
         <tbody>
         <?php if (!$punches): ?><tr><td class="muted"><?= e(__('No punches yet')) ?></td></tr><?php endif; ?>
         <?php foreach ($punches as $p): ?>
-          <tr><td class="num nowrap"><?= e($p['punch_time']) ?></td>
+          <tr><td class="num nowrap"><?= e(fmt_stamp($p['punch_time'], true)) ?></td>
             <td><span class="mono"><?= e($p['device_pin']) ?></span> · <?= $p['employee_id'] ? e(full_name($p)) . ' <small class="muted">' . e($p['code']) . '</small>' : '<a class="badge badge-late" href="' . e(url('/devices/link', ['q' => $p['device_pin']])) . '" title="' . e(__('Link terminal numbers')) . '">' . e(__('Unknown PIN')) . ' ' . e($p['device_pin']) . '</a>' ?></td>
             <td><?= e(__(ucfirst((string) $p['verify_mode']))) ?></td></tr>
         <?php endforeach; ?>
@@ -43,7 +43,7 @@
           <tr><td class="num"><?= (int) $c['id'] ?></td>
             <td class="mono" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="<?= e(mb_substr($c['command'], 0, 300)) ?>"><?= e(mb_substr(str_replace("\t", ' ', $c['command']), 0, 90)) ?></td>
             <td><?= status_badge($c['status']) ?><?= $c['return_code'] !== null && $c['return_code'] !== '' ? ' <small class="muted">(' . e(match ($c['return_code']) { '-1002' => __('not possible by IP'), '-1003' => __('someone else has this number on the terminal'), default => $c['return_code'] }) . ')</small>' : '' ?></td>
-            <td><small><?= e($c['created_at']) ?></small></td></tr>
+            <td><small><?= e(fmt_stamp($c['created_at'], true)) ?></small></td></tr>
         <?php endforeach; ?>
         </tbody>
       </table></div>
@@ -65,21 +65,21 @@
           </select></div>
         <?= render('devices/connection', ['device' => $device]) ?>
         <?php if ($pull && $device['last_error'] && App\Services\DeviceLive::active($device)): ?>
-          <div class="alert alert-warn" style="margin:0" title="<?= e($device['last_error']) ?>"><?= e(__('Punches arrive as they happen. Only the ones stored in the terminal\'s memory could not be read (:time); that is tried again by itself.', [':time' => $device['last_pull_at']])) ?></div>
+          <div class="alert alert-warn" style="margin:0" title="<?= e($device['last_error']) ?>"><?= e(__('Punches arrive as they happen. Only the ones stored in the terminal\'s memory could not be read (:time); that is tried again by itself.', [':time' => fmt_stamp($device['last_pull_at'])])) ?></div>
         <?php elseif ($pull && $device['last_error']): ?>
-          <div class="alert alert-error" style="margin:0" title="<?= e($device['last_error']) ?>"><?= e(__('Last try :time failed: :e', [':time' => $device['last_pull_at'], ':e' => App\Services\DevicePull::explain($device['last_error'], $device)])) ?></div>
+          <div class="alert alert-error" style="margin:0" title="<?= e($device['last_error']) ?>"><?= e(__('Last try :time failed: :e', [':time' => fmt_stamp($device['last_pull_at']), ':e' => App\Services\DevicePull::explain($device['last_error'], $device)])) ?></div>
         <?php endif; ?>
         <dl class="dl">
           <dt><?= e(__('Serial number')) ?></dt><dd class="mono"><?= e($device['serial_number']) ?></dd>
           <dt><?= e(__('Firmware')) ?></dt><dd><?= e($device['firmware'] ?? '—') ?></dd>
           <dt><?= e(__($pull ? 'Protocol' : 'Push version')) ?></dt><dd><?= e($device['push_version'] ?? '—') ?></dd>
           <?php if (!$pull): ?><dt><?= e(__('IP address')) ?></dt><dd class="mono"><?= e($device['last_ip'] ?? '—') ?></dd><?php endif; ?>
-          <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e($device['last_seen_at'] ?? '—') ?></dd>
+          <dt><?= e(__($pull ? 'Last successful download' : 'Last seen')) ?></dt><dd><?= e(fmt_stamp($device['last_seen_at'])) ?></dd>
           <?php if ($pull): ?>
             <dt><?= e(__('Background task')) ?></dt>
             <dd><?= e(App\Services\DevicePull::workerActive() ? __('On: every punch arrives as it happens') : __('Off: punches arrive as they happen only while this page or Attendance is open. On Windows it starts by itself within a minute; if it stays off, right-click scripts\\windows-attendance.bat → Run as administrator, once.')) ?></dd>
           <?php endif; ?>
-          <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e($device['last_contact_at'] ?? '—') ?></dd><?php endif; ?>
+          <?php if ($pull): ?><dt><?= e(__('Last time it answered')) ?></dt><dd><?= e(fmt_stamp($device['last_contact_at'])) ?></dd><?php endif; ?>
           <?php if ($pull && $device['att_since'] === null && $device['log_count'] !== null && ($got = App\Services\DevicePull::downloaded($device)) < (int) $device['log_count']): ?>
           <dt><?= e(__('Punches downloaded')) ?></dt><dd data-download-progress><b><?= e(number_format($got)) ?></b> / <?= e(number_format((int) $device['log_count'])) ?>
             <br><small class="muted"><?= e(__($device['att_gap_to'] !== null ? 'The latest punches are here. The older ones follow by themselves, a part in every download.' : 'The next download carries on from there, by itself.')) ?></small></dd>

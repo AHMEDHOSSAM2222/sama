@@ -7,7 +7,7 @@
     <?php else: ?>
       <ul class="timeline card-body">
       <?php foreach ($passkeys as $p): ?>
-        <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e($p['label']) ?></b><br><small class="muted"><?= e(__('Added')) ?> <?= e(fmt_date($p['created_at'])) ?><?= $p['last_used_at'] ? ' · ' . e(__('last used')) . ' ' . e(substr($p['last_used_at'], 0, 16)) : '' ?></small></div>
+        <li><?= icon('fingerprint') ?><div style="flex:1"><b><?= e($p['label']) ?></b><br><small class="muted"><?= e(__('Added')) ?> <?= e(fmt_date($p['created_at'])) ?><?= $p['last_used_at'] ? ' · ' . e(__('last used')) . ' ' . e(fmt_stamp($p['last_used_at'])) : '' ?></small></div>
           <form method="post" action="<?= e(url('/fingerprints/' . $p['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this fingerprint device?')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></li>
       <?php endforeach; ?>
       </ul>

@@ -8,7 +8,7 @@
       <a class="list-item<?= $c['employee_unread'] ? ' unread' : '' ?>" href="<?= e(url('/me/complaints/' . $c['id'])) ?>">
         <span class="list-icon"><?= icon('chat') ?></span>
         <span class="list-main"><b><?= e($c['subject']) ?></b><br>
-          <small class="muted"><?= e(__(Complaint::KINDS[$c['kind']])) ?> · <bdi><?= e(fmt_date(substr($c['last_message_at'], 0, 10))) ?> <?= e(substr($c['last_message_at'], 11, 5)) ?></bdi></small></span>
+          <small class="muted"><?= e(__(Complaint::KINDS[$c['kind']])) ?> · <bdi><?= e(fmt_moment($c['last_message_at'])) ?></bdi></small></span>
         <?php if ($c['employee_unread']): ?><span class="badge badge-pending"><?= e(__('New')) ?></span><?php endif; ?>
         <?= status_badge($c['status']) ?>
       </a>

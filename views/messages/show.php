@@ -5,7 +5,7 @@
   <div class="card">
     <div class="card-header"><h2><?= e($message['subject']) ?></h2></div>
     <div class="card-body">
-      <p class="muted" style="margin-top:0"><?= e(__('To')) ?>: <bdi><?= e($message['audience']) ?></bdi> · <bdi><?= e(fmt_date(substr($message['created_at'], 0, 10))) ?> <?= e(substr($message['created_at'], 11, 5)) ?></bdi> · <bdi><?= e(trim((string) $message['sender']) ?: (string) $message['username']) ?></bdi></p>
+      <p class="muted" style="margin-top:0"><?= e(__('To')) ?>: <bdi><?= e($message['audience']) ?></bdi> · <bdi><?= e(fmt_moment($message['created_at'])) ?></bdi> · <bdi><?= e(trim((string) $message['sender']) ?: (string) $message['username']) ?></bdi></p>
       <div class="message-body"><?= nl2br(e($message['body'])) ?></div>
       <?php if ($message['attachment_name']): ?>
         <p><a class="btn btn-sm" href="<?= e(url('/messages/' . $message['id'] . '/attachment')) ?>"><?= icon('clip') ?> <?= e($message['attachment_name']) ?></a></p>

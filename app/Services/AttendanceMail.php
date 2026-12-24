@@ -164,7 +164,7 @@ final class AttendanceMail
                 $who = full_name($e) . ' (' . $e['code'] . ')';
                 $where = (string) ($e['team'] ?: $e['department'] ?: '—');
                 return match ($type) {
-                    'late' => [$who, $where, $d['start'], (string) $d['in'], fmt_minutes($d['late'])],
+                    'late' => [$who, $where, time12($d['start']), time12($d['in']), fmt_minutes($d['late'])],
                     'absent' => [$who, $where],
                     default => [$who, $d['present'] . ' / ' . $d['scheduled'], $d['late_days'] . ' (' . (fmt_minutes((int) $d['late']) ?: '0:00') . ')',
                         $d['absent'], $d['paid_leave'] . ' / ' . $d['unpaid_leave'], overtime_text($d)],
@@ -199,7 +199,7 @@ final class AttendanceMail
             $text = Notifier::text(['kind' => $kind, 'data' => json_encode($data), 'request_type' => null]);
             $rows = [__('Employee') => full_name($emp) . ' (' . $emp['code'] . ')'];
             if ($kind === 'attendance_late') {
-                $rows += [__('Date') => fmt_date($data['date']), __('Shift starts') => $data['start'], __('Check in') => (string) $data['in'], __('Late') => fmt_minutes($data['late'])];
+                $rows += [__('Date') => fmt_date($data['date']), __('Shift starts') => time12($data['start']), __('Check in') => time12($data['in']), __('Late') => fmt_minutes($data['late'])];
             } elseif ($kind === 'attendance_absent') {
                 $rows += [__('Date') => fmt_date($data['date'])];
             } else {

@@ -25,7 +25,7 @@ $hint = static function (string $type, array $t): string {
       <?= csrf_field() ?>
       <div class="held-head">
         <div><b><?= e($t ? __($t[0]) : $g['type']) ?></b> · <?= e(fmt_date($g['day'])) ?> · <span class="muted"><?= e(__(':n email(s)', [':n' => count($g['emails'])])) ?></span><br>
-          <small class="muted"><?= e($time !== '' && $t && !$t[3] ? __('Once you send them they go out at :time.', [':time' => $time]) : __('Once you send them they go out right away.')) ?></small></div>
+          <small class="muted"><?= e($time !== '' && $t && !$t[3] ? __('Once you send them they go out at :time.', [':time' => time12($time)]) : __('Once you send them they go out right away.')) ?></small></div>
         <div class="row">
           <button class="btn btn-primary btn-sm" name="action" value="send"><?= e(__('Send the ticked')) ?></button>
           <button class="btn btn-sm" name="action" value="discard" data-confirm-click="<?= e(__('The ticked emails will not be sent. Continue?')) ?>"><?= e(__('Don\'t send the ticked')) ?></button>
@@ -94,7 +94,7 @@ $hint = static function (string $type, array $t): string {
     <thead><tr><th><?= e(__('Email type')) ?></th><th><?= e(__('Goes out')) ?></th><th class="right"><?= e(__('Emails')) ?></th></tr></thead>
     <tbody>
     <?php foreach ($scheduled as $q): $t = EmailTypes::TYPES[$q['kind']] ?? null; ?>
-      <tr><td><?= e($t ? __($t[0]) : (string) $q['kind']) ?></td><td class="nowrap"><?= e(fmt_date(substr($q['send_after'], 0, 10)) . ' ' . substr($q['send_after'], 11, 5)) ?></td><td class="right num"><?= (int) $q['n'] ?></td></tr>
+      <tr><td><?= e($t ? __($t[0]) : (string) $q['kind']) ?></td><td class="nowrap"><?= e(fmt_moment($q['send_after'])) ?></td><td class="right num"><?= (int) $q['n'] ?></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table></div>

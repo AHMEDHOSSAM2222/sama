@@ -304,12 +304,12 @@ final class Notifier
                 ? ['title' => __('Your team is off on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
                     'body' => (string) ($d['note'] ?? '') ?: __(':team does not work that day.', [':team' => $d['team'] ?? ''])]
                 : ['title' => __('Your team works on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
-                    'body' => __(':team works :hours that day.', [':team' => $d['team'] ?? '', ':hours' => $d['hours'] ?? ''])
+                    'body' => __(':team works :hours that day.', [':team' => $d['team'] ?? '', ':hours' => times12($d['hours'] ?? '')])
                         . (!empty($d['note']) ? ' ' . $d['note'] : '')],
             'payslip_ready' => ['title' => __('Your payslip for :p is ready', [':p' => $d['period'] ?? '']),
                 'body' => __('Open My payslips to see it.')],
             'attendance_late' => ['title' => __('You were late on :date', [':date' => fmt_date($d['date'] ?? '')]),
-                'body' => __(':m late; your shift starts at :t.', [':m' => fmt_minutes((int) ($d['late'] ?? 0)), ':t' => $d['start'] ?? ''])],
+                'body' => __(':m late; your shift starts at :t.', [':m' => fmt_minutes((int) ($d['late'] ?? 0)), ':t' => time12($d['start'] ?? '')])],
             'attendance_absent' => ['title' => __('You were absent on :date', [':date' => fmt_date($d['date'] ?? '')]),
                 'body' => __('No punch was recorded and no leave or mission covers the day. If this is a mistake, tell HR.')],
             'attendance_adjusted' => ['title' => __('HR changed your attendance for :month', [':month' => $d['period'] ?? '']),
@@ -362,7 +362,7 @@ final class Notifier
     private static function summary(string $type, array $d): string
     {
         $dates = isset($d['start']) ? fmt_date($d['start']) . (!empty($d['end']) && $d['end'] !== $d['start'] ? ' → ' . fmt_date($d['end']) : '') : '';
-        $times = !empty($d['from']) ? $d['from'] . '–' . $d['to'] : '';
+        $times = !empty($d['from']) ? time_range($d['from'], $d['to']) : '';
         return implode(' · ', array_filter(match ($type) {
             'leave' => [$d['detail'] ?? '', $dates, isset($d['days']) ? days_label($d['days']) : ''],
             'permission' => [permission_kind((string) ($d['detail'] ?? '')), $dates, $times],
@@ -447,12 +447,12 @@ final class Notifier
         } elseif ($type === 'permission') {
             $rows[__('Type')] = permission_kind($r['kind']);
             $rows[__('Date')] = fmt_date($r['permission_date']);
-            $rows[__('Time')] = substr($r['from_time'], 0, 5) . ' → ' . substr($r['to_time'], 0, 5) . ' (' . fmt_minutes((int) $r['minutes']) . ')';
+            $rows[__('Time')] = time_range($r['from_time'], $r['to_time']) . ' (' . fmt_minutes((int) $r['minutes']) . ')';
             $rows[__('Reason')] = $r['reason'];
         } else {
             $rows[__('Destination')] = $r['destination'];
             $rows[__('Dates')] = fmt_date($r['start_date']) . ($r['end_date'] !== $r['start_date'] ? ' → ' . fmt_date($r['end_date']) : '');
-            $rows[__('Time')] = $r['from_time'] ? substr($r['from_time'], 0, 5) . ' → ' . substr($r['to_time'], 0, 5) : __('Whole day');
+            $rows[__('Time')] = $r['from_time'] ? time_range($r['from_time'], $r['to_time']) : __('Whole day');
             $rows[__('Purpose')] = $r['purpose'];
         }
         return array_filter($rows, static fn ($v) => $v !== null && $v !== '');

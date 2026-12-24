@@ -224,7 +224,7 @@ final class ScheduleController
                 continue;
             }
             $out['working']++;
-            $hours = substr($d['shift_start'], 11, 5) . '–' . substr($d['shift_end'], 11, 5);
+            $hours = fmt_time($d['shift_start']) . ' – ' . fmt_time($d['shift_end']);
             $out['hours'][$hours] = ($out['hours'][$hours] ?? 0) + 1;
             $out['start'] = min($out['start'] ?? $d['shift_start'], $d['shift_start']);
             $out['end'] = max($out['end'] ?? $d['shift_end'], $d['shift_end']);

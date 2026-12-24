@@ -8,7 +8,7 @@
       <?php foreach ($rows as $r): ?>
         <tr>
           <td class="nowrap"><?= e(fmt_date($r['permission_date'])) ?></td>
-          <td class="num nowrap"><?= e(substr($r['from_time'], 0, 5)) ?> → <?= e(substr($r['to_time'], 0, 5)) ?><br><small class="muted"><?= e(fmt_minutes((int) $r['minutes'])) ?></small></td>
+          <td class="num nowrap"><?= e(time_range($r['from_time'], $r['to_time'])) ?><br><small class="muted"><?= e(fmt_minutes((int) $r['minutes'])) ?></small></td>
           <td><?= e(permission_kind($r['kind'])) ?><?= $r['reason'] ? '<br><small class="muted">' . e($r['reason']) . '</small>' : '' ?></td>
           <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
           <td class="actions"><?php if ($r['status'] === 'pending'): ?><form method="post" action="<?= e(url('/me/permissions/' . $r['id'] . '/cancel')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Cancel')) ?></button></form><?php endif; ?></td>

@@ -234,7 +234,7 @@ test('team hours replace the members\' shifts: Friday is a working day, with its
     $emp = AttendanceEngine::employees(['employee_id' => $fA])[$fA];
     assert_eq([6], $emp['shift']['weekend'], 'only Saturday is off, whatever the night shift says');
     assert_eq([460, 5, 'Crew F'], [$emp['shift']['minutes'], $emp['shift']['grace'], $emp['shift']['team']], 'average day for the minute rate');
-    assert_eq('Sun–Thu 09:00–17:00 · Fri 10:00–16:00', App\Core\Lang::using('en', fn () => $emp['shift']['label']));
+    assert_eq('Sun–Thu 9:00 AM – 5:00 PM · Fri 10:00 AM – 4:00 PM', App\Core\Lang::using('en', fn () => $emp['shift']['label']));
     $d = AttendanceEngine::compute('2025-03-06', '2025-03-12')[$fA]['days'];
     assert_eq(['present', 0], [$d['2025-03-06']['status'], $d['2025-03-06']['late']], 'inside the 5-minute grace');
     assert_eq(['late', 20, 0, '2025-03-07 10:00:00'], [$d['2025-03-07']['status'], $d['2025-03-07']['late'], $d['2025-03-07']['early'], $d['2025-03-07']['shift_start']]);
@@ -621,6 +621,26 @@ test('permissions stop at 2 hours a month and missions have no limit, until Sett
     Settings::set('permission_max_hours_month', (string) $old[0]);
     Settings::set('mission_max_hours_month', (string) $old[1]);
     DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
+// ================================================================= the 12-hour clock
+test('times are shown on the 12-hour clock; what is stored, typed and exported stays readable', function () {
+    App\Core\Lang::using('en', function (): void {
+        assert_eq(['12:00 AM', '12:05 AM', '9:00 AM', '12:00 PM', '1:30 PM', '11:59 PM'], array_map('time12', ['00:00', '00:05', '09:00:00', '12:00', '13:30:59', '23:59']));
+        assert_eq(['1:30:59 PM', '9:00 AM – 5:00 PM', '10:00 PM – 6:00 AM', ''], [time12('13:30:59', true), time_range('09:00:00', '17:00:00'), time_range('22:00', '06:00'), time12(null)]);
+        assert_eq(['5:05 PM', '—', '2026-12-22 5:05 PM', '22 Dec 2026 5:05 PM'], [fmt_time('2026-12-22 17:05:09'), fmt_time(null), fmt_stamp('2026-12-22 17:05:09'), fmt_moment('2026-12-22 17:05:09')]);
+        // hours kept with notifications before and after this change
+        assert_eq(['11:00 AM – 3:00 PM', 'whole day'], [times12('11:00–15:00'), times12('whole day')]);
+        assert_eq('Late arrival · 22 Dec 2026 · 9:00 AM – 1:30 PM', App\Services\Notifier::text(['kind' => 'request_waiting', 'request_type' => 'permission', 'request_id' => 1,
+            'data' => json_encode(['detail' => 'late_arrival', 'start' => '2026-12-22', 'from' => '09:00', 'to' => '13:30'])])['body']);
+    });
+    App\Core\Lang::using('ar', function (): void {
+        assert_eq(["\u{200F}9:00 ص – \u{200F}5:00 م", '7:30'], [time_range('09:00', '17:00'), fmt_minutes(450)], 'a length of time is not a time of day');
+        assert_eq('17:05:00', Importer::parseTime(time12('17:05')), 'copied from a page');
+        // Excel gets AM / PM in every language, and the import reads it back
+        assert_eq(['9:05 AM', '9:05 AM', '', '2026-12-22 5:05:09 PM'], [excel_time('09:05:00'), excel_time('2026-12-22 09:05:30'), excel_time(null), excel_time('2026-12-22 17:05:09', true)]);
+        assert_eq(['17:05:00', '2026-12-22 17:05:09'], [Importer::parseTime(excel_time('17:05')), Importer::parseDateTime(excel_time('2026-12-22 17:05:09', true))]);
+    });
 });
 
 // ================================================================= holidays per department & leave waiting period
@@ -1360,7 +1380,7 @@ test('attendance emails at their own time: the employee, one list for each team 
     assert_eq(1, count($lead), 'one list for the team');
     assert_true(str_contains($lead[0]['subject'], 'Late on') && str_contains($lead[0]['body_text'], 'LST-A') && str_contains($lead[0]['body_text'], 'LST-B'));
     assert_true(!str_contains($lead[0]['body_text'], 'LST-OUT'), 'not someone else\'s team');
-    assert_true(str_contains($lead[0]['body_text'], '0:40') && str_contains($lead[0]['body_text'], '09:40'));
+    assert_true(str_contains($lead[0]['body_text'], '0:40') && (str_contains($lead[0]['body_text'], '9:40 AM') || str_contains($lead[0]['body_text'], '9:40 ص')));
     $hrLate = array_values(array_filter($to('hr2@test.co'), static fn ($m) => str_contains($m['subject'], 'Late on')));
     assert_eq(1, count($hrLate));
     assert_true(str_contains($hrLate[0]['body_text'], 'LST-OUT') && str_contains($hrLate[0]['body_text'], 'LST-A'));
@@ -2767,7 +2787,7 @@ test('web: HR sets a team\'s weekly hours and a special day on the Team hours pa
     assert_eq(['11:00:00', '15:00:00', 'Bank visit'], [$day['start_time'], $day['end_time'], $day['note']]);
     assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'wc.emp' AND n.kind = 'team_day'"), 'the team is told');
     [, $page] = http('GET', "$base/schedules?date=2026-01-03", '', 'text/plain', [$hr]);
-    assert_true(str_contains($page, '11:00–15:00') && str_contains($page, 'Bank visit'), 'Saturday shows the special hours');
+    assert_true(str_contains($page, '11:00 AM – 3:00 PM') && str_contains($page, 'Bank visit'), 'Saturday shows the special hours');
     $post('/schedules/days', ['date' => '2026-01-04', 'team_ids' => [$team], 'kind' => 'work', 'from_time' => '', 'to_time' => '15:00']);
     assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM team_days WHERE team_id = ? AND work_date = '2026-01-04'", [$team]), 'hours are needed for a working day');
 
@@ -4360,7 +4380,7 @@ test('web: HR sets each email\'s mode, time and recipients, then sends or drops 
     $one = $mk('web.one@test.co');
     $two = $mk('web.two@test.co');
     [, $page] = http('GET', "$base/settings/emails", '', 'text/plain', [$hr]);
-    assert_true(str_contains($page, 'Emails waiting for your approval') && str_contains($page, 'web.one@test.co') && str_contains($page, 'go out at 16:00'));
+    assert_true(str_contains($page, 'Emails waiting for your approval') && str_contains($page, 'web.one@test.co') && str_contains($page, 'go out at 4:00 PM'));
     [, $email] = http('GET', "$base/settings/email", '', 'text/plain', [$hr]);
     assert_true(str_contains($email, 'Waiting for approval'), 'the log says so');
     [$code, $preview, $headers] = http('GET', "$base/settings/emails/$one", '', 'text/plain', [$hr]);

@@ -29,7 +29,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
 
 <?= render('attendance/_adjustments', ['adjust' => $adjust, 'emp' => $emp, 'month' => $month, 'total' => $total]) ?>
 
-<div class="card card-body" style="margin-bottom:16px">
+<div class="card card-body calendar-card">
   <div class="calendar">
     <?php for ($i = 0; $i < 7; $i++): ?><div class="cal-head"><?= e(day_name($i)) ?></div><?php endfor; ?>
     <?php for ($i = 0; $i < $firstDow; $i++): ?><div class="cal-day empty"></div><?php endfor; ?>
@@ -39,7 +39,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
     ?>
       <div class="cal-day<?= $date === today() ? ' today' : '' ?><?= $d['offday'] ? ' off' : '' ?>">
         <div class="row" style="justify-content:space-between"><span class="d"><?= (int) substr($date, 8) ?></span><?= in_array($d['status'], ['upcoming', 'not_hired'], true) ? '' : status_badge($d['status']) ?></div>
-        <?php if ($d['in']): ?><span class="t"><?= e(fmt_time($d['in'])) ?> → <?= e($d['out'] ? fmt_time($d['out']) : ($d['open'] ? '…' : '?')) ?></span><?php endif; ?>
+        <?php if ($d['in']): ?><span class="t"><span><?= e(fmt_time($d['in'])) ?></span> <i>–</i> <span><?= e($d['out'] ? fmt_time($d['out']) : ($d['open'] ? '…' : '?')) ?></span></span><?php endif; ?>
         <?php if ($d['late']): ?><small style="color:var(--warn)"><?= e(__('Late')) ?> <?= e(fmt_minutes($d['late'])) ?></small><?php endif; ?>
         <?php if ($cut['absent']): ?><small style="color:var(--ok)"><?= e(__('HR took the absence off')) ?></small><?php endif; ?>
         <?php if ($cut['late'] + $cut['early']): ?><small style="color:var(--ok)"><?= e(__('HR took off :time', [':time' => fmt_minutes($cut['late'] + $cut['early'])])) ?></small><?php endif; ?>

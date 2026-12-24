@@ -32,7 +32,7 @@ final class TeamController
                 ['Code', 'Employee', 'Department', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status', 'Note'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], day_hours($r['day']),
-                    $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
+                    excel_time($r['day']['in']), excel_time($r['day']['out']),
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), self::statusText($r['day']['status']),
                     $r['day']['holiday'] ?? ($r['day']['leave']['name'] ?? ($r['day']['mission'] ?? '')),
                 ], $rows));
@@ -127,7 +127,7 @@ final class TeamController
             $out[] = ['type' => 'leave', 'label' => $r['type_name'], 'when' => fmt_date($r['start_date']) . ($r['end_date'] !== $r['start_date'] ? ' → ' . fmt_date($r['end_date']) : ''), 'row' => $r];
         }
         foreach (DB::all("SELECT * FROM permission_requests WHERE employee_id = ? AND (status = 'pending' OR (status = 'approved' AND permission_date >= ?)) ORDER BY permission_date", [$employeeId, $today]) as $r) {
-            $out[] = ['type' => 'permission', 'label' => permission_kind($r['kind']), 'when' => fmt_date($r['permission_date']) . ' · ' . substr($r['from_time'], 0, 5) . '–' . substr($r['to_time'], 0, 5), 'row' => $r];
+            $out[] = ['type' => 'permission', 'label' => permission_kind($r['kind']), 'when' => fmt_date($r['permission_date']) . ' · ' . time_range($r['from_time'], $r['to_time']), 'row' => $r];
         }
         foreach (DB::all("SELECT * FROM missions WHERE employee_id = ? AND (status = 'pending' OR (status = 'approved' AND end_date >= ?)) ORDER BY start_date", [$employeeId, $today]) as $r) {
             $out[] = ['type' => 'mission', 'label' => $r['destination'], 'when' => fmt_date($r['start_date']) . ($r['end_date'] !== $r['start_date'] ? ' → ' . fmt_date($r['end_date']) : ''), 'row' => $r];

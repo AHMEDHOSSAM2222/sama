@@ -10,7 +10,7 @@
     <?php foreach ($shifts as $s): $off = array_filter(explode(',', $s['weekend_days']), 'strlen'); ?>
       <tr>
         <td><b><?= e($s['name']) ?></b><?= (string) $s['id'] === $default ? ' <span class="badge badge-info">' . e(__('Default')) . '</span>' : '' ?></td>
-        <td class="num nowrap"><?= e(substr($s['start_time'], 0, 5)) ?> – <?= e(substr($s['end_time'], 0, 5)) ?><?= $s['end_time'] < $s['start_time'] ? ' <small class="muted">(' . e(__('overnight')) . ')</small>' : '' ?></td>
+        <td class="num nowrap"><?= e(time_range($s['start_time'], $s['end_time'])) ?><?= $s['end_time'] < $s['start_time'] ? ' <small class="muted">(' . e(__('overnight')) . ')</small>' : '' ?></td>
         <td class="right num"><?= (int) $s['grace_minutes'] ?> <?= e(__('min')) ?></td>
         <td><?= e(implode(', ', array_map(static fn ($d) => day_name((int) $d), $off)) ?: '—') ?></td>
         <td class="right num"><?= (int) $s['employees'] ?></td>

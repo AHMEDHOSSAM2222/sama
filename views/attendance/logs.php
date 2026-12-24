@@ -26,7 +26,7 @@
     <tbody>
     <?php foreach ($logs as $l): ?>
       <tr>
-        <td class="nowrap num"><?= e(substr($l['punch_time'], 0, 16)) ?></td>
+        <td class="nowrap num"><?= e(fmt_stamp($l['punch_time'])) ?></td>
         <td><?php if ($l['employee_id']): ?><a href="<?= e(employee_url($l['employee_id'])) ?>"><?= e(full_name($l)) ?></a> <small class="muted"><?= e($l['code']) ?><?= $l['device_pin'] !== null ? ' · ' . e(__('Device PIN')) . ' ' . e($l['device_pin']) : '' ?></small>
             <?php else: ?><span class="badge badge-late"><?= e(__('Unknown PIN')) ?> <?= e($l['device_pin']) ?></span><?php endif; ?></td>
         <td><?= e(__(['auto' => 'Punch', 'in' => 'Check in', 'out' => 'Check out', 'break_out' => 'Break out', 'break_in' => 'Break in', 'ot_in' => 'Overtime in', 'ot_out' => 'Overtime out'][$l['punch_type']] ?? $l['punch_type'])) ?></td>

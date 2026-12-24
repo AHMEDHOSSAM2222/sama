@@ -88,7 +88,7 @@ $modes = [
 
       <div class="card" id="default-shift"><div class="card-header"><h2><?= icon('clock') ?> <?= e(__('Default shift')) ?></h2></div>
         <div class="card-body stack" style="gap:8px">
-          <select name="default_shift_id" aria-label="<?= e(__('Default shift')) ?>"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?> (<?= e(substr($sh['start_time'], 0, 5)) ?> – <?= e(substr($sh['end_time'], 0, 5)) ?>)</option><?php endforeach; ?></select>
+          <select name="default_shift_id" aria-label="<?= e(__('Default shift')) ?>"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?> (<?= e(time_range($sh['start_time'], $sh['end_time'])) ?>)</option><?php endforeach; ?></select>
           <p class="hint" style="margin:0"><?= e(__('For employees without a shift of their own whose team has no hours.')) ?></p>
         </div></div>
     </div>

@@ -16,7 +16,7 @@
         <td><?= e(__(Complaint::KINDS[$c['kind']])) ?></td>
         <td><a href="<?= e(url('/complaints/' . $c['id'])) ?>"><b><?= e($c['subject']) ?></b></a><?php if ($new): ?> <span class="badge badge-pending"><?= e(__('New')) ?></span><?php endif; ?></td>
         <td class="right num"><?= (int) $c['message_count'] ?></td>
-        <td class="nowrap"><small><bdi><?= e(fmt_date(substr($c['last_message_at'], 0, 10))) ?> <?= e(substr($c['last_message_at'], 11, 5)) ?></bdi></small></td>
+        <td class="nowrap"><small><bdi><?= e(fmt_moment($c['last_message_at'])) ?></bdi></small></td>
         <td><small><?= e(trim((string) $c['handler_name']) ?: ((string) $c['handler_username'] ?: '—')) ?></small></td>
         <td><?= status_badge($c['status']) ?></td>
       </tr>

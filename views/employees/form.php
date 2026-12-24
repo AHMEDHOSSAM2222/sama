@@ -45,7 +45,7 @@ $isNew = !isset($emp['id']);
           <?php if (!$branches): ?><small class="hint"><a href="<?= e(url('/branches')) ?>"><?= e(__('Add branches first')) ?></a></small><?php endif; ?></div>
         <div class="<?= $cls('shift_id') ?>"><label><?= e(__('Shift')) ?></label>
           <select name="shift_id"><option value=""><?= e(__('Default shift')) ?></option>
-            <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(substr($s['start_time'], 0, 5)) ?>–<?= e(substr($s['end_time'], 0, 5)) ?>)</option><?php endforeach; ?>
+            <?php foreach ($shifts as $s): ?><option value="<?= (int) $s['id'] ?>"<?= selected($emp['shift_id'] ?? '', $s['id']) ?>><?= e($s['name']) ?> (<?= e(time_range($s['start_time'], $s['end_time'])) ?>)</option><?php endforeach; ?>
           </select><?= $err('shift_id') ?></div>
         <div class="<?= $cls('team_leader_id') ?>"><label><?= e(__('Team leader')) ?> <span class="hint"><?= e(__('empty = the team\'s, else the department\'s team leader')) ?></span></label>
           <select name="team_leader_id"><option value=""><?= e(__('Team\'s or department\'s team leader')) ?></option>

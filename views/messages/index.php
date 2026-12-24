@@ -12,7 +12,7 @@
         <td><small><?= e($m['audience']) ?></small></td>
         <td class="right num"><?= (int) $m['recipients'] ?></td><td class="right num"><?= (int) $m['emailed'] ?></td>
         <td class="right num"><?= (int) $m['read_count'] ?></td>
-        <td class="nowrap"><small><bdi><?= e(fmt_date(substr($m['created_at'], 0, 10))) ?> <?= e(substr($m['created_at'], 11, 5)) ?></bdi> · <bdi><?= e(trim((string) $m['sender']) ?: (string) $m['username']) ?></bdi></small></td></tr>
+        <td class="nowrap"><small><bdi><?= e(fmt_moment($m['created_at'])) ?></bdi> · <bdi><?= e(trim((string) $m['sender']) ?: (string) $m['username']) ?></bdi></small></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table></div><?= pager($pager) ?>

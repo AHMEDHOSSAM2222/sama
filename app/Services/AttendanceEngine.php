@@ -51,7 +51,7 @@ final class AttendanceEngine
             'minutes' => $end - $start,
             'grace'   => (int) $s['grace_minutes'],
             'weekend' => $weekend,
-            'label'   => substr($s['start_time'], 0, 5) . '–' . substr($s['end_time'], 0, 5),
+            'label'   => time_range($s['start_time'], $s['end_time']),
             'days'    => array_fill_keys(array_values(array_diff(range(0, 6), $weekend)), [$start, $end]),
             'team'    => null,
         ];

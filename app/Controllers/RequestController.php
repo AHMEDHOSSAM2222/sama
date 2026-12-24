@@ -25,7 +25,7 @@ final class RequestController
         );
         if (input('export')) {
             excel_download("permissions-$month.xlsx", ['Code', 'Employee', 'Department', 'Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status'],
-                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['permission_date'], substr($r['from_time'], 0, 5), substr($r['to_time'], 0, 5),
+                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['permission_date'], excel_time($r['from_time']), excel_time($r['to_time']),
                     (int) $r['minutes'], __(RequestService::PERMISSION_KINDS[$r['kind']]), $r['reason'], __(ucfirst($r['status']))], $rows));
         }
         view('requests/permissions', [
@@ -67,7 +67,7 @@ final class RequestController
         if (input('export')) {
             excel_download("missions-$month.xlsx", ['Code', 'Employee', 'Department', 'From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status'],
                 array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['start_date'], $r['end_date'],
-                    $r['from_time'] ? substr($r['from_time'], 0, 5) : '', $r['to_time'] ? substr($r['to_time'], 0, 5) : '',
+                    excel_time($r['from_time']), excel_time($r['to_time']),
                     $r['destination'], $r['purpose'], __(ucfirst($r['status']))], $rows));
         }
         view('requests/missions', [

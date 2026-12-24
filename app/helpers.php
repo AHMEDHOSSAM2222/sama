@@ -392,7 +392,55 @@ function wall_date(int $ts): string
 
 function fmt_time(?string $datetime): string
 {
-    return $datetime ? substr($datetime, 11, 5) : '—';
+    return $datetime ? time12(substr($datetime, 11)) : '—';
+}
+
+/**
+ * A time of day the way people read it, on the 12-hour clock: "17:05" → "5:05 PM" ("5:05 م" in Arabic).
+ * Only for showing: the database, the form fields (<input type="time">) and the terminals keep "17:05".
+ * The Arabic text starts with a right-to-left mark, or "General · 9:00 ص" would show the 9:00 on the wrong side of the name.
+ */
+function time12(?string $time, bool $seconds = false): string
+{
+    if (!preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?/', (string) $time, $m)) {
+        return (string) $time;
+    }
+    return (Lang::current() === 'ar' ? "\u{200F}" : '') . ((int) $m[1] % 12 ?: 12) . ':' . $m[2] . ($seconds && isset($m[3]) ? ':' . $m[3] : '') . ' ' . __((int) $m[1] % 24 < 12 ? 'AM' : 'PM');
+}
+
+/** "9:00 AM – 5:00 PM" for two times of day. */
+function time_range(?string $from, ?string $to): string
+{
+    return time12($from) . ' – ' . time12($to);
+}
+
+/** Every "17:05" inside a text on the 12-hour clock (hours kept with a notification). */
+function times12(string $text): string
+{
+    return preg_replace_callback('/\b\d{2}:\d{2}\b(?! ?[AP]M)/', static fn ($m) => time12($m[0]), str_replace('–', ' – ', $text));
+}
+
+/** "22 Dec 2026 5:05 PM" */
+function fmt_moment(?string $datetime): string
+{
+    return $datetime ? fmt_date($datetime) . ' ' . fmt_time($datetime) : '—';
+}
+
+/** "2026-12-22 5:05 PM", for lists of punches and logs. */
+function fmt_stamp(?string $datetime, bool $seconds = false): string
+{
+    return $datetime ? substr($datetime, 0, 10) . ' ' . time12(substr($datetime, 11), $seconds) : '—';
+}
+
+/** The time of a time or a date and time for Excel, which reads "5:05 PM" as a time in any language; "$date" keeps the date and the seconds. */
+function excel_time(?string $value, bool $date = false): string
+{
+    if ((string) $value === '') {
+        return '';
+    }
+    $day = strlen($value) > 10 ? substr($value, 0, 10) . ' ' : '';
+    $time = Lang::using('en', static fn () => time12($day === '' ? $value : substr($value, 11), $date));
+    return ($date ? $day : '') . $time;
 }
 
 function fmt_date(?string $date): string
@@ -525,17 +573,17 @@ function day_hours(array $d): string
     if (!empty($d['holiday'])) {
         return (string) $d['holiday'];
     }
-    return $d['offday'] ? __('Day off') : substr((string) $d['shift_start'], 11, 5) . '–' . substr((string) $d['shift_end'], 11, 5);
+    return $d['offday'] ? __('Day off') : fmt_time($d['shift_start']) . ' – ' . fmt_time($d['shift_end']);
 }
 
-/** "09:00–17:00" for [start, end] in minutes. */
+/** "9:00 AM – 5:00 PM" for [start, end] in minutes. */
 function hours_label(array $hours): string
 {
-    return \App\Services\AttendanceEngine::clock((int) $hours[0]) . '–' . \App\Services\AttendanceEngine::clock((int) $hours[1]);
+    return time_range(\App\Services\AttendanceEngine::clock((int) $hours[0]), \App\Services\AttendanceEngine::clock((int) $hours[1]));
 }
 
 /**
- * Weekly hours in a few words, e.g. "Sun–Thu 09:00–17:00 · Fri 10:00–16:00": days with the same hours together,
+ * Weekly hours in a few words, e.g. "Sun–Thu 9:00 AM – 5:00 PM · Fri 10:00 AM – 4:00 PM": days with the same hours together,
  * neighbouring days (Saturday first) as a range. $days: day of week (0 = Sunday) => [start, end] in minutes.
  */
 function schedule_label(array $days): string
@@ -794,7 +842,7 @@ function approval_steps(array $steps): string
         }
         $title = \App\Services\Workflow::stepLabel($s);
         if ($s['acted_at']) {
-            $title .= ' · ' . __(ucfirst($s['status'])) . ' ' . __('by') . ' ' . trim((string) ($s['acted_by_full'] ?? $s['acted_by_name'] ?? '')) . ' · ' . substr($s['acted_at'], 0, 16);
+            $title .= ' · ' . __(ucfirst($s['status'])) . ' ' . __('by') . ' ' . trim((string) ($s['acted_by_full'] ?? $s['acted_by_name'] ?? '')) . ' · ' . fmt_stamp($s['acted_at']);
         }
         if ($s['note']) {
             $title .= ' — ' . $s['note'];

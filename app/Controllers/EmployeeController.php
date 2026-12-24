@@ -301,8 +301,8 @@ final class EmployeeController
                 [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
             ]],
             ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Note'],
-                'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), $d['in'] ? fmt_time($d['in']) : '',
-                    $d['out'] ? fmt_time($d['out']) : '', $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
+                'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), excel_time($d['in']),
+                    excel_time($d['out']), $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
             ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
                 'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts
@@ -312,10 +312,10 @@ final class EmployeeController
             ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],
                 'rows' => array_map(static fn ($l) => [$l['type_name'], $l['start_date'], $l['end_date'], (float) $l['days'], $l['reason'], __(ucfirst($l['status'])), $stepText($l, $leaveSteps[(int) $l['id']] ?? [])], $leaves)],
             ['name' => 'Permissions', 'headers' => ['Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status', 'Approval'],
-                'rows' => array_map(static fn ($p) => [$p['permission_date'], substr($p['from_time'], 0, 5), substr($p['to_time'], 0, 5), (int) $p['minutes'],
+                'rows' => array_map(static fn ($p) => [$p['permission_date'], excel_time($p['from_time']), excel_time($p['to_time']), (int) $p['minutes'],
                     __(RequestService::PERMISSION_KINDS[$p['kind']]), $p['reason'], __(ucfirst($p['status'])), $stepText($p, $permSteps[(int) $p['id']] ?? [])], $perms)],
             ['name' => 'Missions', 'headers' => ['From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status', 'Approval'],
-                'rows' => array_map(static fn ($m) => [$m['start_date'], $m['end_date'], $m['from_time'] ? substr($m['from_time'], 0, 5) : '', $m['to_time'] ? substr($m['to_time'], 0, 5) : '',
+                'rows' => array_map(static fn ($m) => [$m['start_date'], $m['end_date'], excel_time($m['from_time']), excel_time($m['to_time']),
                     $m['destination'], $m['purpose'], __(ucfirst($m['status'])), $stepText($m, $missionSteps[(int) $m['id']] ?? [])], $missions)],
             self::seesPay()
                 ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],

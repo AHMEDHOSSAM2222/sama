@@ -1738,4 +1738,7 @@ return [
     'Shifts: start, end, grace period and days off' => 'الورديات: البداية والنهاية والسماح وأيام الإجازة',
     'Also set by HR' => 'حاجات تانية الـ HR بيحددها',
     'Leave types and their days' => 'أنواع الإجازات وأيامها',
+    // The 12-hour clock
+    'AM' => 'ص',
+    'PM' => 'م',
 ];

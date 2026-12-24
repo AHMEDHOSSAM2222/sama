@@ -49,7 +49,7 @@
     <?php foreach ($rows as $r): ?>
       <tr><td><?= e(full_name($r['employee'])) ?></td>
         <?php foreach ($r['days'] as $d): ?>
-          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?> · <?= e(__(ucfirst($d['status']))) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . '–' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
+          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?> · <?= e(__(ucfirst($d['status']))) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . ' – ' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
         <?php endforeach; ?>
       </tr>
     <?php endforeach; ?>

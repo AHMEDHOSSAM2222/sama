@@ -6,7 +6,7 @@
   <?php else: ?>
     <?php foreach ($items as $n): ?>
       <a class="notif-item<?= $n['read_at'] === null ? ' unread' : '' ?>" href="<?= e(url('/notifications/' . $n['id'])) ?>">
-        <b><?= e($n['title']) ?></b><span><?= e($n['body']) ?></span><small><?= e($n['ago']) ?> · <?= e(substr($n['created_at'], 0, 16)) ?></small></a>
+        <b><?= e($n['title']) ?></b><span><?= e($n['body']) ?></span><small><?= e($n['ago']) ?> · <?= e(fmt_stamp($n['created_at'])) ?></small></a>
     <?php endforeach; ?>
   <?php endif; ?>
 </div>

@@ -25,7 +25,7 @@ $now_badge = static function (array $d) use ($isToday, $now): string {
         return '';
     }
     return match (true) {
-        $now < $d['start'] => '<span class="badge badge-neutral">' . e(__('Starts :t', [':t' => substr($d['start'], 11, 5)])) . '</span>',
+        $now < $d['start'] => '<span class="badge badge-neutral">' . e(__('Starts :t', [':t' => fmt_time($d['start'])])) . '</span>',
         $now <= $d['end'] => '<span class="badge badge-present"><span class="stat-dot" style="background:currentColor"></span> ' . e(__('Working now')) . '</span>',
         default => '<span class="badge badge-neutral">' . e(__('Finished')) . '</span>',
     };
@@ -171,7 +171,7 @@ $dialogValues = static function (array $t): array {
     <?php foreach ($special as $s): ?>
       <tr<?= $s['work_date'] === $date ? ' class="row-current"' : '' ?>><td class="nowrap"><a href="<?= e(url('/schedules', ['date' => $s['work_date']] + $filter)) ?>"><?= e(day_name((int) gmdate('w', wall_ts($s['work_date'] . ' 00:00:00')), false)) ?> <?= e(fmt_date($s['work_date'])) ?></a></td>
         <td><?= e($fullName($s)) ?></td>
-        <td class="nowrap num"><?= $s['start_time'] !== null ? e(substr($s['start_time'], 0, 5) . '–' . substr($s['end_time'], 0, 5)) : '<span class="badge badge-neutral">' . e(__('Day off')) . '</span>' ?></td>
+        <td class="nowrap num"><?= $s['start_time'] !== null ? e(time_range($s['start_time'], $s['end_time'])) : '<span class="badge badge-neutral">' . e(__('Day off')) . '</span>' ?></td>
         <td><?= e((string) $s['note']) ?></td>
         <?php if ($canEdit): ?><td class="actions"><form method="post" action="<?= e(url('/schedules/days/' . $s['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this special day? The team goes back to its usual hours that day.')) ?>"><?= csrf_field() ?><?= $back ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></td><?php endif; ?></tr>
     <?php endforeach; ?>

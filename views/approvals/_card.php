@@ -19,12 +19,12 @@ $typeLabel = ['leave' => __('Leave'), 'permission' => __('Permission'), 'mission
       <?php elseif ($type === 'permission'): ?>
         <span><?= e(permission_kind($r['kind'])) ?></span>
         <span><?= e(fmt_date($r['permission_date'])) ?></span>
-        <span class="num"><b><?= e(substr($r['from_time'], 0, 5)) ?> → <?= e(substr($r['to_time'], 0, 5)) ?></b> (<?= e(fmt_minutes((int) $r['minutes'])) ?>)</span>
+        <span class="num"><b><?= e(time_range($r['from_time'], $r['to_time'])) ?></b> (<?= e(fmt_minutes((int) $r['minutes'])) ?>)</span>
       <?php else: ?>
         <span><?= icon('globe') ?> <b><?= e($r['destination']) ?></b></span>
         <?php if (!empty($r['attachment'])): ?><span><?= leave_attachment($r, 'mission') ?></span><?php endif; ?>
         <span><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? ' → ' . e(fmt_date($r['end_date'])) : '' ?></span>
-        <span class="num"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></span>
+        <span class="num"><?= $r['from_time'] ? e(time_range($r['from_time'], $r['to_time'])) : e(__('Whole day')) ?></span>
       <?php endif; ?>
     </div>
     <?php $reason = $type === 'mission' ? $r['purpose'] : $r['reason']; if ($reason): ?><div style="margin-top:6px">“<?= e($reason) ?>”</div><?php endif; ?>

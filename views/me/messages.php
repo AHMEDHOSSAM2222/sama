@@ -5,7 +5,7 @@
     <a class="list-item<?= $m['read_at'] ? '' : ' unread' ?>" href="<?= e(url('/me/messages/' . $m['id'])) ?>">
       <span class="list-icon"><?= icon('mail') ?></span>
       <span class="list-main"><b><?= e($m['subject']) ?></b><?= $m['attachment_name'] ? ' ' . icon('clip') : '' ?><br>
-        <small class="muted"><?= e(fmt_date(substr($m['created_at'], 0, 10))) ?> <?= e(substr($m['created_at'], 11, 5)) ?></small></span>
+        <small class="muted"><?= e(fmt_moment($m['created_at'])) ?></small></span>
       <?php if (!$m['read_at']): ?><span class="badge badge-pending"><?= e(__('New')) ?></span><?php endif; ?>
     </a>
   <?php endforeach; ?>

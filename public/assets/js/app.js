@@ -305,7 +305,7 @@
     const tz = el.dataset.tz || undefined;
     const drift = el.dataset.now ? Number(el.dataset.now) - Date.now() : 0;
     const lang = document.documentElement.lang === 'ar' ? 'ar-EG' : 'en-GB';
-    const timeFmt = new Intl.DateTimeFormat(lang, { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    const timeFmt = new Intl.DateTimeFormat(lang === 'en-GB' ? 'en-US' : lang, { timeZone: tz, hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
     const dateFmt = new Intl.DateTimeFormat(lang, { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     const dateEl = el.dataset.dateTarget ? document.getElementById(el.dataset.dateTarget) : null;
     const tick = () => {

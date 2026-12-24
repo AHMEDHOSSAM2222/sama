@@ -31,7 +31,7 @@ final class AttendanceController
                 ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], day_hours($r['day']),
-                    $r['day']['in'] ? fmt_time($r['day']['in']) : '', $r['day']['out'] ? fmt_time($r['day']['out']) : '',
+                    excel_time($r['day']['in']), excel_time($r['day']['out']),
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), $r['day']['status'],
                 ], $rows));
         }
@@ -89,7 +89,7 @@ final class AttendanceController
         );
         if ($export) {
             excel_download("punches-$from-$to.xlsx", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
-                array_map(static fn ($l) => [$l['punch_time'], $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
+                array_map(static fn ($l) => [excel_time($l['punch_time'], true), $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
         }
         view('attendance/logs', [
             'title' => __('Punch log'),

@@ -91,14 +91,14 @@
         <thead><tr><th><?= e(__('Time')) ?></th><th><?= e(__('To')) ?></th><th><?= e(__('Subject')) ?></th><th><?= e(__('Status')) ?></th></tr></thead>
         <tbody>
         <?php foreach ($queue as $q): ?>
-          <tr><td class="nowrap"><small><?= e(substr($q['sent_at'] ?? $q['created_at'], 5, 11)) ?></small></td>
+          <tr><td class="nowrap"><small><?= e(substr($q['sent_at'] ?? $q['created_at'], 5, 5) . ' ' . fmt_time($q['sent_at'] ?? $q['created_at'])) ?></small></td>
             <td><small><?= e($q['to_name'] ? $q['to_name'] . ' · ' : '') ?><?= e($q['to_email']) ?></small></td>
             <td><small><?= e($q['subject']) ?></small></td>
             <td><?= match (true) {
                 $q['status'] === 'sent' => '<span class="badge badge-done">' . e(__('Sent')) . '</span>',
                 $q['status'] === 'held' => '<a class="badge badge-late" href="' . e(url('/settings/emails')) . '#held">' . e(__('Waiting for approval')) . '</a>',
                 $q['status'] === 'discarded' => '<span class="badge">' . e(__('Not sent')) . '</span>',
-                $q['status'] === 'pending' && $q['send_after'] && $q['send_after'] > now() => '<span class="badge">' . e(__('At :time', [':time' => substr($q['send_after'], 11, 5)])) . '</span>',
+                $q['status'] === 'pending' && $q['send_after'] && $q['send_after'] > now() => '<span class="badge">' . e(__('At :time', [':time' => fmt_time($q['send_after'])])) . '</span>',
                 default => status_badge($q['status'] === 'sending' ? 'pending' : $q['status']),
             } ?><?= $q['last_error'] && $q['status'] !== 'sent' ? '<br><small style="color:var(--danger)">' . e(mb_substr($q['last_error'], 0, 160)) . '</small>' : '' ?></td></tr>
         <?php endforeach; ?>

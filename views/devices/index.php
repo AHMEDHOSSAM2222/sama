@@ -39,11 +39,11 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
             <?php if ($pull && $d['att_since'] === null && $d['log_count'] !== null && App\Services\DevicePull::downloaded($d) < (int) $d['log_count']): ?><br><small class="muted"><?= e(__(':done of :total punches downloaded', [':done' => number_format(App\Services\DevicePull::downloaded($d)), ':total' => number_format((int) $d['log_count'])])) ?></small><?php endif; ?>
             <?php if ($d['pending_cmds']): ?><br><small class="muted"><?= e(__(':n commands queued', [':n' => (int) $d['pending_cmds']])) ?></small><?php endif; ?>
           </td>
-          <td><small class="nowrap"><?= e($d['last_seen_at'] ?? '—') ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>
-            <?php if ($pull && $d['last_error'] && !App\Services\DeviceLive::active($d)): ?><br><small class="error-text" title="<?= e($d['last_error']) ?>"><?= e(__('Last try :time failed', [':time' => substr((string) $d['last_pull_at'], 11, 5)])) ?></small><?php endif; ?></td>
+          <td><small class="nowrap"><?= e(fmt_stamp($d['last_seen_at'])) ?><?= !$pull && $d['last_ip'] ? '<br><span class="mono">' . e($d['last_ip']) . '</span>' : '' ?></small>
+            <?php if ($pull && $d['last_error'] && !App\Services\DeviceLive::active($d)): ?><br><small class="error-text" title="<?= e($d['last_error']) ?>"><?= e(__('Last try :time failed', [':time' => fmt_time($d['last_pull_at'])])) ?></small><?php endif; ?></td>
           <td class="right num"><?= e((int) $d['people'] ?: ($pull && (int) $d['user_count'] === 0 && (int) $d['log_count'] > 0 ? '—' : ($d['user_count'] ?? '—'))) ?></td>
           <td class="right num"><?= e($d['fp_count'] ?? '—') ?></td>
-          <td class="nowrap"><small><?= e($d['last_punch'] ?? '—') ?></small></td>
+          <td class="nowrap"><small><?= e(fmt_stamp($d['last_punch'])) ?></small></td>
           <td class="actions">
             <?php if (!$d['approved']): ?>
               <form method="post" action="<?= e(url('/devices/' . $d['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-sm btn-primary"><?= e(__('Approve')) ?></button></form>

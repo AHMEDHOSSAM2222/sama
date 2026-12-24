@@ -178,7 +178,7 @@ if ($tab === 'access') {
     <tbody>
     <?php foreach ($permissions as $r): ?>
       <tr><td class="nowrap"><?= e(fmt_date($r['permission_date'])) ?></td>
-        <td class="num nowrap"><?= e(substr($r['from_time'], 0, 5)) ?> → <?= e(substr($r['to_time'], 0, 5)) ?> <small class="muted">(<?= e(fmt_minutes((int) $r['minutes'])) ?>)</small></td>
+        <td class="num nowrap"><?= e(time_range($r['from_time'], $r['to_time'])) ?> <small class="muted">(<?= e(fmt_minutes((int) $r['minutes'])) ?>)</small></td>
         <td><?= e(permission_kind($r['kind'])) ?></td><td><?= e($r['reason'] ?? '') ?></td>
         <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td></tr>
     <?php endforeach; ?>
@@ -205,7 +205,7 @@ if ($tab === 'access') {
     <?php foreach ($missions as $r): ?>
       <tr><td><b><?= e($r['destination']) ?></b><?= leave_attachment($r, 'mission') ?></td>
         <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? ' → ' . e(fmt_date($r['end_date'])) : '' ?></td>
-        <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
+        <td class="num nowrap"><?= $r['from_time'] ? e(time_range($r['from_time'], $r['to_time'])) : e(__('Whole day')) ?></td>
         <td><?= e($r['purpose'] ?? '') ?></td>
         <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td></tr>
     <?php endforeach; ?>

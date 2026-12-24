@@ -87,7 +87,7 @@ $came = static fn (array $g) => $g['present'] + $g['late'];
         <td class="nowrap num"><?= e(implode(' · ', array_keys($d['hours']))) ?><?php if ($d['special']): ?> <span class="badge badge-info"><?= e(__('Special day')) ?></span><?php endif; ?></td>
         <td class="right num"><b><?= $d['in'] ?></b> <small class="muted">/ <?= $d['working'] ?></small></td>
         <td class="nowrap"><?= match (true) {
-            $now < $d['start'] => '<span class="badge badge-neutral">' . e(__('Starts :t', [':t' => substr($d['start'], 11, 5)])) . '</span>',
+            $now < $d['start'] => '<span class="badge badge-neutral">' . e(__('Starts :t', [':t' => fmt_time($d['start'])])) . '</span>',
             $now <= $d['end'] => '<span class="badge badge-present">' . e(__('Working now')) . '</span>',
             default => '<span class="badge badge-neutral">' . e(__('Finished')) . '</span>',
         } ?></td></tr>

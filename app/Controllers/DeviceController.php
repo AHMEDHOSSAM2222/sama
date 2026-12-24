@@ -404,7 +404,7 @@ final class DeviceController
                           WHERE a.device_id = ? ORDER BY a.id DESC LIMIT 1", [$id]);
         json_response([
             'message' => __('Live: waiting for the next punch.') . ($last ? ' ' . __('Last one: :pin, :name, :time', [
-                ':pin' => $last['device_pin'], ':name' => $last['employee_id'] ? full_name($last) : __('Not linked'), ':time' => $last['punch_time'],
+                ':pin' => $last['device_pin'], ':name' => $last['employee_id'] ? full_name($last) : __('Not linked'), ':time' => fmt_stamp($last['punch_time'], true),
             ]) : ''),
             'newest' => $newest(),
             'live' => true,

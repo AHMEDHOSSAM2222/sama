@@ -9,7 +9,7 @@
         <tr>
           <td><b><?= e($r['destination']) ?></b><?= leave_attachment($r, 'mission') ?><?= $r['purpose'] ? '<br><small class="muted">' . e($r['purpose']) . '</small>' : '' ?></td>
           <td class="nowrap"><?= e(fmt_date($r['start_date'])) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(fmt_date($r['end_date'])) : '' ?></td>
-          <td class="num nowrap"><?= $r['from_time'] ? e(substr($r['from_time'], 0, 5)) . ' → ' . e(substr($r['to_time'], 0, 5)) : e(__('Whole day')) ?></td>
+          <td class="num nowrap"><?= $r['from_time'] ? e(time_range($r['from_time'], $r['to_time'])) : e(__('Whole day')) ?></td>
           <td><?= request_status($r, $steps[(int) $r['id']] ?? []) ?><?= approval_steps($steps[(int) $r['id']] ?? []) ?></td>
           <td class="actions"><?php if ($r['status'] === 'pending'): ?><form method="post" action="<?= e(url('/me/missions/' . $r['id'] . '/cancel')) ?>"><?= csrf_field() ?><button class="link-btn danger"><?= e(__('Cancel')) ?></button></form><?php endif; ?></td>
         </tr>

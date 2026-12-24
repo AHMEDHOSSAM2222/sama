@@ -9,7 +9,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
 <div class="grid grid-sidebar">
   <div class="stack">
     <div class="card punch-card">
-      <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(date('H:i:s')) ?></div>
+      <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(time12(date('H:i:s'), true)) ?></div>
       <div class="clock-date" id="clock-date"><?= e(fmt_date(today())) ?></div>
       <?php if ($browserPunch): ?>
       <button type="button" class="fp-button<?= $next === 'out' ? ' out' : '' ?>" data-fp-punch <?= $canPunch ? '' : 'disabled' ?> aria-label="<?= e(__('Punch with fingerprint')) ?>"><?= icon('fingerprint') ?></button>

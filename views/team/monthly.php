@@ -44,7 +44,7 @@
     <?php foreach ($rows as $r): ?>
       <tr><td><a href="<?= e(url('/team/' . $r['employee']['id'], ['month' => $month])) ?>"><?= e(full_name($r['employee'])) ?></a></td>
         <?php foreach ($r['days'] as $d): ?>
-          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . '–' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
+          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . ' – ' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
         <?php endforeach; ?>
       </tr>
     <?php endforeach; ?>

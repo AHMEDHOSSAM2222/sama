@@ -538,8 +538,8 @@ final class Importer
     {
         if ($kind === 'attendance') {
             return [['name' => 'Attendance', 'headers' => ['Code', 'Date', 'Check in', 'Check out'], 'rows' => [
-                ['E001', today(), '08:58', '17:05'],
-                ['E002', today(), '09:20', '17:00'],
+                ['E001', today(), '8:58 AM', '5:05 PM'],
+                ['E002', today(), '9:20 AM', '5:00 PM'],
             ]]];
         }
         return [['name' => 'Employees', 'headers' => [

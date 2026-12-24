@@ -29,7 +29,7 @@ $who = static function (array $m) use ($side): string {
   <div class="card-body chat">
     <?php foreach ($messages as $m): $mine = ($m['side'] === 'employee') === !$staff; ?>
       <div class="chat-msg<?= $mine ? ' mine' : '' ?> chat-<?= e($m['side']) ?>">
-        <div class="chat-who"><b><bdi><?= e($who($m)) ?></bdi></b> <small class="muted"><bdi><?= e(fmt_date(substr($m['created_at'], 0, 10))) ?> <?= e(substr($m['created_at'], 11, 5)) ?></bdi></small></div>
+        <div class="chat-who"><b><bdi><?= e($who($m)) ?></bdi></b> <small class="muted"><bdi><?= e(fmt_moment($m['created_at'])) ?></bdi></small></div>
         <div class="chat-text"><?= nl2br(e($m['body'])) ?></div>
       </div>
     <?php endforeach; ?>

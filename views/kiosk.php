@@ -14,7 +14,7 @@
 <body class="kiosk">
   <div class="kiosk-wrap">
     <div class="kiosk-company"><?= logo_img('kiosk-logo', 'dark') ?></div>
-    <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="kiosk-date"><?= e(date('H:i:s')) ?></div>
+    <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="kiosk-date"><?= e(time12(date('H:i:s'), true)) ?></div>
     <div class="clock-date" id="kiosk-date"></div>
     <button type="button" class="fp-button" data-kiosk-punch aria-label="<?= e(__('Punch with fingerprint')) ?>"><?= icon('fingerprint') ?></button>
     <div class="kiosk-hint"><?= e(__('Tap, then touch the fingerprint sensor')) ?></div>
