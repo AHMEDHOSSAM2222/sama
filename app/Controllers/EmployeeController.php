@@ -766,9 +766,10 @@ final class EmployeeController
 
     /**
      * Username, password and role from a login form. $fromDept comes back true when the login should take the role and
-     * pages of the employee's department: always for a login someone other than the admin makes, and when the admin
-     * picks "From the department". Returns user row data, or null when no login was asked for. A new login left without
-     * a username comes back with username '' and is named after the employee's fingerprint number (Username::forEmployee).
+     * pages of the employee's department: when "From their department" is picked, and always for a new login made by
+     * someone who does not choose roles (LoginRole::choices: the admin and HR do). Returns user row data, or null when
+     * no login was asked for. A new login left without a username comes back with username '' and is named after the
+     * employee's fingerprint number (Username::forEmployee).
      */
     private function loginInput(array &$errors, ?array $existing, bool $required = false, ?bool &$fromDept = null, ?array $employee = null): ?array
     {
@@ -789,24 +790,20 @@ final class EmployeeController
         if (($existing === null || $password !== '') && strlen($password) < 8) {
             $errors['password'] = __('Password must be at least 8 characters.');
         }
-        // Only the admin chooses roles and pages, and only the admin changes a login that opens office pages
+        // Only the admin changes a login that opens office pages
         // (otherwise someone with the employees page could reset an admin's password and sign in as them).
         if ($existing && Auth::isStaff($existing) && !Auth::isAdmin()) {
             $errors['username'] = __('Only the admin can change a login that opens office pages.');
         }
-        $role = (string) input('role', 'dept');
-        if (!Auth::isAdmin()) {
+        $choices = LoginRole::choices($existing['role'] ?? null);
+        $role = (string) input('role', $existing && !Auth::isAdmin() ? $existing['role'] : 'dept');
+        if (!in_array($role, $choices, true)) { // from the department, or not theirs to give: a login they have keeps its role
+            $fromDept = $existing === null || ($role === 'dept' && $choices);
             $role = $existing['role'] ?? 'employee';
-            $fromDept = $existing === null;
-        } elseif ($role === 'dept') {
-            $role = $existing['role'] ?? 'employee';
-            $fromDept = true;
-        } elseif (!in_array($role, LoginRole::ALL, true)) {
-            $role = 'employee';
         }
         $data = ['username' => $username, 'role' => $role];
-        if ($existing && $role !== $existing['role']) {
-            $data['permissions'] = null; // a new role opens its usual pages
+        if (!$existing || $role !== $existing['role']) {
+            $data['permissions'] = $role === 'hr' && !Auth::isAdmin() ? LoginRole::hrPages() : null; // a new role opens its usual pages
         }
         if ($password !== '') {
             $data['password_hash'] = password_hash($password, PASSWORD_DEFAULT);

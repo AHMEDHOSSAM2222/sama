@@ -323,13 +323,14 @@ if ($tab === 'access') {
       <?= csrf_field() ?>
       <div class="field"><label><?= e(__('Username')) ?><?php if (!$user): ?> <span class="hint"><?= e(__('their fingerprint number')) ?></span><?php endif; ?></label><input type="text" name="username" value="<?= e($user['username'] ?? \App\Services\Username::forEmployee($emp)) ?>" autocomplete="off" dir="ltr"<?= $user ? ' required' : '' ?>></div>
       <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
-      <?php if (Auth::isAdmin()): ?>
-      <div class="field"><label><?= e(__('Role')) ?></label>
+      <?php $roles = Auth::isAdmin() || !$user || !Auth::isStaff($user) ? LoginRole::choices($user['role'] ?? null) : []; ?>
+      <?php if ($roles): ?>
+      <div class="field"><label><?= e(__('Role')) ?><?php if (!Auth::isAdmin()): ?> <span class="hint"><?= e(__('later only the admin changes an office role')) ?></span><?php endif; ?></label>
         <select name="role">
           <option value="dept"<?= $user ? '' : ' selected' ?>><?= e(__('From their department')) ?><?= $deptLogin ? ' — ' . e(LoginRole::label($deptLogin)) : '' ?></option>
-          <?php foreach (LoginRole::ALL as $r): ?><option value="<?= $r ?>"<?= $user ? selected($user['role'], $r) : '' ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+          <?php foreach ($roles as $r): ?><option value="<?= $r ?>"<?= $user ? selected($user['role'], $r) : '' ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
         </select>
-        <?php if ($user && $user['role'] !== 'admin'): ?><span class="hint"><a href="<?= e(url('/users')) ?>"><?= e(__('Choose the pages this user can open on the Users page.')) ?></a></span><?php endif; ?></div>
+        <?php if ($user && $user['role'] !== 'admin' && Auth::isAdmin()): ?><span class="hint"><a href="<?= e(url('/users')) ?>"><?= e(__('Choose the pages this user can open on the Users page.')) ?></a></span><?php endif; ?></div>
       <?php elseif ($user): ?>
       <p class="hint" style="margin:0"><?= e(__('This login opens')) ?>: <b><?= e(LoginRole::label($user)) ?></b> · <?= e(__('The admin chooses roles and pages on the Users page.')) ?></p>
       <?php else: ?>

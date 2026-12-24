@@ -20,6 +20,31 @@ final class LoginRole
     public const ALL = ['employee', 'finance', 'hr', 'ceo', 'admin'];
 
     /**
+     * The roles the signed-in user can give a login on the employee pages: the admin any of them, HR any but admin,
+     * and CEO only while there is none (making another CEO changes an office login, which is the admin's). Empty for
+     * anyone else with the Employees page: the login follows its department. $current: the role the login has now.
+     * @return list<string>
+     */
+    public static function choices(?string $current = null): array
+    {
+        if (Auth::isAdmin()) {
+            return self::ALL;
+        }
+        if (!Auth::is('hr')) {
+            return [];
+        }
+        $hasCeo = (bool) DB::val("SELECT 1 FROM users WHERE role = 'ceo' LIMIT 1");
+        return array_values(array_filter(self::ALL, static fn ($r) => $r === $current || ($r !== 'admin' && ($r !== 'ceo' || !$hasCeo))));
+    }
+
+    /** The pages of an HR login that HR makes: the usual ones (null), without any the admin took away from its maker. */
+    public static function hrPages(): ?string
+    {
+        $pages = array_values(array_intersect(Auth::ROLE_DEFAULTS['hr'], Auth::permissions()));
+        return $pages === Auth::ROLE_DEFAULTS['hr'] ? null : implode(',', $pages);
+    }
+
+    /**
      * The CEO is the employee whose login has the CEO role, one at a time (the ceo_id setting keeps who). Call after a
      * login is saved: giving the role to someone takes it from the CEO before them (their login becomes an employee
      * login), and taking it away leaves no CEO. @return ?string the name of the CEO before, when someone else took it

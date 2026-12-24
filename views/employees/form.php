@@ -82,11 +82,11 @@ $isNew = !isset($emp['id']);
       <div class="form-grid">
         <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = their fingerprint number')) ?></span></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off" dir="ltr"><?= $err('username') ?></div>
         <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
-        <?php if (Auth::isAdmin()): ?>
-        <div class="field"><label><?= e(__('Role')) ?></label>
+        <?php if ($roles = \App\Services\LoginRole::choices()): ?>
+        <div class="field"><label><?= e(__('Role')) ?><?php if (!Auth::isAdmin()): ?> <span class="hint"><?= e(__('later only the admin changes an office role')) ?></span><?php endif; ?></label>
           <select name="role">
             <option value="dept"<?= selected($emp['role'] ?? 'dept', 'dept') ?>><?= e(__('From their department')) ?></option>
-            <?php foreach (\App\Services\LoginRole::ALL as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'dept', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
+            <?php foreach ($roles as $r): ?><option value="<?= $r ?>"<?= selected($emp['role'] ?? 'dept', $r) ?>><?= e(role_label($r, true)) ?></option><?php endforeach; ?>
           </select></div>
         <?php endif; ?>
       </div>

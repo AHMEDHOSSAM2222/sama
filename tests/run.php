@@ -3780,6 +3780,80 @@ test('web: someone with the Employees page cannot take over an admin login from 
     assert_eq(['employee', null], array_values(DB::one("SELECT role, permissions FROM users WHERE username = 'plain.staff'")));
 });
 
+test('web: HR picks the role of a login like the admin does, except admin and a second CEO; office logins are the admin\'s to change', function () use ($base) {
+    $ceoWas = Settings::get('ceo_id');
+    $ceoLogins = array_column(DB::all("SELECT id FROM users WHERE role = 'ceo'"), 'id');
+    DB::run("UPDATE users SET role = 'employee' WHERE role = 'ceo'");
+    $fin = DB::insert('departments', ['name' => 'Finance RP', 'login_role' => 'finance', 'login_permissions' => 'payroll_approve']);
+    DB::insert('users', ['username' => 'rp.hr', 'password_hash' => password_hash('rphrpass1', PASSWORD_DEFAULT), 'role' => 'hr']);
+    $hr = web_login($base, 'rp.hr', 'rphrpass1');
+    $options = static function (string $url, string $as): array {
+        [, $page] = http('GET', $url, '', 'text/plain', [$as]);
+        $select = preg_match('/<select name="role">.*?<\/select>/s', $page, $m) ? $m[0] : '';
+        preg_match_all('/<option value="(\w+)"/', $select, $m);
+        return $m[1];
+    };
+    [, $page] = http('GET', "$base/employees/create", '', 'text/plain', [$hr]);
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $csrf = $m[1];
+    $add = static function (string $code, string $role, string $as, string $csrf, ?int $dept = null) use ($base): ?array {
+        http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => $code, 'first_name' => 'Rp', 'last_name' => $code, 'status' => 'active',
+            'department_id' => $dept, 'username' => strtolower($code), 'password' => 'rolepick1', 'role' => $role]), 'application/x-www-form-urlencoded', [$as]);
+        return DB::one('SELECT u.role, u.permissions FROM users u JOIN employees e ON e.id = u.employee_id WHERE e.code = ?', [$code]);
+    };
+    // adding an employee: every role but admin; what is picked wins over the department, which stays the default
+    assert_eq(['dept', 'employee', 'finance', 'hr', 'ceo'], $options("$base/employees/create", $hr));
+    assert_eq(['role' => 'finance', 'permissions' => null], $add('RP-FIN', 'finance', $hr, $csrf));
+    assert_eq(['role' => 'hr', 'permissions' => null], $add('RP-HR', 'hr', $hr, $csrf));
+    assert_eq(['role' => 'employee', 'permissions' => null], $add('RP-EMP', 'employee', $hr, $csrf, $fin));
+    assert_eq(['role' => 'finance', 'permissions' => 'payroll_approve'], $add('RP-DEP', 'dept', $hr, $csrf, $fin));
+    assert_eq(['role' => 'employee', 'permissions' => null], $add('RP-ADM', 'admin', $hr, $csrf), 'never an admin');
+    // the CEO while there is none; the next one is the admin's to make
+    assert_eq('ceo', $add('RP-CEO', 'ceo', $hr, $csrf)['role']);
+    $ceo = (int) DB::val("SELECT id FROM employees WHERE code = 'RP-CEO'");
+    assert_eq($ceo, (int) DB::val("SELECT value FROM settings WHERE `key` = 'ceo_id'"));
+    assert_eq(['dept', 'employee', 'finance', 'hr'], $options("$base/employees/create", $hr));
+    assert_eq('employee', $add('RP-CEO2', 'ceo', $hr, $csrf)['role']);
+    assert_eq('ceo', DB::val('SELECT role FROM users WHERE employee_id = ?', [$ceo]), 'the CEO stays');
+
+    // Fingerprint & login tab: an employee login can be given a role; then it opens office pages and only the admin changes it
+    $emp = (int) DB::val("SELECT id FROM employees WHERE code = 'RP-EMP'");
+    $save = static fn (string $as, string $csrf, array $f) => http('POST', "$base/employees/$emp/account", http_build_query(['_csrf' => $csrf, 'username' => 'rp-emp', 'active' => '1'] + $f), 'application/x-www-form-urlencoded', [$as]);
+    $role = static fn () => DB::val('SELECT role FROM users WHERE employee_id = ?', [$emp]);
+    assert_eq(['dept', 'employee', 'finance', 'hr'], $options("$base/employees/$emp?tab=access", $hr));
+    $save($hr, $csrf, ['password' => 'newpass12']);
+    assert_eq('employee', $role(), 'a new password alone keeps the role');
+    $save($hr, $csrf, ['role' => 'admin']);
+    assert_eq('employee', $role());
+    $save($hr, $csrf, ['role' => 'finance']);
+    assert_eq('finance', $role());
+    assert_eq([], $options("$base/employees/$emp?tab=access", $hr));
+    $save($hr, $csrf, ['role' => 'employee']);
+    assert_eq('finance', $role(), 'now only the admin changes it');
+
+    // HR without some pages cannot make an HR login that opens them; someone with only the Employees page picks no role
+    DB::insert('users', ['username' => 'rp.hr2', 'password_hash' => password_hash('rphrpass2', PASSWORD_DEFAULT), 'role' => 'hr', 'permissions' => 'employees,attendance']);
+    DB::insert('users', ['username' => 'rp.page', 'password_hash' => password_hash('rppage123', PASSWORD_DEFAULT), 'role' => 'employee', 'permissions' => 'employees']);
+    foreach (['rp.hr2' => 'rphrpass2', 'rp.page' => 'rppage123'] as $user => $password) {
+        $as = web_login($base, $user, $password);
+        [, $page] = http('GET', "$base/employees/create", '', 'text/plain', [$as]);
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        $got = $add($user === 'rp.hr2' ? 'RP-LESS' : 'RP-NONE', 'hr', $as, $m[1]);
+        assert_eq($user === 'rp.hr2' ? ['role' => 'hr', 'permissions' => 'employees,attendance'] : ['role' => 'employee', 'permissions' => null], $got, $user);
+        assert_eq($user === 'rp.hr2', $options("$base/employees/create", $as) !== [], $user);
+    }
+    DB::insert('users', ['username' => 'rp.admin', 'password_hash' => password_hash('rpadmin12', PASSWORD_DEFAULT), 'role' => 'admin']);
+    $admin = web_login($base, 'rp.admin', 'rpadmin12');
+    assert_eq(['dept', 'employee', 'finance', 'hr', 'ceo', 'admin'], $options("$base/employees/create", $admin), 'the admin picks any');
+
+    DB::run("DELETE FROM employees WHERE code LIKE 'RP-%'"); // their logins go with them
+    DB::run("DELETE FROM users WHERE username LIKE 'rp.%'");
+    foreach ($ceoLogins as $id) {
+        DB::update('users', ['role' => 'ceo'], 'id = ?', [(int) $id]);
+    }
+    Settings::set('ceo_id', (string) $ceoWas);
+});
+
 test('teams: the team leader approves first, sees the team, and the employee\'s own leader still wins', function () {
     $bank = DB::insert('companies', ['name' => 'Team Bank', 'kind' => 'bank']);
     $d = DB::insert('departments', ['name' => 'Collection']);

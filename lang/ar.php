@@ -1738,6 +1738,7 @@ return [
     'Shifts: start, end, grace period and days off' => 'الورديات: البداية والنهاية والسماح وأيام الإجازة',
     'Also set by HR' => 'حاجات تانية الـ HR بيحددها',
     'Leave types and their days' => 'أنواع الإجازات وأيامها',
+    'later only the admin changes an office role' => 'بعد الحفظ، أي دور بيفتح صفحات الإدارة الأدمن بس يغيّره',
     // The 12-hour clock
     'AM' => 'ص',
     'PM' => 'م',
