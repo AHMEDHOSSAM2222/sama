@@ -11,11 +11,13 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 38;
+    public const SCHEMA_VERSION = 39;
     /** The rules of the company's attendance policy: an upgrade to it puts these at their values in Settings::DEFAULTS. */
     public const POLICY_SETTINGS = ['late_mode', 'late_show_free', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
         'absence_repeat_days', 'tampering_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'overtime_mode', 'overtime_rate', 'overtime_hour_rate',
         'overtime_round_minutes', 'overtime_round_way', 'permission_max_per_month', 'permission_max_hours_each', 'permission_max_hours_month'];
+    /** Leave in the first year of service, annual and casual together. */
+    private const FIRST_YEAR_DAYS = 15;
     /** The policy's second shift, 8:00 – 4:00. */
     public const INTERNATIONAL_SHIFT = 'التحصيل الدولي والتتبع';
 
@@ -89,6 +91,7 @@ final class Installer
                 ]);
             }
             self::casualFromAnnual();
+            self::firstYearDays();
         }
     }
 
@@ -98,6 +101,20 @@ final class Installer
         if (!DB::val("SELECT 1 FROM shifts WHERE start_time = '08:00:00' AND end_time = '16:00:00' LIMIT 1")) {
             DB::insert('shifts', ['name' => self::INTERNATIONAL_SHIFT, 'start_time' => '08:00:00', 'end_time' => '16:00:00', 'grace_minutes' => 15,
                 'weekend_days' => AttendanceEngine::defaultShift()['weekend_days']]);
+        }
+    }
+
+    /** The first year of service has 15 days in all, casual leave included: the annual leave gets what is left of them, when it has more. */
+    private static function firstYearDays(): void
+    {
+        $annual = DB::all("SELECT a.id, a.days_per_year, (SELECT COALESCE(SUM(c.days_per_year), 0) FROM leave_types c WHERE c.counts_from_id = a.id) AS parts
+                             FROM leave_types a WHERE a.days_per_year IS NOT NULL AND a.counts_from_id IS NULL AND a.first_year_days IS NULL
+                              AND (a.name LIKE '%annual%' OR a.name LIKE '%اعتياد%' OR a.name LIKE '%سنوي%')");
+        foreach (count($annual) === 1 ? $annual : [] as $t) {
+            $first = self::FIRST_YEAR_DAYS - (float) $t['parts'];
+            if ($first >= 0 && $first < (float) $t['days_per_year']) {
+                DB::update('leave_types', ['first_year_days' => $first], 'id = ?', [$t['id']]);
+            }
         }
     }
 
@@ -396,6 +413,11 @@ final class Installer
         }
         if ($version < 38) { // the policy above, and lateness inside the grace period is counted (without a deduction)
             PayrollService::recalculateDrafts();
+        }
+        if ($version < 39) { // leave years start on the hire date; 15 days in the first one, 21 from the second
+            if (self::addColumn('leave_types', 'first_year_days', 'DECIMAL(5,1) NULL AFTER days_per_year')) {
+                self::firstYearDays();
+            }
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

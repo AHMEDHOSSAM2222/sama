@@ -290,8 +290,8 @@ test('leave requests check overlap and balance', function () use ($emp, $annual)
     assert_throws(fn () => LeaveService::create($emp, $annual, '2025-04-01', '2025-05-15', ''), DomainException::class, 'balance');
     $id = LeaveService::create($emp, $annual, '2025-04-01', '2025-04-03', 'trip');
     assert_eq('3.0', DB::val('SELECT days FROM leave_requests WHERE id = ?', [$id]));
-    $b = array_values(array_filter(LeaveService::balances($emp, 2025), fn ($b) => (int) $b['type']['id'] === $annual))[0];
-    assert_eq([14.0, 1.0, 3.0, 10.0], [$b['entitled'], $b['used'], $b['pending'], $b['remaining']]);
+    $b = array_values(array_filter(LeaveService::balances($emp, '2025-12-31'), fn ($b) => (int) $b['type']['id'] === $annual))[0];
+    assert_eq([8.0, 1.0, 3.0, 4.0], [$b['entitled'], $b['used'], $b['pending'], $b['remaining']]);
 });
 
 // ================================================================= payroll
@@ -878,7 +878,7 @@ test('leave types with a waiting period open after N months of service', functio
     assert_throws(fn () => LeaveService::create($new, $annual, '2025-04-14', '2025-04-15', ''), DomainException::class, 'after 3 months');
     $id = LeaveService::create($new, $annual, '2025-05-12', '2025-05-12', '');
     assert_true($id > 0);
-    $b = array_values(array_filter(LeaveService::balances($new, 2025), fn ($b) => (int) $b['type']['id'] === $annual))[0];
+    $b = array_values(array_filter(LeaveService::balances($new, '2025-12-31'), fn ($b) => (int) $b['type']['id'] === $annual))[0];
     assert_eq('2025-05-10', $b['available_from']);
     DB::update('leave_types', ['waiting_months' => 0], 'id = ?', [$annual]);
 });
@@ -4565,9 +4565,9 @@ test('lists in pages: the page number is clamped and the page links keep the fil
 test('leave balances of many employees at once match one by one', function () {
     foreach (DB::all('SELECT DISTINCT YEAR(start_date) AS y FROM leave_requests') as ['y' => $year]) {
         $hire = array_column(DB::all('SELECT id, hire_date FROM employees'), 'hire_date', 'id');
-        $many = LeaveService::balancesFor($hire, (int) $year);
+        $many = LeaveService::balancesFor($hire, "$year-07-01");
         foreach (array_keys($hire) as $id) {
-            assert_eq(LeaveService::balances((int) $id, (int) $year), $many[$id], "employee $id, $year");
+            assert_eq(LeaveService::balances((int) $id, "$year-07-01"), $many[$id], "employee $id, $year");
         }
     }
 });
@@ -5179,10 +5179,10 @@ test('web: leave balances end with the absent days', function () use ($base) {
     assert_true($code === 200 && str_contains($page, 'Absent days'), 'a column on the balances page');
     $emp = (int) DB::val("SELECT id FROM employees WHERE code = 'CQ-EMP'");
     [, $page] = http('GET', "$base/employees/$emp", '', 'text/plain', [$hr]);
-    assert_true(str_contains($page, 'Absent days this year'), 'on the employee\'s leave tab');
+    assert_true(str_contains($page, 'Absent days in ' . date('Y')), 'on the employee\'s leave tab');
     $me = web_login($base, 'cq.emp', 'cqemp1234');
-    assert_true(str_contains(http('GET', "$base/me", '', 'text/plain', [$me])[1], 'Absent days this year'), 'on My day');
-    assert_true(str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'Absent days this year'), 'under My leaves');
+    assert_true(str_contains(http('GET', "$base/me", '', 'text/plain', [$me])[1], 'Absent days in ' . date('Y')), 'on My day');
+    assert_true(str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'Absent days in ' . date('Y')), 'under My leaves');
 });
 
 test('leave balances: the total balance of 21 days is annual 14 + casual 7, shown first, each type with its own days', function () {
@@ -5205,7 +5205,7 @@ test('leave balances: the total balance of 21 days is annual 14 + casual 7, show
     $req($annual, '2025-02-02', 3, 'approved');
     $req($casual, '2025-03-02', 2, 'approved');
     $req($casual, '2025-04-06', 1, 'pending');
-    $b = LeaveService::balances($emp, 2025);
+    $b = LeaveService::balances($emp, '2025-12-31');
     $a = $row($b, $annual);
     $c = $row($b, $casual);
     assert_eq([14.0, 3.0, 0.0, 11.0], [$a['entitled'], $a['used'], $a['pending'], $a['remaining']], 'annual: its own 14 days');
@@ -5213,7 +5213,7 @@ test('leave balances: the total balance of 21 days is annual 14 + casual 7, show
     assert_eq(['ids' => [$annual, $casual], 'names' => ['Annual leave', 'Casual leave'], 'entitled' => 21.0, 'used' => 5.0, 'pending' => 1.0, 'remaining' => 15.0], $a['pool'], 'the total: 21');
     assert_eq(null, $c['pool'], 'the total is on the first type only');
     assert_eq([$a['pool']], LeaveService::pools($b));
-    assert_eq($b, LeaveService::balancesFor([$emp => '2020-01-01'], 2025)[$emp], 'many at once gives the same');
+    assert_eq($b, LeaveService::balancesFor([$emp => '2020-01-01'], '2025-12-31')[$emp], 'many at once gives the same');
     assert_throws(static fn () => LeaveService::create($emp, $casual, '2025-06-01', '2025-06-30', null), \DomainException::class, 'Not enough Casual leave balance (4 days left)');
 
     // shown as: Total balance 21 · Annual 14 · Casual 7 · Sick · Unpaid
@@ -5222,13 +5222,13 @@ test('leave balances: the total balance of 21 days is annual 14 + casual 7, show
 
     // each type stops at its own days; the total is what is left of both
     $req($annual, '2025-05-04', 11, 'approved');
-    $b = LeaveService::balances($emp, 2025);
+    $b = LeaveService::balances($emp, '2025-12-31');
     assert_eq([0.0, 4.0, 4.0], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)[0]['remaining']]);
     assert_throws(static fn () => LeaveService::create($emp, $annual, '2025-06-01', '2025-06-01', null), \DomainException::class, 'Not enough Annual leave balance (0 days left)');
 
     // HR takes casual leave out of the total: the same days, no total
     DB::update('leave_types', ['counts_from_id' => null], 'id = ?', [$casual]);
-    $b = LeaveService::balances($emp, 2025);
+    $b = LeaveService::balances($emp, '2025-12-31');
     assert_eq([0.0, 4.0, []], [$row($b, $annual)['remaining'], $row($b, $casual)['remaining'], LeaveService::pools($b)]);
     assert_eq(['Annual leave', 'Casual leave'], array_slice(array_map(static fn ($r) => $r['balance']['type']['name'], LeaveService::display($b)), 0, 2));
     DB::update('leave_types', ['counts_from_id' => $annual], 'id = ?', [$casual]);
@@ -5308,11 +5308,11 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     [, $page] = http('GET', "$base/leave-types", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'Total balance') && !str_contains($page, 'Annual leave + Casual leave') && str_contains($page, 'Part of the total balance of')
         && str_contains($page, 'name="counts_from_id"'));
-    assert_eq(2, preg_match_all('#<td class="right num">21</td>#', $page), 'the total of 21 days on the annual and the casual row');
+    assert_eq(2, preg_match_all('#<td class="right num">21<br><small class="muted">first year: 15</small></td>#', $page), 'the total of 21 days on the annual and the casual row, 15 in the first year');
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
-    $save = static function (int $id, string $from, ?string $days = null) use ($base, $hr, $m): void {
+    $save = static function (int $id, string $from, ?string $days = null, ?string $first = null) use ($base, $hr, $m): void {
         $t = DB::one('SELECT * FROM leave_types WHERE id = ?', [$id]);
-        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'days_per_year' => $days ?? (string) (float) $t['days_per_year'],
+        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'first_year_days' => $first ?? (string) $t['first_year_days'], 'days_per_year' => $days ?? (string) (float) $t['days_per_year'],
             'counts_from_id' => $from, 'paid' => $t['paid'] ? '1' : '', 'waiting_months' => $t['waiting_months'], 'requires_attachment' => $t['requires_attachment'] ? '1' : '', 'color' => $t['color']]),
             'application/x-www-form-urlencoded', [$hr]);
     };
@@ -5328,6 +5328,94 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     $save($casual, (string) $annual, '');
     assert_eq('7.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$casual]), 'an unlimited part is refused');
     assert_eq('14.0', (string) DB::val('SELECT days_per_year FROM leave_types WHERE id = ?', [$annual]), 'the rest of the type is kept');
+    $first = static fn (int $id) => DB::val('SELECT first_year_days FROM leave_types WHERE id = ?', [$id]);
+    $save($annual, '', null, '10');
+    assert_eq('10.0', $first($annual), 'HR changes the days of the first year');
+    $save($annual, '', null, '-1');
+    assert_eq('10.0', $first($annual), 'a wrong number is refused');
+    $save($annual, '', null, '');
+    assert_eq(null, $first($annual), 'empty: like the other years');
+    $save($annual, '', null, '8');
+
+    // the leave year on the pages: in the first year, and without a hire date
+    DB::update('employees', ['hire_date' => add_days(today(), -40)], 'id = ?', [$emp]);
+    $none = DB::insert('employees', ['code' => 'SB-0', 'first_name' => 'Aa', 'last_name' => 'Nodate', 'hire_date' => null]);
+    assert_true(str_contains(http('GET', "$base/me", '', 'text/plain', [$me])[1], fmt_date(add_days(today(), -40))) && str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'first year'));
+    foreach (['', '?year=' . ((int) date('Y') + 1), '?year=' . ((int) date('Y') - 1)] as $q) {
+        [$code, $page] = http('GET', "$base/leaves/balances$q", '', 'text/plain', [$hr]);
+        assert_true($code === 200 && str_contains($page, 'no hire date') && str_contains($page, 'Employees without a hire date:'), "balances$q");
+    }
+    assert_eq(200, http('GET', "$base/employees/$emp/export", '', 'text/plain', [$hr])[0]);
+    DB::run('DELETE FROM employees WHERE id = ?', [$none]);
+    DB::update('employees', ['hire_date' => '2020-01-01'], 'id = ?', [$emp]);
+});
+
+test('leave years start on the hire date: 15 days in the first year with 7 casual, 21 from the second', function () {
+    $y = static fn (?string $hire, string $on) => array_values(LeaveService::leaveYear($hire, $on));
+    assert_eq(['2025-10-01', '2026-09-30', 1], $y('2025-10-01', '2025-10-01'));
+    assert_eq(['2025-10-01', '2026-09-30', 1], $y('2025-10-01', '2026-09-30'), 'the last day of the first year');
+    assert_eq(['2026-10-01', '2027-09-30', 2], $y('2025-10-01', '2026-10-01'));
+    assert_eq(['2029-10-01', '2030-09-30', 5], $y('2025-10-01', '2030-01-15'));
+    assert_eq(['2025-10-01', '2026-09-30', 1], $y('2025-10-01', '2025-03-01'), 'before they start');
+    assert_eq(['2025-01-01', '2025-12-31', 1], $y('2025-01-01', '2025-12-31'));
+    assert_eq(['2025-03-01', '2026-02-28', 2], $y('2024-02-29', '2025-12-01'), 'hired on 29 February');
+    assert_eq(['2024-02-29', '2025-02-28', 1], $y('2024-02-29', '2025-02-28'));
+    assert_eq(['2026-01-01', '2026-12-31', 0], $y(null, '2026-05-05'), 'no hire date: the calendar year');
+
+    $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
+    $casual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Casual leave'");
+    assert_eq(['8.0', null], [DB::val('SELECT first_year_days FROM leave_types WHERE id = ?', [$annual]), DB::val('SELECT first_year_days FROM leave_types WHERE id = ?', [$casual])]);
+    $waiting = DB::val('SELECT waiting_months FROM leave_types WHERE id = ?', [$annual]);
+    DB::update('leave_types', ['waiting_months' => 3], 'id = ?', [$annual]);
+    $emp = DB::insert('employees', ['code' => 'LY-1', 'first_name' => 'Leave', 'last_name' => 'Year', 'hire_date' => '2025-10-01']);
+    $left = static function (string $on) use ($emp, $annual, $casual): array {
+        $b = array_column(array_map(static fn ($b) => ['id' => (int) $b['type']['id'], 'b' => $b], LeaveService::balances($emp, $on)), 'b', 'id');
+        return [$b[$annual]['entitled'], $b[$casual]['entitled'], $b[$annual]['pool']['entitled'], $b[$annual]['remaining'], $b[$annual]['pool']['remaining']];
+    };
+    assert_eq([8.0, 7.0, 15.0, 8.0, 15.0], $left('2025-12-31'));
+    assert_eq([14.0, 7.0, 21.0, 14.0, 21.0], $left('2026-10-01'));
+    assert_throws(static fn () => LeaveService::create($emp, $annual, '2025-12-28', '2025-12-28', null), DomainException::class, 'after 3 months');
+    // the first year does not start again on 1 January
+    LeaveService::create($emp, $annual, '2026-01-04', '2026-01-08', null); // Sunday to Thursday
+    LeaveService::create($emp, $annual, '2026-08-02', '2026-08-03', null);
+    assert_eq([8.0, 7.0, 15.0, 1.0, 8.0], $left('2026-08-30'));
+    assert_throws(static fn () => LeaveService::create($emp, $annual, '2026-09-06', '2026-09-07', null), DomainException::class, 'Not enough Annual leave balance (1 days left)');
+    // over the anniversary: 30 September from the first year, 1 October from the second
+    LeaveService::create($emp, $annual, '2026-09-30', '2026-10-01', null);
+    assert_eq([0.0, 13.0], [$left('2026-09-30')[3], $left('2026-10-01')[3]]);
+    assert_throws(static fn () => LeaveService::create($emp, $annual, '2026-09-08', '2026-09-08', null), DomainException::class, '(0 days left)');
+    // everyone at once, each in their own year and on their own date
+    $old = DB::insert('employees', ['code' => 'LY-2', 'first_name' => 'Old', 'last_name' => 'Hand', 'hire_date' => '2015-05-05']);
+    $none = DB::insert('employees', ['code' => 'LY-3', 'first_name' => 'No', 'last_name' => 'Date', 'hire_date' => null]);
+    $all = LeaveService::balancesFor([$emp => '2025-10-01', $old => '2015-05-05', $none => null], [$emp => '2026-09-30', $old => '2026-01-01', $none => '2026-01-01']);
+    assert_eq([[$emp, 1, 15.0], [$old, 11, 21.0], [$none, 0, 21.0]], array_map(static fn ($id) => [$id, $all[$id][0]['year']['number'], LeaveService::pools($all[$id])[0]['entitled']], [$emp, $old, $none]));
+
+    DB::update('leave_types', ['waiting_months' => $waiting], 'id = ?', [$annual]);
+    DB::run('DELETE FROM leave_requests WHERE employee_id = ?', [$emp]);
+    DB::run('DELETE FROM employees WHERE id IN (?, ?, ?)', [$emp, $old, $none]);
+});
+
+test('upgrade: version 39 gives the first year 15 days, whatever HR called or set the types, once', function () {
+    $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
+    $casual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Casual leave'");
+    $upgrade = static function (array $a, array $c, bool $drop = true) use ($annual, $casual): ?string {
+        DB::update('leave_types', $a, 'id = ?', [$annual]);
+        DB::update('leave_types', $c, 'id = ?', [$casual]);
+        if ($drop) {
+            DB::pdo()->exec('ALTER TABLE leave_types DROP COLUMN first_year_days');
+        }
+        Settings::set('schema_version', '38');
+        Installer::migrate();
+        return DB::val('SELECT first_year_days FROM leave_types WHERE id = ?', [$annual]);
+    };
+    $linked = ['days_per_year' => 7, 'counts_from_id' => $annual];
+    assert_eq('8.0', $upgrade(['days_per_year' => 14], $linked), '15 with the 7 casual days');
+    assert_eq('8.0', $upgrade(['name' => 'إجازة اعتيادية', 'days_per_year' => 14], $linked), 'an Arabic name');
+    assert_eq('15.0', $upgrade(['days_per_year' => 21], ['counts_from_id' => null] + $linked), 'casual leave on its own');
+    assert_eq(null, $upgrade(['days_per_year' => 8], $linked), 'no more than 15 already');
+    DB::update('leave_types', ['first_year_days' => 5], 'id = ?', [$annual]);
+    assert_eq('5.0', $upgrade(['days_per_year' => 14], $linked, false), 'HR\'s number stays');
+    DB::update('leave_types', ['name' => 'Annual leave', 'first_year_days' => 8], 'id = ?', [$annual]);
 });
 
 test('web: phone and laptop fingerprint is an extra that only the admin turns on; normally attendance comes from the terminals', function () use ($base) {
@@ -5456,17 +5544,29 @@ test('an overlapping mission and permission excuse the same minutes only once', 
     assert_eq(30, AttendanceEngine::compute($d, $d)[$reviewEmp]['days'][$d]['late']);
 });
 
-test('one leave request reserves working days in both years and checks the second balance', function () use ($reviewEmp) {
+test('one leave request reserves working days in both leave years and checks the second balance', function () use ($reviewEmp) {
     $type = DB::insert('leave_types', ['name' => 'Year boundary', 'days_per_year' => 1, 'waiting_months' => 0]);
-    $id = LeaveService::create($reviewEmp, $type, '2025-12-31', '2026-01-01', null);
-    foreach ([2025, 2026] as $year) {
-        $rows = array_filter(LeaveService::balances($reviewEmp, $year), static fn ($b) => (int) $b['type']['id'] === $type);
-        assert_eq(1.0, reset($rows)['pending']);
+    $hired = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$reviewEmp]);
+    $pending = static function (string $on) use ($reviewEmp, $type): float {
+        $rows = array_filter(LeaveService::balances($reviewEmp, $on), static fn ($b) => (int) $b['type']['id'] === $type);
+        return reset($rows)['pending'];
+    };
+    foreach ([null, '2024-01-01', '2024-10-08'] as $hire) { // the calendar year, a hire date on 1 January, and one in the middle of the year
+        DB::update('employees', ['hire_date' => $hire], 'id = ?', [$reviewEmp]);
+        [$last, $first, $later] = $hire === '2024-10-08' ? ['2025-10-07', '2025-10-08', '2025-10-13'] : ['2025-12-31', '2026-01-01', '2026-01-05'];
+        $id = LeaveService::create($reviewEmp, $type, $last, $first, null);
+        assert_eq([1.0, 1.0, 0.0], [$pending($last), $pending($first), $pending('2028-01-01')]);
+        assert_eq(2, count(json_decode(DB::val('SELECT days_by_year FROM leave_requests WHERE id = ?', [$id]), true)));
+        assert_throws(fn () => LeaveService::create($reviewEmp, $type, $later, $later, null), DomainException::class);
+        DB::update('leave_requests', ['days_by_year' => null], 'id = ?', [$id]);
+        assert_eq([1.0, 1.0], [$pending($last), $pending($first)], 'worked out from the calendar when nothing was saved with it');
+        if ($hire !== '2024-10-08') {
+            DB::update('leave_requests', ['days_by_year' => '{"2025":2,"2026":3}'], 'id = ?', [$id]);
+            assert_eq([2.0, 3.0], [$pending($last), $pending($first)], 'saved by calendar year, before version 39');
+        }
+        DB::run('DELETE FROM leave_requests WHERE id = ?', [$id]);
     }
-    assert_throws(fn () => LeaveService::create($reviewEmp, $type, '2026-01-05', '2026-01-05', null), DomainException::class);
-    DB::update('leave_requests', ['days_by_year' => null], 'id = ?', [$id]);
-    $rows = array_filter(LeaveService::balances($reviewEmp, 2026), static fn ($b) => (int) $b['type']['id'] === $type);
-    assert_eq(1.0, reset($rows)['pending']);
+    DB::update('employees', ['hire_date' => $hired], 'id = ?', [$reviewEmp]);
 });
 
 test('recalculation refuses a submitted or finalized payroll even after a stale draft check', function () {

@@ -27,13 +27,64 @@ final class LeaveService
         return $days;
     }
 
-    private static function annualDays(int $employeeId, string $start, string $end): array
+    /**
+     * The leave year a date falls in. Each employee has their own: it starts on the day they were hired and on every
+     * anniversary of it, and brings a new balance. Without a hire date it is the calendar year (number 0).
+     * @return array{from:string,to:string,number:int} number 1 = the first year of service, which may have fewer days
+     */
+    public static function leaveYear(?string $hireDate, string $on): array
+    {
+        if (!$hireDate) {
+            $year = substr($on, 0, 4);
+            return ['from' => "$year-01-01", 'to' => "$year-12-31", 'number' => 0];
+        }
+        $hire = new \DateTimeImmutable($hireDate);
+        $start = static fn (int $n): string => $hire->modify("+$n years")->format('Y-m-d');
+        $n = max(0, (int) substr($on, 0, 4) - (int) $hire->format('Y'));
+        if ($n > 0 && $start($n) > $on) {
+            $n--;
+        }
+        return ['from' => $start($n), 'to' => add_days($start($n + 1), -1), 'number' => $n + 1];
+    }
+
+    /** The date that stands for a year in a report: today, or the last day of another year. */
+    public static function yearDate(int $year): string
+    {
+        return $year === (int) substr(today(), 0, 4) ? today() : sprintf('%04d-12-31', $year);
+    }
+
+    /** Days a leave type gives in a leave year (null = unlimited). @param array $type row of leave_types */
+    public static function entitlement(array $type, int $yearNumber): ?float
+    {
+        if ($type['days_per_year'] === null) {
+            return null;
+        }
+        return (float) ($yearNumber === 1 ? $type['first_year_days'] ?? $type['days_per_year'] : $type['days_per_year']);
+    }
+
+    /** Working days of a request in each leave year it touches. @return array<string,float> first day of the leave year => days */
+    private static function daysByLeaveYear(int $employeeId, ?string $hireDate, string $start, string $end): array
     {
         $parts = [];
-        for ($year = (int) substr($start, 0, 4); $year <= (int) substr($end, 0, 4); $year++) {
-            $parts[$year] = self::workingDays($employeeId, max($start, "$year-01-01"), min($end, "$year-12-31"));
+        for ($from = $start; $from <= $end; $from = add_days($year['to'], 1)) {
+            $year = self::leaveYear($hireDate, $from);
+            $parts[$year['from']] = self::workingDays($employeeId, $from, min($end, $year['to']));
         }
         return $parts;
+    }
+
+    /** Days of a stored request that belong to one leave year. */
+    private static function daysWithin(array $request, array $year): float
+    {
+        if ($request['start_date'] >= $year['from'] && $request['end_date'] <= $year['to']) {
+            return (float) $request['days'];
+        }
+        // It goes over into another leave year: what was saved with it, else worked out from the calendar. Requests from
+        // before leave years started on the hire date were saved by calendar year.
+        $saved = $request['days_by_year'] !== null ? json_decode($request['days_by_year'], true, 512, JSON_THROW_ON_ERROR) : [];
+        $calendar = str_ends_with($year['from'], '-01-01') ? (int) substr($year['from'], 0, 4) : -1;
+        return (float) ($saved[$year['from']] ?? $saved[$calendar]
+            ?? self::workingDays((int) $request['employee_id'], max($request['start_date'], $year['from']), min($request['end_date'], $year['to'])));
     }
 
     /** First day the employee may use a leave type (hire date + waiting months), or null when there is no wait. */
@@ -46,15 +97,15 @@ final class LeaveService
     }
 
     /**
-     * One row per leave type, each with its own days. Types that share a total balance (annual 14 + casual 7 = 21):
+     * The balances of the leave year that $on falls in: one row per leave type, each with its own days. Types that share a total balance (annual 14 + casual 7 = 21):
      * the part has 'counts_from' (the first type of the total), and that first type has 'pool': the total of all its
-     * parts (ids, names, entitled, used, pending, remaining).
-     * @return list<array{type:array,entitled:?float,used:float,pending:float,remaining:?float,available_from:?string,locked:bool,counts_from:?array,pool:?array}>
+     * parts (ids, names, entitled, used, pending, remaining). 'year' is the leave year.
+     * @return list<array{type:array,year:array,entitled:?float,used:float,pending:float,remaining:?float,available_from:?string,locked:bool,counts_from:?array,pool:?array}>
      */
-    public static function balances(int $employeeId, int $year): array
+    public static function balances(int $employeeId, string $on): array
     {
         $hire = DB::val('SELECT hire_date FROM employees WHERE id = ?', [$employeeId]);
-        return self::balancesFor([$employeeId => $hire], $year)[$employeeId];
+        return self::balancesFor([$employeeId => $hire], $on)[$employeeId];
     }
 
     /**
@@ -90,10 +141,15 @@ final class LeaveService
     /**
      * Balances of many employees with two queries in all (the balances page lists everyone).
      * @param array<int, ?string> $hireDates employee id => hire date
+     * @param string|array<int, string> $on one date for all, or employee id => date
      * @return array<int, list<array>> employee id => what balances() returns
      */
-    public static function balancesFor(array $hireDates, int $year): array
+    public static function balancesFor(array $hireDates, string|array $on): array
     {
+        $years = [];
+        foreach ($hireDates as $id => $hire) {
+            $years[$id] = self::leaveYear($hire ?: null, is_array($on) ? $on[$id] : $on);
+        }
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         $usage = [];
         if ($hireDates) {
@@ -101,20 +157,16 @@ final class LeaveService
             $rows = DB::all(
                 "SELECT employee_id, leave_type_id, status, start_date, end_date, days, days_by_year FROM leave_requests
                   WHERE employee_id IN (" . DB::in($ids) . ") AND start_date <= ? AND end_date >= ? AND status IN ('approved','pending')",
-                [...$ids, "$year-12-31", "$year-01-01"]
+                [...$ids, max(array_column($years, 'to')), min(array_column($years, 'from'))]
             );
             foreach ($rows as $r) {
                 $id = (int) $r['employee_id'];
+                if ($r['start_date'] > $years[$id]['to'] || $r['end_date'] < $years[$id]['from']) {
+                    continue; // another leave year of this employee
+                }
                 $type = (int) $r['leave_type_id'];
                 $status = $r['status'];
-                $days = (float) $r['days'];
-                if (substr($r['start_date'], 0, 4) !== substr($r['end_date'], 0, 4)) {
-                    // Older requests predate the snapshot. Reconstruct them from the available calendar.
-                    $parts = $r['days_by_year'] !== null ? json_decode($r['days_by_year'], true, 512, JSON_THROW_ON_ERROR)
-                        : self::annualDays($id, $r['start_date'], $r['end_date']);
-                    $days = (float) ($parts[$year] ?? 0);
-                }
-                $usage[$id][$type][$status] = ($usage[$id][$type][$status] ?? 0) + $days;
+                $usage[$id][$type][$status] = ($usage[$id][$type][$status] ?? 0) + self::daysWithin($r, $years[$id]);
             }
         }
         $today = today();
@@ -125,12 +177,13 @@ final class LeaveService
             $rows = [];
             foreach ($types as $t) {
                 $id = (int) $t['id'];
-                $entitled = $t['days_per_year'] === null ? null : (float) $t['days_per_year'];
+                $entitled = self::entitlement($t, $years[$employeeId]['number']);
                 $used = $usage[$employeeId][$id]['approved'] ?? 0.0;
                 $pending = $usage[$employeeId][$id]['pending'] ?? 0.0;
                 $from = self::availableFrom($hire, (int) $t['waiting_months']);
                 $rows[$id] = [
                     'type' => $t,
+                    'year' => $years[$employeeId],
                     'entitled' => $entitled,
                     'used' => $used,
                     'pending' => $pending,
@@ -242,7 +295,7 @@ final class LeaveService
                     ':type' => $type['name'], ':n' => (int) $type['waiting_months'], ':date' => fmt_date($availableFrom),
                 ]));
             }
-            $parts = self::annualDays($employeeId, $start, $end);
+            $parts = self::daysByLeaveYear($employeeId, $hire ?: null, $start, $end);
             $days = array_sum($parts);
             if ($days <= 0) {
                 throw new \DomainException(__('The selected period has no working days.'));
@@ -255,8 +308,8 @@ final class LeaveService
             if ($overlap) {
                 throw new \DomainException(__('This period overlaps another leave request.'));
             }
-            foreach (array_filter($parts) as $year => $charged) {
-                foreach (self::balances($employeeId, $year) as $b) {
+            foreach (array_filter($parts) as $yearStart => $charged) {
+                foreach (self::balances($employeeId, $yearStart) as $b) {
                     if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $charged > $b['remaining']) {
                         throw new \DomainException(__('Not enough :type balance (:left days left).', [
                             ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),

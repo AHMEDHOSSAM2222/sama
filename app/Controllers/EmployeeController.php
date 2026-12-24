@@ -221,7 +221,7 @@ final class EmployeeController
             'days'     => $att['days'] ?? [],
             'summary'  => $att ? AttendanceEngine::totals($att) : null,
             'shift'    => $att['employee']['shift'] ?? null,
-            'balances' => LeaveService::balances($eid, (int) date('Y')),
+            'balances' => LeaveService::balances($eid, today()),
             'absent'   => LeaveService::absences([$eid], (int) date('Y'))[$eid],
             'counts'   => [
                 'leaves' => (int) DB::val("SELECT COUNT(*) FROM leave_requests WHERE employee_id = ? AND status = 'pending'", [$eid]),
@@ -277,7 +277,7 @@ final class EmployeeController
         $emp = $this->find((int) $id);
         $eid = (int) $emp['id'];
         $year = (int) (input_int('year') ?? date('Y'));
-        $yearBalances = LeaveService::balances($eid, $year);
+        $yearBalances = LeaveService::balances($eid, LeaveService::yearDate($year));
         $from = max("$year-01-01", (string) ($emp['hire_date'] ?: "$year-01-01"));
         $to = min("$year-12-31", today());
         $days = $from <= $to ? (AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid]['days'] ?? []) : [];
@@ -312,11 +312,11 @@ final class EmployeeController
                 'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), excel_time($d['in']),
                     excel_time($d['out']), $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
-            ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from'],
+            ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from', 'Leave year from', 'To'],
                 'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts
-                    ? [__('Total balance'), $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '']
+                    ? [__('Total balance'), $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '', $yearBalances[0]['year']['from'], $yearBalances[0]['year']['to']]
                     : [$r['balance']['type']['name'], $r['balance']['entitled'] ?? __('Unlimited'), $r['balance']['used'], $r['balance']['pending'],
-                        $r['balance']['remaining'] ?? __('Unlimited'), $r['balance']['available_from'] ?? ''], LeaveService::display($yearBalances))],
+                        $r['balance']['remaining'] ?? __('Unlimited'), $r['balance']['available_from'] ?? '', $r['balance']['year']['from'], $r['balance']['year']['to']], LeaveService::display($yearBalances))],
             ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],
                 'rows' => array_map(static fn ($l) => [$l['type_name'], $l['start_date'], $l['end_date'], (float) $l['days'], $l['reason'], __(ucfirst($l['status'])), $stepText($l, $leaveSteps[(int) $l['id']] ?? [])], $leaves)],
             ['name' => 'Permissions', 'headers' => ['Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status', 'Approval'],

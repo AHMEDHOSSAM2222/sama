@@ -46,7 +46,7 @@ final class MeController
             'selfPunch' => Settings::bool('allow_self_punch'),
             'ipAllowed' => ip_allowed(App::clientIp(), (string) Settings::get('punch_allowed_ips')),
             'month' => AttendanceEngine::totals($monthData[$id]),
-            'balances' => LeaveService::balances($id, (int) date('Y')),
+            'balances' => LeaveService::balances($id, today()),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'team' => $this->teamToday($id),
             'org' => $this->org($id),
@@ -125,7 +125,7 @@ final class MeController
         view('me/leaves', [
             'route' => Workflow::route($id),
             'title' => __('My leaves'),
-            'balances' => LeaveService::balances($id, (int) date('Y')),
+            'balances' => LeaveService::balances($id, today()),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'requests' => $requests,
             'steps' => Workflow::steps('leave', array_map('intval', array_column($requests, 'id'))),

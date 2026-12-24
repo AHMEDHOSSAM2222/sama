@@ -1,4 +1,5 @@
 <?php // the total balance first (annual 14 + casual 7 = 21), then its parts, then the other types, then absent days ?>
+<?php if ($balances): ?><p class="hint leave-year in-card"><?= e(__('Leave year')) ?>: <b><?= e(leave_year_text($balances[0]['year'])) ?></b></p><?php endif; ?>
 <div class="table-wrap"><table<?= ($compact ?? true) ? ' class="table-compact"' : '' ?>>
   <thead><tr><th><?= e(__('Type')) ?></th><th class="right"><?= e(__('Entitled')) ?></th><th class="right"><?= e(__('Used')) ?></th><th class="right"><?= e(__('Pending')) ?></th><th class="right"><?= e(__('Remaining')) ?></th></tr></thead>
   <tbody>
@@ -18,6 +19,6 @@
   <?php endforeach; ?>
   </tbody>
   <tfoot>
-    <tr><td><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></td><td colspan="4" class="right num"><b><?= e($absent ?? 0) ?></b></td></tr>
+    <tr><td><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days in :year', [':year' => date('Y')])) ?></td><td colspan="4" class="right num"><b><?= e($absent ?? 0) ?></b></td></tr>
   </tfoot>
 </table></div>

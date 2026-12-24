@@ -100,7 +100,7 @@ final class TeamController
             'total' => AttendanceEngine::totals($row),
             'punches' => AttendanceController::punchesByDay($id, $from, $to),
             'adjust' => MonthAdjustment::page($id, $month),
-            'balances' => LeaveService::balances($id, (int) date('Y')),
+            'balances' => LeaveService::balances($id, today()),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
             'requests' => $this->openRequests($id),
         ]);

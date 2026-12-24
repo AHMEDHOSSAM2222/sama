@@ -1,13 +1,16 @@
 <?= render('leaves/_tabs', ['active' => 'balances']) ?>
 <form class="toolbar" method="get" action="<?= e(url('/leaves/balances')) ?>">
-  <select name="year" data-autosubmit><?php for ($y = (int) date('Y') + 1; $y >= (int) date('Y') - 4; $y--): ?><option<?= selected($year, $y) ?>><?= $y ?></option><?php endfor; ?></select>
+  <select name="year" data-autosubmit aria-label="<?= e(__('Leave balances')) ?>"><?php for ($y = (int) date('Y') + 1; $y >= (int) date('Y') - 4; $y--): ?><option value="<?= $y ?>"<?= selected($year, $y) ?>><?= e($y === (int) date('Y') ? __('Today') : __('End of :year', [':year' => $y])) ?></option><?php endfor; ?></select>
+  <span class="hint"><?= e(__('Each employee\'s balance starts again on the date they were hired.')) ?></span>
 </form>
+<?php if ($noHireDate): ?><div class="alert alert-warn"><?= e(__('Employees without a hire date: :n. Their leave year starts on 1 January with the days of the second year, until HR adds the date.', [':n' => $noHireDate])) ?></div><?php endif; ?>
 <div class="card"><div class="table-wrap"><table>
   <?php $columns = $rows ? \App\Services\LeaveService::display($rows[0]['balances']) : []; // the total balance first, then its parts ?>
-  <thead><tr><th><?= e(__('Employee')) ?></th><?php foreach ($columns as $c): ?><?php if ($p = $c['pool']): ?><th class="right"><?= e(__('Total balance')) ?></th><?php else: ?><th class="right"><span class="dot" style="color:<?= e($c['balance']['type']['color']) ?>"></span> <?= e($c['balance']['type']['name']) ?></th><?php endif; ?><?php endforeach; ?><th class="right" title="<?= e(__('Working days with no punch, no leave and no mission, up to today')) ?>"><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days')) ?></th></tr></thead>
+  <thead><tr><th><?= e(__('Employee')) ?></th><th><?= e(__('Leave year')) ?></th><?php foreach ($columns as $c): ?><?php if ($p = $c['pool']): ?><th class="right"><?= e(__('Total balance')) ?></th><?php else: ?><th class="right"><span class="dot" style="color:<?= e($c['balance']['type']['color']) ?>"></span> <?= e($c['balance']['type']['name']) ?></th><?php endif; ?><?php endforeach; ?><th class="right" title="<?= e(__('Working days with no punch, no leave and no mission, up to today')) ?>"><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days')) ?></th></tr></thead>
   <tbody>
   <?php foreach ($rows as $r): ?>
     <tr><td><a href="<?= e(employee_url($r['employee']['id'])) ?>"><?= e(full_name($r['employee'])) ?></a></td>
+      <td class="nowrap"><?php if ($y = $r['balances'][0]['year'] ?? null): ?><small><?= e(fmt_date($y['from'])) ?> – <?= e(fmt_date($y['to'])) ?></small><?= $y['number'] === 1 ? '<br><span class="badge badge-info">' . e(__('first year')) . '</span>' : '' ?><?= $y['number'] === 0 ? '<br><span class="badge badge-late">' . e(__('no hire date')) . '</span>' : '' ?><?php endif; ?></td>
       <?php foreach (\App\Services\LeaveService::display($r['balances']) as $c): $b = $c['pool'] ?? $c['balance']; ?>
         <td class="right num<?= $c['pool'] ? ' cell-total' : '' ?>" title="<?= e(__('Used')) ?> <?= e((float) $b['used']) ?> · <?= e(__('Pending')) ?> <?= e((float) $b['pending']) ?>">
           <?php if ($b['entitled'] === null): ?><?= e((float) $b['used']) ?> <small class="muted"><?= e(__('used')) ?></small>

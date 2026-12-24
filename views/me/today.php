@@ -95,6 +95,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
     <div class="card">
       <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2><a class="btn btn-sm" href="<?= e(url('/me/leaves')) ?>"><?= e(__('Request leave')) ?></a></div>
       <div class="card-body">
+        <?php if ($balances): ?><p class="hint leave-year"><?= e(__('Leave year')) ?>: <b><?= e(leave_year_text($balances[0]['year'])) ?></b></p><?php endif; ?>
         <dl class="dl">
         <?php foreach (\App\Services\LeaveService::display($balances) as $row): if ($p = $row['pool']): ?>
           <dt><b><?= e(__('Total balance')) ?></b></dt><dd><b><?= e((float) $p['remaining']) ?> / <?= e((float) $p['entitled']) ?></b></dd>
@@ -102,7 +103,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
           <dt<?= $row['part'] ? ' class="part"' : '' ?>><span class="dot" style="color:<?= e($b['type']['color']) ?>"></span> <?= e($b['type']['name']) ?></dt>
           <dd><?= $b['entitled'] === null ? '<span class="muted">' . e(__('Unlimited')) . '</span>' : e((float) $b['remaining']) . ' / ' . e((float) $b['entitled']) ?></dd>
         <?php endif; endforeach; ?>
-          <dt><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days this year')) ?></dt><dd><b><?= e($absent) ?></b></dd>
+          <dt><span class="dot" style="color:var(--c-absent)"></span> <?= e(__('Absent days in :year', [':year' => date('Y')])) ?></dt><dd><b><?= e($absent) ?></b></dd>
         </dl>
       </div>
     </div>

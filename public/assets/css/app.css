@@ -640,6 +640,9 @@ input.in-line { display: inline-block; width: 58px; padding: 2px 6px; text-align
 .chips span { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 13px; }
 .pay-example { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .card-body details > summary { cursor: pointer; color: var(--primary-strong); font-weight: 500; }
+/* leave year of an employee, above their balances */
+.leave-year { margin: 0 0 10px; }
+.leave-year.in-card { margin: 0; padding: 10px 16px; }
 @media (max-width: 560px) {
   .rule-rows > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .late-step { grid-template-columns: 44px 116px minmax(0, 1fr) 28px; gap: 6px; }

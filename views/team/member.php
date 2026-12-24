@@ -4,7 +4,7 @@
 ]) ?>
 <div class="grid grid-2" style="margin-top:16px">
   <div class="card">
-    <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
+    <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2></div>
     <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent]) ?>
   </div>
   <div class="card">

@@ -116,7 +116,7 @@ if ($tab === 'access') {
     <?php endif; ?>
   </div>
   <div class="card">
-    <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2><a class="btn btn-sm" href="<?= e($tabUrl('leaves')) ?>"><?= e(__('Leaves')) ?></a></div>
+    <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2><a class="btn btn-sm" href="<?= e($tabUrl('leaves')) ?>"><?= e(__('Leaves')) ?></a></div>
     <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent]) ?>
   </div>
 </div>
@@ -146,7 +146,7 @@ if ($tab === 'access') {
     <?php endif; ?>
   </div>
   <div class="card">
-    <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
+    <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2></div>
     <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent]) ?>
   </div>
 </div>

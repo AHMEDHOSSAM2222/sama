@@ -1,7 +1,7 @@
 <div class="grid grid-sidebar">
   <div class="stack">
     <div class="card">
-      <div class="card-header"><h2><?= e(__('Leave balance')) ?> <?= date('Y') ?></h2></div>
+      <div class="card-header"><h2><?= e(__('Leave balance')) ?></h2></div>
       <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent, 'compact' => false]) ?>
     </div>
     <div class="card">

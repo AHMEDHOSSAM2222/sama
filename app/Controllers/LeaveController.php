@@ -107,13 +107,16 @@ final class LeaveController
         $year = (int) (input_int('year') ?? date('Y'));
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         [$employees, $pager] = paginate(DB::all("SELECT id, code, first_name, last_name, hire_date FROM employees WHERE status = 'active' ORDER BY first_name, last_name"));
-        $balances = LeaveService::balancesFor(array_column($employees, 'hire_date', 'id'), $year);
+        $balances = LeaveService::balancesFor(array_column($employees, 'hire_date', 'id'), LeaveService::yearDate($year));
         $absent = LeaveService::absences(array_column($employees, 'id'), $year);
         $rows = [];
         foreach ($employees as $e) {
             $rows[] = ['employee' => $e, 'balances' => $balances[(int) $e['id']], 'absent' => $absent[(int) $e['id']] ?? 0];
         }
-        view('leaves/balances', ['title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows, 'pager' => $pager]);
+        view('leaves/balances', [
+            'title' => __('Leave balances'), 'year' => $year, 'types' => $types, 'rows' => $rows, 'pager' => $pager,
+            'noHireDate' => (int) DB::val("SELECT COUNT(*) FROM employees WHERE status = 'active' AND hire_date IS NULL"),
+        ]);
     }
 
     public function types(): void
@@ -131,8 +134,9 @@ final class LeaveController
         Auth::requirePermission('requests');
         $name = (string) input('name', '');
         $days = (string) input('days_per_year', '');
+        $first = $days === '' ? '' : (string) input('first_year_days', ''); // empty = the same as the other years
         $color = (string) input('color', '#2563eb');
-        if ($name === '' || ($days !== '' && (!is_numeric($days) || (float) $days < 0))) {
+        if ($name === '' || array_filter([$days, $first], static fn ($n) => $n !== '' && (!is_numeric($n) || (float) $n < 0 || (float) $n > 366))) {
             flash('error', __('Enter a name and a valid number of days (or leave days empty for unlimited).'));
             redirect('/leave-types');
         }
@@ -149,6 +153,7 @@ final class LeaveController
         $data = [
             'name' => mb_substr($name, 0, 80),
             'days_per_year' => $days === '' ? null : $days,
+            'first_year_days' => $first === '' ? null : $first,
             'counts_from_id' => $from ?: null,
             'paid' => input('paid') ? 1 : 0,
             'waiting_months' => max(0, min(24, (int) input_int('waiting_months'))),

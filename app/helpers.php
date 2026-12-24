@@ -358,6 +358,12 @@ function valid_month(?string $m): bool
     return (bool) ($m && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m));
 }
 
+/** A leave year as people read it: "1 Oct 2026 – 30 Sep 2027 · first year". @param array $year LeaveService::leaveYear() */
+function leave_year_text(array $year): string
+{
+    return fmt_date($year['from']) . ' – ' . fmt_date($year['to']) . ($year['number'] === 1 ? ' · ' . __('first year') : '');
+}
+
 function add_days(string $date, int $days): string
 {
     return gmdate('Y-m-d', strtotime($date . ' 00:00:00 UTC') + $days * 86400);

@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
   id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name          VARCHAR(80) NOT NULL UNIQUE,
   days_per_year DECIMAL(5,1) NULL,                  -- NULL = unlimited
+  first_year_days DECIMAL(5,1) NULL,                -- days in the first year of service, NULL = the same (annual 8 + casual 7 = 15, later 14 + 7 = 21)
   counts_from_id INT UNSIGNED NULL,                 -- part of that type's total balance (casual 7 + annual 14 = 21)
   paid          TINYINT(1) NOT NULL DEFAULT 1,
   waiting_months TINYINT UNSIGNED NOT NULL DEFAULT 0, -- months of service before this leave can be used
@@ -287,7 +288,7 @@ CREATE TABLE IF NOT EXISTS leave_requests (
   start_date    DATE NOT NULL,
   end_date      DATE NOT NULL,
   days          DECIMAL(5,1) NOT NULL,
-  days_by_year  TEXT NULL, -- snapshot for requests spanning calendar years
+  days_by_year  TEXT NULL, -- snapshot for requests spanning two leave years: first day of the leave year => days
   reason        VARCHAR(500) NULL,
   attachment    VARCHAR(80)  NULL,                  -- stored file name in storage/leave-attachments/{employee}
   attachment_name VARCHAR(255) NULL,
