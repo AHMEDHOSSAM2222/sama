@@ -110,18 +110,34 @@
       el.textContent = value.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: digits });
     });
     const sync = () => {
-      const mode = form.elements.overtime_mode.value;
-      $$('[data-modes]', form).forEach((box) => {
-        const off = !box.dataset.modes.split(' ').includes(mode);
+      const only = (name, value) => $$(`[data-${name}]`, form).forEach((box) => {
+        const off = !box.dataset[name].split(' ').includes(value);
         box.classList.toggle('hidden', off);
         if (off) $$('input', box).forEach((el) => { if (!el.validity.valid) el.value = el.defaultValue; }); // a wrong number out of sight would stop the save
       });
-      const day = (Number($('[data-salary]', form).value) || 0) / Math.max(1, num('day_divisor'));
+      const mode = form.elements.overtime_mode.value;
+      only('modes', mode);
+      only('late', form.elements.late_mode.value); // by the table of each shift, or by the minute
+
+      const example = (name) => Number($(`[data-example="${name}"]`, form).value) || 0;
+      const salary = example('salary');
+      const allowances = example('allowances');
+      const day = (salary + (form.elements.day_rate_allowances.checked ? allowances : 0)) / Math.max(1, num('day_divisor'));
       const hours = num('pay_day_hours') || Number(form.dataset.shiftHours);
-      const hour = day / hours;
-      show('day', day); show('hours', hours); show('hour', hour);
-      show('ot-day', day * num('overtime_rate')); show('ot-off', hour * num('overtime_rate')); show('ot-after', hour * num('overtime_hour_rate'));
-      show('absent', day * num('absence_deduction_rate')); show('late', hour * num('late_deduction_rate')); show('early', hour * num('early_deduction_rate'));
+      const from = num('absence_repeat_from');
+      let absent = 0;
+      for (let n = 1; n <= Math.min(31, example('absent')); n++) absent += from > 0 && n >= from ? num('absence_repeat_days') : num('absence_deduction_rate');
+      const overtime = mode === 'off' ? 0 : example('overtime') * day * num('overtime_rate');
+      show('day', day); show('hours', hours); show('hour', day / hours);
+      show('absent', absent * day); show('absent-days', absent); show('overtime', overtime);
+      show('net', Math.max(0, salary + allowances - absent * day + overtime));
+
+      const chips = $('[data-overtime-chips]', form); // 2 hours = a quarter of a day, …
+      const names = JSON.parse(chips.dataset.names);
+      $$('span', chips).forEach((chip, i) => {
+        const part = [0.25, 0.5, 0.75, 1][i];
+        chip.textContent = `${chips.dataset.hours.replace(':n', String(Math.round(hours * part * 100) / 100))} = ${names[i]}`;
+      });
     };
     form.addEventListener('input', (event) => {
       const same = event.target.dataset.same; // one setting shown with the words of the chosen way
@@ -132,7 +148,57 @@
       sync();
     });
     form.addEventListener('change', sync);
+    form.addEventListener('invalid', (event) => { // a wrong number inside "More options": open it, else the browser cannot show it
+      const box = event.target.closest('details');
+      if (box) box.open = true;
+    }, true);
     sync();
+  });
+
+  // A shift: its lateness table in times of arrival; the times move with the start of the shift
+  $$('form[data-shift-form]').forEach((form) => {
+    const steps = $('[data-late-steps]', form);
+    const add = $('[data-add-step]', form);
+    const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    const clock = (m) => {
+      const day = ((m % 1440) + 1440) % 1440;
+      return `${String(Math.floor(day / 60)).padStart(2, '0')}:${String(day % 60).padStart(2, '0')}`;
+    };
+    const pick = (select, days) => {
+      select.value = String(days);
+      if (select.selectedIndex < 0) select.add(new Option(String(days), String(days), true, true)); // days that are not one of the usual choices
+    };
+    const full = () => { add.hidden = steps.children.length >= Number(add.dataset.max); };
+    const step = (time, days) => {
+      const row = $('[data-late-step]', form).content.firstElementChild.cloneNode(true);
+      $('input', row).value = time;
+      pick($('select', row), days);
+      $('[data-remove-step]', row).addEventListener('click', () => { steps.removeChild(row); full(); });
+      steps.append(row);
+    };
+    let start = '';
+    form.addEventListener('values-applied', () => {
+      const values = JSON.parse(form.elements.late_steps.value || '{}');
+      steps.replaceChildren();
+      (values.steps || []).forEach(([time, days]) => step(time, days));
+      pick(form.elements.late_last, values.last);
+      start = form.elements.start_time.value;
+      full();
+    });
+    form.elements.start_time.addEventListener('change', () => {
+      const now = form.elements.start_time.value;
+      if (now && start) {
+        [form.elements.grace_until, ...$$('input', steps)].forEach((el) => {
+          if (el.value) el.value = clock(minutes(el.value) + minutes(now) - minutes(start));
+        });
+      }
+      if (now) start = now;
+    });
+    add.addEventListener('click', () => {
+      const last = $$('input', steps).pop() || form.elements.grace_until;
+      step(clock(minutes(last.value || form.elements.start_time.value || '09:00') + 30), 1);
+      full();
+    });
   });
 
   // HR adjusts a month or a day: show only the parts this day has, never more than it has, and what stays after it
@@ -152,7 +218,7 @@
     form.addEventListener('values-applied', () => {
       $$('[data-when]', form).forEach((box) => {
         const input = form.elements[box.dataset.when];
-        box.classList.toggle('hidden', !Number(input.value));
+        box.classList.toggle('hidden', input.tagName === 'SELECT' ? input.value === '' : !Number(input.value)); // "No deduction" is a choice too
         if (input.type === 'number') input.max = input.value;
       });
       left();

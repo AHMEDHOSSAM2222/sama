@@ -462,6 +462,57 @@ function days_label(float|int|string $n): string
     return $n == 1 ? __(':n day', [':n' => 1]) : __(':n days', [':n' => rtrim(rtrim(number_format($n, 1), '0'), '.')]);
 }
 
+/** A deduction as an office says it: a quarter of a day, half a day, a day and a quarter, 3 days. */
+function day_part(float|int|string $days): string
+{
+    $n = rtrim(rtrim(number_format((float) $days, 2, '.', ''), '0'), '.');
+    return match ($n) {
+        '0' => __('No deduction'),
+        '0.25' => __('A quarter of a day'),
+        '0.5' => __('Half a day'),
+        '0.75' => __('Three quarters of a day'),
+        '1' => __('One day'),
+        '1.25' => __('A day and a quarter'),
+        '1.5' => __('A day and a half'),
+        '1.75' => __('A day and three quarters'),
+        '2' => __('Two days'),
+        '2.5' => __('Two days and a half'),
+        default => __(':n days', [':n' => $n]),
+    };
+}
+
+/** A month's deductions as a number of days, "4.75"; with lateness by the minute the minutes follow, "1.25 + 0:55". */
+function cut_text(array $total): string
+{
+    $days = rtrim(rtrim(number_format($total['cut_days'], 2, '.', ''), '0'), '.');
+    $minutes = (int) round($total['cut_minutes']);
+    return $minutes ? ($total['cut_days'] > 0 ? $days . ' + ' : '') . fmt_minutes($minutes) : $days;
+}
+
+/** What is behind the lateness and violations of a payslip: "Lateness 0.75 · Missing punch 0.5" in days; '' on older ones. */
+function cuts_text(?string $json): string
+{
+    $cuts = (array) json_decode((string) $json, true);
+    $parts = [];
+    foreach (['late' => 'Lateness', 'early' => 'Early leave', 'missing' => 'Missing punch', 'penalty' => 'Violations'] as $key => $label) {
+        if (!empty($cuts[$key])) {
+            $parts[] = __($label) . ' ' . rtrim(rtrim(number_format((float) $cuts[$key], 2, '.', ''), '0'), '.');
+        }
+    }
+    return implode(' · ', $parts);
+}
+
+/** The choices of a deduction for a select, with the value it has now even when it is not one of them. */
+function day_part_options(float|int|string|null $now, array $parts = \App\Services\AttendancePolicy::PARTS): string
+{
+    $now = $now === null || $now === '' ? null : round((float) $now, 2);
+    if ($now !== null && !in_array($now, array_map('floatval', $parts), true)) {
+        $parts[] = $now;
+        sort($parts);
+    }
+    return implode('', array_map(static fn ($p) => '<option value="' . (float) $p . '"' . ($now !== null && (float) $p === $now ? ' selected' : '') . '>' . e(day_part($p)) . '</option>', $parts));
+}
+
 function fmt_minutes(?int $minutes): string
 {
     if (!$minutes) {

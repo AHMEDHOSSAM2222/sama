@@ -23,11 +23,12 @@
     <div class="card-header"><h2><?= e(__('Request permission')) ?></h2></div>
     <div class="card-body stack" style="gap:12px">
       <?= render('requests/_permission_form') ?>
-      <?php if ($usage['max_count'] || $usage['max_minutes']): ?>
+      <?php if ($usage['max_count'] || $usage['max_minutes'] || $usage['max_each']): ?>
         <p class="hint" style="margin:0"><?= e(__('This month')) ?>:
           <?= implode(' · ', array_filter([
               $usage['max_count'] ? e(__(':n of :max permissions', [':n' => $usage['count'], ':max' => $usage['max_count']])) : '',
               $usage['max_minutes'] ? e(__(':used of :max hours', [':used' => fmt_used($usage['minutes']), ':max' => fmt_minutes($usage['max_minutes'])])) : '',
+              $usage['max_each'] ? e(__('one permission is :t hours at most', [':t' => fmt_minutes($usage['max_each'])])) : '',
           ])) ?></p>
       <?php endif; ?>
       <button class="btn btn-primary"><?= e(__('Send request')) ?></button>

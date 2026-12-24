@@ -48,7 +48,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
         <td class="right num"><?= $d['late'] ? '<span style="color:var(--warn)">' . e(fmt_minutes($d['late'])) . '</span>' : '—' ?></td>
         <td class="right num"><?= e(fmt_minutes($d['early'])) ?></td>
         <td class="right num"><?= e(overtime_text($d)) ?></td>
-        <td><?= status_badge($d['status']) ?>
+        <td><?= status_badge($d['status']) ?><?php if ($c = array_sum($d['cut'])): ?> <small style="color:var(--danger)"><?= e(__('Deduction')) ?>: <?= e(day_part($c)) ?></small><?php endif; ?>
           <?php if ($d['leave'] && $d['status'] === 'leave'): ?> <small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
           <?php if ($d['mission']): ?> <small class="muted"><?= e($d['mission']) ?></small><?php endif; ?>
           <?php if ($d['holiday']): ?> <small class="muted"><?= e($d['holiday']) ?></small><?php endif; ?>

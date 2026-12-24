@@ -74,6 +74,17 @@ DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 1');
 Installer::createSchema();
 Installer::migrate();
 Installer::seedDefaults('Test Co', '5,6');
+$policy = array_intersect_key(Settings::DEFAULTS, array_flip(Installer::POLICY_SETTINGS));
+/** Most tests count lateness by the minute, a plain day for an absence and overtime in days; the attendance policy has tests of its own, which turn it on. */
+function minute_rules(): void
+{
+    foreach (['late_mode' => 'minutes', 'late_after_grace' => '0', 'missing_punch_days' => '0', 'absence_deduction_rate' => '1', 'absence_repeat_from' => '0', 'day_rate_allowances' => '0',
+        'pay_day_hours' => '0', 'overtime_mode' => 'days', 'overtime_rate' => '1.5', 'overtime_hour_rate' => '1.35', 'overtime_round_minutes' => '1', 'overtime_round_way' => 'down',
+        'permission_max_per_month' => '0', 'permission_max_hours_each' => '0', 'permission_max_hours_month' => '2'] as $key => $value) {
+        Settings::set($key, $value);
+    }
+}
+minute_rules();
 Settings::flush();
 Settings::applyTimezone();
 Settings::set('device_auto_pull', '0');   // no downloads in the background of the web tests (one test turns it on)
@@ -596,8 +607,179 @@ test('Settings choose how overtime is counted (days, hours, both, off), what lat
     assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM attendance_adjustments WHERE id = ?', [$adj]));
 });
 
-test('permissions stop at 2 hours a month and missions have no limit, until Settings say otherwise', function () use ($deptId) {
-    assert_eq(['2', '0'], [Settings::DEFAULTS['permission_max_hours_month'], Settings::DEFAULTS['mission_max_hours_month']]);
+test('attendance policy: the lateness table, missing punches, leaving early, repeated absence and overtime to the nearest hour, down to the payslip', function () use ($policy, $hrUser) {
+    // February 2025, 9:00 – 5:00, 1000 + 200 a month: a day is 40
+    foreach ($policy as $k => $v) {
+        Settings::set($k, $v);
+    }
+    $id = DB::insert('employees', ['code' => 'POL-1', 'first_name' => 'Pola', 'last_name' => 'Policy', 'hire_date' => '2025-02-01', 'base_salary' => 1000, 'allowances' => 200]);
+    $punch = static function (string $date, string ...$times) use ($id): void {
+        foreach ($times as $t) {
+            DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date $t", 'source' => 'manual']);
+        }
+    };
+    $month = static fn () => AttendanceEngine::compute('2025-02-01', '2025-02-28', ['employee_id' => $id])[$id];
+    $arrive = ['02' => '09:15:40', '03' => '09:16:00', '04' => '09:30:59', '05' => '09:31:00', '06' => '10:00:30', '09' => '10:01:00'];
+    foreach ($arrive as $d => $t) {
+        $punch("2025-02-$d", $t, '17:00:00');
+    }
+    $punch('2025-02-07', '10:00:00', '15:29:00'); // Friday, 5:29
+    $punch('2025-02-10', '09:00:00', '16:45:00'); // 15 minutes early
+    $punch('2025-02-11', '09:00:00', '16:44:00');
+    $punch('2025-02-12', '09:00:00');             // no check-out
+    $punch('2025-02-13', '16:55:00');             // no check-in: not eight hours late
+    $punch('2025-02-16', '09:00:00', '19:30:00'); // 2:30 after the shift
+    $punch('2025-02-17', '09:00:00', '17:29:00'); // under the least time
+    foreach (['18', '19', '20', '23', '24'] as $d) {
+        $punch("2025-02-$d", '09:00:00', '17:00:00');
+    }
+    // 25, 26 and 27: absent
+    $row = $month();
+    assert_eq([0, 16, 30, 31, 60, 61], array_map(static fn ($d) => $row['days']["2025-02-$d"]['late'], array_map('strval', ['02', '03', '04', '05', '06', '09'])), 'whole minutes, as the clock shows them');
+    $t = AttendanceEngine::totals($row);
+    assert_eq(['2025-02-03' => 0.25, '2025-02-04' => 0.25, '2025-02-05' => 0.5, '2025-02-06' => 0.5, '2025-02-09' => 1.0, '2025-02-11' => 0.5, '2025-02-12' => 0.5, '2025-02-13' => 0.5,
+        '2025-02-25' => 1.25, '2025-02-26' => 3.0, '2025-02-27' => 3.0], $t['day_cuts']);
+    assert_eq(['absent' => 7.25, 'late' => 2.5, 'early' => 0.5, 'missing' => 1.0, 'penalty' => 0.0], $t['cut']);
+    assert_eq([300, 180, 0.0], [$t['overtime_off'], $t['overtime_after'], $t['cut_minutes']], '5:29 is 5 hours, 2:30 is 3');
+
+    $run = PayrollService::generate('2025-02', null);
+    $slip = static fn () => DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+    $s = $slip();
+    assert_eq(['40.0000', '40.00', '290.00', '160.00', '790.00'], [$s['daily_rate'], $s['overtime_pay'], $s['absence_deduction'], $s['late_deduction'], $s['net_pay']], '8 hours of overtime are a day');
+    assert_eq(['absent' => 7.25, 'late' => 2.5, 'early' => 0.5, 'missing' => 1], json_decode($s['cuts'], true));
+
+    // HR: an absence they agreed to, a day without a deduction, a violation
+    $hr = ['id' => $hrUser['id'], 'role' => 'hr', 'employee_id' => null];
+    $change = static fn (array $c) => MonthAdjustment::add($id, '2025-02', $c, 'they called', $hr);
+    $change(['date' => '2025-02-26', 'cut_days' => '1']);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([1.25, 1.0, 3.0, 3], [$t['day_cuts']['2025-02-25'], $t['day_cuts']['2025-02-26'], $t['day_cuts']['2025-02-27'], $t['absent']], 'an agreed absence is a day and does not count as repeated');
+    $change(['date' => '2025-02-27', 'cut_days' => '0']);
+    $none = $change(['date' => '2025-02-05', 'cut_days' => '0']);
+    $tamper = $change(['date' => '2025-02-18', 'penalty_days' => '1', 'penalty_kind' => 'tampering']);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([2, 2.25, 2.0, 1.0], [$t['absent'], $t['cut']['absent'], $t['cut']['late'], $t['cut']['penalty']], 'an absence with no deduction is no absence');
+    assert_eq(['90.00', '180.00'], [$slip()['absence_deduction'], $slip()['late_deduction']], 'the draft follows');
+    assert_eq('Tampering with the attendance on 18 Feb 2025: One day deducted', MonthAdjustment::text(DB::one('SELECT * FROM attendance_adjustments WHERE id = ?', [$tamper])));
+    assert_throws(static fn () => $change(['date' => '2025-02-05', 'cut_days' => '0']), DomainException::class, 'already the deduction');
+    assert_throws(static fn () => $change(['date' => '2025-02-19', 'cut_days' => '1']), DomainException::class, 'Nothing is deducted');
+    assert_throws(static fn () => $change(['date' => '2025-03-02', 'cut_days' => '1']), DomainException::class, 'day of this month');
+    assert_throws(static fn () => $change(['date' => '2025-02-19', 'penalty_days' => '1', 'penalty_kind' => 'nosuch']), DomainException::class, 'Choose the violation');
+    assert_throws(static fn () => $change(['date' => '2025-02-19', 'penalty_days' => '40', 'penalty_kind' => 'other']), DomainException::class, 'how many days');
+    MonthAdjustment::cancel($none, $hr);
+    MonthAdjustment::cancel($tamper, $hr);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([0.5, 0.0], [$t['day_cuts']['2025-02-05'], $t['cut']['penalty']]);
+
+    // days off the month's absences: the dearest go first
+    DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$id]);
+    MonthAdjustment::add($id, '2025-02', ['absent_days' => '1.5'], 'half of it was leave', $hr);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([1.5, 2.75], [$t['absent'], $t['cut']['absent']], 'one at 1.25 and half of a repeated one');
+    DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$id]);
+
+    // approved requests excuse: a permission until 11:00, a mission to the end of the day, a whole-day mission, leave
+    DB::insert('permission_requests', ['employee_id' => $id, 'permission_date' => '2025-02-09', 'from_time' => '09:00:00', 'to_time' => '11:00:00', 'minutes' => 120, 'kind' => 'late_arrival', 'status' => 'approved']);
+    DB::insert('missions', ['employee_id' => $id, 'start_date' => '2025-02-12', 'end_date' => '2025-02-12', 'from_time' => '13:00:00', 'to_time' => '17:00:00', 'destination' => 'Bank', 'status' => 'approved']);
+    DB::insert('missions', ['employee_id' => $id, 'start_date' => '2025-02-06', 'end_date' => '2025-02-06', 'destination' => 'Court', 'status' => 'approved']);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([], array_intersect_key($t['day_cuts'], array_flip(['2025-02-09', '2025-02-12', '2025-02-06'])));
+
+    // today, before the end of the shift: a second punch is a break, not leaving early
+    $long = DB::insert('shifts', ['name' => 'All day', 'start_time' => '00:01:00', 'end_time' => '23:59:00', 'grace_minutes' => 15, 'weekend_days' => '']);
+    $now = DB::insert('employees', ['code' => 'POL-5', 'first_name' => 'Still', 'last_name' => 'Here', 'hire_date' => '2025-02-01', 'shift_id' => $long]);
+    foreach (['00:01:00', '00:10:00'] as $time) {
+        DB::insert('attendance_logs', ['employee_id' => $now, 'punch_time' => today() . " $time", 'source' => 'manual']);
+    }
+    $day = AttendanceEngine::compute(today(), today(), ['employee_id' => $now])[$now]['days'][today()];
+    assert_eq([0, 0.0], [$day['early'], $day['cut']['early']]);
+    DB::run('DELETE FROM employees WHERE id = ?', [$now]);
+    DB::run('DELETE FROM shifts WHERE id = ?', [$long]);
+
+    // by the minute again: only the missing punch stays in days
+    Settings::set('late_mode', 'minutes');
+    $t = AttendanceEngine::totals($month());
+    assert_eq([0.0, 0.0, 0.5, 16 + 30 + 31 + 15 + 16.0], [$t['cut']['late'], $t['cut']['early'], $t['cut']['missing'], $t['cut_minutes']]);
+
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    minute_rules();
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
+test('attendance policy: the salary example of the company, 1000 + 200 with absences and overtime days; the net pay is never below zero', function () use ($policy) {
+    foreach (['absence_deduction_rate' => '1', 'absence_repeat_from' => '0'] + $policy as $k => $v) { // every absence a day, as on their paper
+        Settings::set($k, $v);
+    }
+    $net = static function (array $absent, array $fridays) use (&$slip): string {
+        $id = DB::insert('employees', ['code' => 'POL-2', 'first_name' => 'Salma', 'last_name' => 'Sum', 'hire_date' => '2025-02-01', 'base_salary' => 1000, 'allowances' => 200]);
+        for ($d = 1; $d <= 28; $d++) {
+            $date = sprintf('2025-02-%02d', $d);
+            $off = in_array((int) gmdate('w', wall_ts("$date 00:00:00")), [5, 6], true);
+            if ($off ? in_array($d, $fridays, true) : !in_array($d, $absent, true)) {
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date 09:00:00", 'source' => 'manual']);
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date 17:00:00", 'source' => 'manual']);
+            }
+        }
+        $run = PayrollService::generate('2025-02', null);
+        $slip = DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+        PayrollService::retotal((int) $slip['id']);
+        assert_eq($slip['net_pay'], DB::val('SELECT net_pay FROM payslips WHERE id = ?', [$slip['id']]), 'the same after an edit');
+        DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+        DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+        return $slip['net_pay'];
+    };
+    assert_eq('1120.00', $net([2, 3, 4, 5, 6], [1, 7, 8]), '5 days absent (200) and 3 overtime days (120)');
+    assert_eq('1280.00', $net([2, 3, 4], [1, 7, 8, 14, 15]), '3 days absent (120) and 5 overtime days (200)');
+    Settings::set('absence_repeat_from', '2');
+    assert_eq('0.00', $net(range(1, 28), []), 'absent all month');
+    assert_true((float) $slip['total_deductions'] > 1200, 'the deductions stay as they are');
+    minute_rules();
+});
+
+test('attendance policy: permissions are 2 a month of 2 hours at most each', function () use ($policy, $deptId) {
+    foreach ($policy as $k => $v) {
+        Settings::set($k, $v);
+    }
+    $id = DB::insert('employees', ['code' => 'POL-3', 'first_name' => 'Per', 'last_name' => 'Mission', 'hire_date' => '2025-01-01', 'department_id' => $deptId]);
+    $ask = static fn (string $date, string $from, string $to) => RequestService::createPermission($id, $date, $from, $to, 'during_day', null);
+    assert_throws(static fn () => $ask('2025-05-05', '10:00', '12:30'), DomainException::class, '2 hours at most');
+    $ask('2025-05-05', '10:00', '12:00');
+    $ask('2025-05-06', '10:00', '11:00');
+    assert_throws(static fn () => $ask('2025-05-07', '10:00', '11:00'), DomainException::class, '2 permissions per month');
+    $ask('2025-06-03', '10:00', '12:00'); // the hour left in May is not carried over
+    $ask('2025-06-04', '10:00', '12:00');
+    assert_throws(static fn () => $ask('2025-06-05', '10:00', '11:00'), DomainException::class, '2 permissions per month');
+    minute_rules();
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
+test('upgrade: version 37 brings the attendance policy, the 8:00 shift and the drafts up to date; an approved month keeps its numbers', function () use ($policy) {
+    $intl = DB::all("SELECT id FROM shifts WHERE start_time = '08:00:00' AND end_time = '16:00:00'");
+    assert_eq(1, count($intl), 'made with the first shift');
+    DB::run('DELETE FROM shifts WHERE id = ?', [$intl[0]['id']]);
+    $id = DB::insert('employees', ['code' => 'POL-4', 'first_name' => 'Up', 'last_name' => 'Grade', 'hire_date' => '2023-02-01', 'base_salary' => 3000, 'allowances' => 600]);
+    $runs = ['draft' => PayrollService::generate('2023-02', null), 'finalized' => PayrollService::generate('2023-03', null)];
+    DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$runs['finalized']]);
+    foreach (['ALTER TABLE shifts DROP COLUMN late_rules', 'ALTER TABLE payslips DROP COLUMN cuts', 'ALTER TABLE attendance_adjustments DROP COLUMN cut_days, DROP COLUMN penalty_days, DROP COLUMN penalty_kind'] as $sql) {
+        DB::run($sql);
+    }
+    foreach ([1, 2] as $time) { // the second time finds everything there
+        Settings::set('schema_version', '36');
+        Installer::migrate();
+        Settings::flush();
+        assert_eq($policy, array_intersect_key(Settings::all(), $policy) + [], "the policy's values, time $time");
+        assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM shifts WHERE start_time = '08:00:00' AND end_time = '16:00:00'"));
+    }
+    $rate = static fn (string $run) => DB::val('SELECT daily_rate FROM payslips WHERE run_id = ? AND employee_id = ?', [$runs[$run], $id]);
+    assert_eq(['120.0000', '100.0000'], [$rate('draft'), $rate('finalized')], 'the allowances count in the draft only');
+    minute_rules();
+    DB::run('DELETE FROM payroll_runs WHERE id IN (?, ?)', array_values($runs));
+    DB::run('DELETE FROM payslips WHERE employee_id = ?', [$id]); // the drafts of other tests were worked out with them
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
+test('permissions stop at a number of hours a month and missions have no limit, until Settings say otherwise', function () use ($deptId) {
+    assert_eq(['4', '0'], [Settings::DEFAULTS['permission_max_hours_month'], Settings::DEFAULTS['mission_max_hours_month']]);
     $id = DB::insert('employees', ['code' => 'LIM-1', 'first_name' => 'Lina', 'last_name' => 'Limit', 'hire_date' => '2025-01-01', 'department_id' => $deptId]);
     $old = [Settings::get('permission_max_hours_month'), Settings::get('mission_max_hours_month')];
     Settings::set('permission_max_hours_month', '2');
@@ -957,7 +1139,9 @@ test('import: compound Arabic first names stay whole; a bank\'s name (CIB, QNB, 
 
 test('migration is safe to run again', function () {
     Installer::migrate();
+    minute_rules();
     Installer::migrate();
+    minute_rules();
     assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
 });
 
@@ -1401,6 +1585,7 @@ test('upgrading: the old on / off email switches become the types\' modes', func
     DB::run("INSERT INTO settings (`key`, `value`) VALUES ('email_late', '0'), ('email_payslips', '1'), ('attendance_mail_day', '2031-05-05')
              ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
     Installer::migrate();
+    minute_rules();
     Settings::flush();
     assert_eq(['off', 'auto', '2031-05-05', '2031-05-05'], [EmailTypes::mode('late'), EmailTypes::mode('payslip'), Settings::get('mail_day_late'), Settings::get('mail_day_absent')]);
     assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
@@ -2621,10 +2806,12 @@ test('automatic link: a new or imported employee gets their code as number; an u
     DB::run('DELETE FROM pin_choices WHERE employee_id = ?', [$id]);
     Settings::set('schema_version', '35');
     Installer::migrate();
+    minute_rules();
     assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
     assert_eq([$id, '880070', '880060'], [(int) DB::val("SELECT employee_id FROM pin_choices WHERE pin = '880070'"), $pin('880061'), $pin('880060')]);
     DB::run("DELETE FROM attendance_logs WHERE device_pin LIKE '8800%'");
     DB::run("DELETE FROM device_users WHERE pin LIKE '8800%'");
+    DB::run("DELETE FROM payslips WHERE employee_id IN (SELECT id FROM employees WHERE code LIKE '8800%' OR code = 'IMP-L')"); // the upgrade works out the drafts again
     DB::run("DELETE FROM employees WHERE code LIKE '8800%' OR code = 'IMP-L'");
 });
 
@@ -3603,12 +3790,12 @@ test('web: HR adjusts a month from the employee\'s attendance page; the employee
     // on the payroll and on the payslip the employee gets
     $run = PayrollService::generate($month, null);
     $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $member]);
-    assert_true(str_contains($get($viewer, "/payroll/$run")[1], 'HR took off: Absence: 2 days'));
+    assert_true(str_contains($get($viewer, "/payroll/$run")[1], 'HR change: Absence: 2 days'));
     DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$run]);
     [$code, $page] = $get($emp, "/payslips/$slip");
     assert_true($code === 200 && str_contains($page, 'Absence: 2 days') && str_contains($page, 'Came in on two Fridays'));
     $page = $get($hr, $path)[1];
-    assert_true(str_contains($page, 'closed, so its attendance cannot be adjusted') && !str_contains($page, 'data-open="adjust'), 'a closed month has no buttons');
+    assert_true(str_contains($page, 'closed, so its attendance cannot be adjusted') && !str_contains($page, 'data-open="adjust') && !str_contains($page, 'data-open="add-violation"'), 'a closed month has no buttons');
     $post($hr, "/attendance/adjustments/$id/cancel");
     assert_eq(null, DB::val('SELECT cancelled_at FROM attendance_adjustments WHERE id = ?', [$id]));
     DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
@@ -3681,6 +3868,86 @@ test('web: Settings → Attendance and pay rules: HR and the admin change them, 
     assert_eq(['08:30:00', 20], [DB::val('SELECT start_time FROM shifts WHERE id = ?', [$shift]), (int) DB::val('SELECT grace_minutes FROM shifts WHERE id = ?', [$shift])]);
     DB::run('DELETE FROM shifts WHERE id = ?', [$shift]);
     DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+});
+
+test('web: HR changes the attendance policy: lateness tables in times of arrival, deductions in days, a department on a shift', function () use ($base, $member, $policy) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $emp = web_login($base, 'member.web', 'member123');
+    $get = static fn (string $cookie, string $path) => http('GET', $base . $path, '', 'text/plain', [$cookie]);
+    $token = static function (string $cookie) use ($get): string {
+        preg_match('/name="_csrf" value="([^"]+)"/', $get($cookie, '/account')[1] . $get($cookie, '/me')[1], $m);
+        return $m[1] ?? '';
+    };
+    $post = static fn (string $cookie, string $path, array $data) => http('POST', $base . $path, http_build_query(['_csrf' => $token($cookie)] + $data), 'application/x-www-form-urlencoded', [$cookie])[0];
+    $before = array_map(static fn ($k) => Settings::get($k), array_combine(array_keys($policy), array_keys($policy)));
+    foreach ($policy as $k => $v) {
+        Settings::set($k, $v);
+    }
+    $shift = DB::insert('shifts', ['name' => 'Policy shift', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 15, 'weekend_days' => '5,6']);
+    [$code, $page] = $get($hr, '/settings/rules');
+    foreach (['9:16 AM – 9:30 AM', '9:31 AM – 10:00 AM', '10:01 AM or later', 'A quarter of a day', 'name="missing_punch_days"', 'name="tampering_days"', 'data-example="allowances"'] as $part) {
+        assert_true($code === 200 && str_contains($page, $part), $part);
+    }
+    $form = ['name' => 'Policy shift', 'start_time' => '09:00', 'end_time' => '17:00', 'weekend_days' => ['5'], 'back' => 'rules'];
+    $table = static fn () => DB::one('SELECT grace_minutes, late_rules FROM shifts WHERE id = ?', [$shift]);
+    // 9:30 without a deduction swallows the quarter of a day
+    $post($hr, "/shifts/$shift", $form + ['grace_until' => '09:30', 'late_until' => ['09:30', '10:00', ''], 'late_days' => ['0.25', '0.5', '1'], 'late_last' => '1.5']);
+    assert_eq(['grace_minutes' => 30, 'late_rules' => '[[60,0.5],[null,1.5]]'], ['grace_minutes' => (int) $table()['grace_minutes']] + $table());
+    $page = $get($hr, '/settings/rules')[1];
+    assert_true(str_contains($page, '9:00 AM – 9:30 AM') && str_contains($page, 'A day and a half'));
+    foreach ([['late_until' => ['10:00', '09:45'], 'late_days' => ['0.5', '1']], ['late_until' => ['10:00'], 'late_days' => ['x']], ['grace_until' => '15:00'], ['late_last' => '']] as $bad) {
+        $post($hr, "/shifts/$shift", $form + $bad + ['grace_until' => '09:15', 'late_until' => [], 'late_days' => [], 'late_last' => '1']);
+        assert_eq('[[60,0.5],[null,1.5]]', $table()['late_rules'], 'refused: ' . json_encode($bad));
+    }
+    // a night shift goes past midnight
+    $post($hr, "/shifts/$shift", ['start_time' => '23:30', 'end_time' => '07:30'] + $form + ['grace_until' => '23:45', 'late_until' => ['00:15'], 'late_days' => ['0.25'], 'late_last' => '1']);
+    assert_eq('[[45,0.25],[null,1]]', $table()['late_rules']);
+    assert_true(str_contains($get($hr, '/shifts')[1], '11:46 PM – 12:15 AM'));
+
+    // the rules page keeps what it was sent, and refuses a wrong number
+    $fields = form_fields($get($hr, '/settings/rules')[1], '/settings/rules');
+    $post($hr, '/settings/rules', ['missing_punch_days' => '0.25', 'absence_repeat_days' => '99', 'overtime_round_way' => 'sideways', 'late_mode' => 'table'] + array_diff_key($fields, ['_csrf' => 1, 'day_rate_allowances' => 1]));
+    Settings::flush();
+    assert_eq(['0.25', '3', 'near', 'table', '0'], array_map(static fn ($k) => Settings::get($k), ['missing_punch_days', 'absence_repeat_days', 'overtime_round_way', 'late_mode', 'day_rate_allowances']));
+
+    // a whole department at once
+    $dept = DB::insert('departments', ['name' => 'Policy department']);
+    $people = array_map(static fn ($i) => DB::insert('employees', ['code' => "POLD-$i", 'first_name' => 'P', 'last_name' => (string) $i, 'department_id' => $dept, 'status' => $i === 3 ? 'inactive' : 'active']), [1, 2, 3]);
+    assert_eq(403, $post($emp, "/shifts/$shift/assign", ['group' => "department-$dept"]));
+    $post($hr, "/shifts/$shift/assign", ['group' => 'nosuch-1']);
+    $post($hr, "/shifts/$shift/assign", ['group' => "department-$dept", 'back' => 'rules']);
+    assert_true(str_contains($get($hr, '/settings/rules')[1], '2 employees moved to the shift Policy shift.'));
+    assert_eq([(string) $shift, (string) $shift, null], array_map(static fn ($e) => ($v = DB::val('SELECT shift_id FROM employees WHERE id = ?', [$e])) === null ? null : (string) $v, $people));
+
+    // HR gives a day another deduction and records a violation; the employee reads both
+    $path = "/attendance/employee/$member?month=2025-06";
+    $page = $get($hr, $path)[1];
+    assert_true(str_contains($page, 'name="cut_days"') && str_contains($page, 'data-open="add-violation"') && str_contains($page, 'Deduction: 3 days'));
+    assert_eq(403, $post($emp, "/attendance/employee/$member/adjust", ['month' => '2025-06', 'date' => '2025-06-10', 'cut_days' => '1', 'reason' => 'x']));
+    $adjust = static function (array $data) use ($post, $get, $hr, $path, $member): void {
+        assert_eq(302, $post($hr, "/attendance/employee/$member/adjust", ['month' => '2025-06'] + $data));
+        $page = $get($hr, $path)[1];
+        assert_true(str_contains($page, 'Saved. The employee was told'), 'saved: ' . trim(strip_tags(substr((string) strstr($page, 'class="alert'), 0, 400))));
+    };
+    $adjust(['date' => '2025-06-10', 'cut_days' => '1', 'late_minutes' => '0', 'early_minutes' => '0', 'reason' => 'they called']);
+    $adjust(['date' => '2025-06-11', 'penalty_days' => '1', 'penalty_kind' => 'tampering', 'reason' => 'punched for someone else']);
+    $page = $get($emp, '/me/attendance?month=2025-06')[1];
+    foreach (['The deduction of 10 Jun 2025 is now: One day', 'Tampering with the attendance on 11 Jun 2025: One day deducted', 'punched for someone else', 'One day (by HR)'] as $part) {
+        assert_true(str_contains($page, $part), $part);
+    }
+    assert_true(!str_contains($page, 'data-open="add-violation"'));
+    foreach (['/attendance/monthly?month=2025-06', '/attendance/monthly?month=2025-06&export=1', '/attendance?date=2025-06-10'] as $p) {
+        assert_eq(200, $get($hr, $p)[0], $p);
+    }
+    foreach ($before as $k => $v) {
+        Settings::set($k, (string) $v);
+    }
+    DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$member]);
+    DB::run('DELETE FROM payslips WHERE employee_id IN (' . DB::in($people) . ')', $people);
+    DB::run('DELETE FROM employees WHERE id IN (' . DB::in($people) . ')', $people);
+    DB::run('DELETE FROM departments WHERE id = ?', [$dept]);
+    DB::run('DELETE FROM shifts WHERE id = ?', [$shift]);
+    PayrollService::recalculateDrafts();
 });
 
 test('web: HR sends payroll to Finance; Finance returns it with a note, then approves; payslips appear only after', function () use ($base, $member) {
@@ -3762,7 +4029,7 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$hr]);
     preg_match('#<table class="salary-history">.*?</thead>#s', $page, $head);
     preg_match_all('#<th(?:\s[^>]*)?>([^<]*)#', $head[0] ?? '', $titles);
-    assert_eq(['Month', 'Status', 'Net pay', 'Deductions (EGP)', '', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    assert_eq(['Month', 'Status', 'Net pay', 'Deductions (EGP)', '', 'Absence', 'Lateness and violations', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
     $p = DB::one('SELECT absence_deduction, net_pay FROM payslips WHERE id = ?', [$slip]);
     assert_true($code === 200 && str_contains($page, money($p['net_pay'])), 'net pay is shown');
     // someone with the Employees page but no payroll page sees the deductions only: no net pay, no payslip
@@ -3771,7 +4038,7 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     [$code, $page] = http('GET', "$base/employees/$member?tab=payroll", '', 'text/plain', [$emps]);
     preg_match('#<table class="salary-history">.*?</table>#s', $page, $table);
     preg_match_all('#<th(?:\s[^>]*)?>([^<]*)#', $table[0] ?? '', $titles);
-    assert_eq(['Month', 'Status', 'Deductions (days)', 'Absence', 'Lateness', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
+    assert_eq(['Month', 'Status', 'Deductions (days)', 'Absence', 'Lateness and violations', 'Unpaid leave', 'Other deductions'], array_map('trim', $titles[1]));
     assert_true(str_contains($table[0], '>−0.5<') && !str_contains($table[0], '200.00'), 'deductions in days, not money');
     assert_true($code === 200 && !str_contains($table[0], money($p['net_pay'])) && !str_contains($table[0], '/payslips/'), 'no net pay and no payslip link');
     // the same in the full-record Excel file (Payroll is its 7th sheet)
@@ -4970,6 +5237,7 @@ test('upgrading: casual leave joins annual leave once, 21 + 6 becomes 14 + 7, an
     DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
     Settings::set('schema_version', '21');
     Installer::migrate();
+    minute_rules();
     assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
     assert_eq([$annual, '14.0', '7.0'], [(int) $days()[0], $days()[1], $days()[2]], 'linked, and the 21 days split 14 + 7');
     // from v22 (linked, 21 + 6)
@@ -4977,17 +5245,20 @@ test('upgrading: casual leave joins annual leave once, 21 + 6 becomes 14 + 7, an
     DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
     Settings::set('schema_version', '22');
     Installer::migrate();
+    minute_rules();
     assert_eq(['14.0', '7.0'], [$days()[1], $days()[2]]);
     // HR's own numbers and HR's unlinking stay
     DB::update('leave_types', ['days_per_year' => 15], 'id = ?', [$annual]);
     DB::update('leave_types', ['days_per_year' => 6], 'id = ?', [$casual]);
     Settings::set('schema_version', '22');
     Installer::migrate();
+    minute_rules();
     assert_eq(['15.0', '6.0'], [$days()[1], $days()[2]], 'other numbers are kept');
     DB::update('leave_types', ['counts_from_id' => null, 'days_per_year' => 6], 'id = ?', [$casual]);
     DB::update('leave_types', ['days_per_year' => 21], 'id = ?', [$annual]);
     Settings::set('schema_version', '21');
     Installer::migrate();
+    minute_rules();
     assert_eq([null, '21.0', '6.0'], $days(), 'not linked again, and not split');
     DB::update('leave_types', ['days_per_year' => 14], 'id = ?', [$annual]);
     DB::update('leave_types', ['counts_from_id' => $annual, 'days_per_year' => 7], 'id = ?', [$casual]);
@@ -5104,6 +5375,7 @@ test('web: phone and laptop fingerprint is an extra that only the admin turns on
         Settings::flush();
         Settings::set('schema_version', '26');
         Installer::migrate();
+        minute_rules();
         Settings::flush();
         assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
         return Settings::bool('browser_fingerprint');
@@ -5116,7 +5388,7 @@ test('web: phone and laptop fingerprint is an extra that only the admin turns on
     DB::run('DELETE FROM attendance_logs WHERE id = ?', [$log]);
 });
 
-test('upgrade: early leave keeps the lateness rate; permissions stop at 2 hours a month unless a limit was already set', function () {
+test('upgrade: early leave keeps the lateness rate; permissions follow the policy', function () {
     $keys = ['late_deduction_rate', 'early_deduction_rate', 'permission_max_hours_month', 'overtime_mode'];
     $old = array_intersect_key(Settings::all(), array_flip($keys));
     $upgrade = static function (string $limit): array {
@@ -5131,8 +5403,10 @@ test('upgrade: early leave keeps the lateness rate; permissions stop at 2 hours 
         assert_eq(0, (int) DB::val('SELECT COALESCE(SUM(overtime_off_minutes), 0) FROM attendance_adjustments'));
         return array_map(static fn ($k) => Settings::get($k), ['early_deduction_rate', 'permission_max_hours_month', 'overtime_mode']);
     };
-    assert_eq(['1.5', '2', 'days'], $upgrade('0'));
-    assert_eq(['1.5', '4', 'days'], $upgrade('4'));
+    // version 35 set the limit to 2 hours; version 37 is the company's policy, 2 permissions of 2 hours, whatever was set
+    assert_eq(['1.5', '4', 'hours'], $upgrade('0'));
+    assert_eq(['1.5', '4', 'hours'], $upgrade('6'));
+    minute_rules();
     foreach ($old as $k => $v) {
         Settings::set($k, (string) $v);
     }

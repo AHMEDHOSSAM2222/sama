@@ -13,19 +13,29 @@ final class Settings
         'allow_registration'     => '1',    // employees create their own login (employee code + national ID)
         'absence_streak_days'    => '3',    // working days absent in a row that count as انقطاع on the dashboard
         // Payroll
-        'day_divisor'            => '30',   // daily rate = monthly salary / divisor
-        'pay_day_hours'          => '0',    // hours in a day's pay (minute rate = daily rate / them); 0 = the hours of the employee's shift
-        'overtime_mode'          => 'days', // days (a day off worked = a day) | hours (after the shift and on days off) | both (days off in days, after the shift in hours) | off
-        'overtime_rate'          => '1.5',  // work on a day off or a holiday: daily (or minute) rate × this
-        'overtime_hour_rate'     => '1.35', // time after the shift: minute rate × this
+        'day_divisor'            => '30',   // daily rate = monthly pay / divisor
+        'day_rate_allowances'    => '1',    // the monthly pay of a day is the salary and the allowances (0 = the salary only)
+        'pay_day_hours'          => '8',    // hours in a day's pay (minute rate = daily rate / them); 0 = the hours of the employee's shift
+        'overtime_mode'          => 'hours', // days (a day off worked = a day) | hours (after the shift and on days off) | both (days off in days, after the shift in hours) | off
+        'overtime_rate'          => '1',    // work on a day off or a holiday: daily (or minute) rate × this
+        'overtime_hour_rate'     => '1',    // time after the shift: minute rate × this
         'overtime_min_minutes'   => '30',   // less work than this on a day off is not overtime
         'overtime_after_minutes' => '30',   // staying less than this after the shift is not overtime
         'overtime_half_day_hours' => '0',   // a day off worked for less than this counts half a day; 0 = always a whole day
-        'overtime_round_minutes' => '1',    // overtime hours of a day go down to the nearest 1 / 15 / 30 / 60 minutes
-        'late_after_grace'       => '0',    // lateness counted from the end of the grace period instead of the shift start
-        'late_deduction_rate'    => '1',    // late minute deduction multiplier
-        'early_deduction_rate'   => '1',    // early-leave minute deduction multiplier
-        'absence_deduction_rate' => '1',    // absent day deduction multiplier
+        'overtime_round_minutes' => '60',   // overtime hours of a day are rounded to 1 / 15 / 30 / 60 minutes …
+        'overtime_round_way'     => 'near', // … near (2:30 = 3 hours) | down (2:30 = 2 hours)
+        // Attendance policy: deductions in days of pay (AttendancePolicy); the table of lateness is on each shift
+        'late_mode'              => 'table', // table (each shift's table, in days) | minutes (every late minute, with the rates below)
+        'late_after_grace'       => '0',    // by the minute: lateness counted from the end of the grace period instead of the shift start
+        'late_deduction_rate'    => '1',    // by the minute: late minute deduction multiplier
+        'early_deduction_rate'   => '1',    // by the minute: early-leave minute deduction multiplier
+        'early_leave_days'       => '0.5',  // leaving before the end without permission
+        'early_leave_grace'      => '15',   // leaving up to so many minutes early costs nothing
+        'missing_punch_days'     => '0.5',  // one punch only that day
+        'absence_deduction_rate' => '1.25', // an absence without permission or leave: the day and a quarter
+        'absence_repeat_from'    => '2',    // from which absence of the month it is repeated; 0 = never
+        'absence_repeat_days'    => '3',    // a repeated absence: the day and two more
+        'tampering_days'         => '1',    // tampering with the attendance: what the form starts with when HR records it
         'payroll_finance_approval' => '1',  // HR sends the month's payroll to Finance, which approves it before payslips are released
         // Phone / laptop fingerprint (WebAuthn) and the kiosk: an extra the admin turns on. Off = attendance comes from the fingerprint terminals only
         'browser_fingerprint'    => '0',
@@ -49,8 +59,9 @@ final class Settings
         'admin_manager_id'       => '',     // company-wide administrative manager (employee id) when a department has none
         'ceo_id'                 => '',     // the CEO: the employee whose login has the CEO role (set from the login, not the Settings page)
         // Permissions (إذن)
-        'permission_max_per_month'   => '0', // 0 = no limit
-        'permission_max_hours_month' => '2', // 0 = no limit
+        'permission_max_per_month'   => '2', // 0 = no limit; what is not used is not carried to the next month
+        'permission_max_hours_each'  => '2', // longest permission, 0 = no limit
+        'permission_max_hours_month' => '4', // 0 = no limit
         // Missions (مأمورية)
         'mission_max_hours_month'    => '0', // 0 = no limit; a whole day counts the employee's hours that day
         'mission_requires_attachment' => '1', // employees send a photo of the mission with the request

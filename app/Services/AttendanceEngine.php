@@ -32,7 +32,7 @@ final class AttendanceEngine
         $row ??= DB::one('SELECT * FROM shifts ORDER BY id LIMIT 1');
         return $row ?? [
             'id' => null, 'name' => 'Default', 'start_time' => '09:00:00', 'end_time' => '17:00:00',
-            'grace_minutes' => 15, 'weekend_days' => '5,6',
+            'grace_minutes' => 15, 'weekend_days' => '5,6', 'late_rules' => null,
         ];
     }
 
@@ -54,6 +54,7 @@ final class AttendanceEngine
             'label'   => time_range($s['start_time'], $s['end_time']),
             'days'    => array_fill_keys(array_values(array_diff(range(0, 6), $weekend)), [$start, $end]),
             'team'    => null,
+            'late_table' => AttendancePolicy::table($s['late_rules'] ?? null),
         ];
     }
 
@@ -96,8 +97,8 @@ final class AttendanceEngine
         return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
     }
 
-    /** What 'shift' holds for the members of a team with its own weekly hours. */
-    public static function teamShift(array $days, int $grace, string $team): array
+    /** What 'shift' holds for the members of a team with its own weekly hours; lateness follows the table of the member's shift. */
+    public static function teamShift(array $days, int $grace, string $team, ?string $lateRules = null): array
     {
         $count = [];
         foreach (self::WEEK as $dow) { // the usual hours: the ones most days have
@@ -118,6 +119,7 @@ final class AttendanceEngine
             'label'   => schedule_label($days),
             'days'    => $days,
             'team'    => $team,
+            'late_table' => AttendancePolicy::table($lateRules),
         ];
     }
 
@@ -164,7 +166,7 @@ final class AttendanceEngine
         $rows = DB::all(
             'SELECT e.id, e.code, e.first_name, e.last_name, e.hire_date, e.left_on, e.department_id, e.company_id, e.team_id, t.parent_id AS team_parent_id, e.branch_id, e.base_salary,
                     e.allowances, e.status, d.name AS department, c.name AS company, t.name AS team, b.name AS branch,
-                    s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days,
+                    s.name AS shift_name, s.start_time, s.end_time, s.grace_minutes, s.weekend_days, s.late_rules,
                     t.schedule AS team_schedule, t.schedule_grace AS team_grace, p.name AS parent_team, p.schedule AS parent_schedule, p.schedule_grace AS parent_grace
                FROM employees e
                LEFT JOIN departments d ON d.id = e.department_id
@@ -188,6 +190,7 @@ final class AttendanceEngine
                 $r['end_time'] = $default['end_time'];
                 $r['grace_minutes'] = $default['grace_minutes'];
                 $r['weekend_days'] = $default['weekend_days'];
+                $r['late_rules'] = $default['late_rules'];
             }
             $team = $r['team_id'] ? (int) $r['team_id'] : 0;
             if ($team && !array_key_exists($team, $teams)) { // the team's own hours, else the hours of the team it sits in
@@ -201,7 +204,7 @@ final class AttendanceEngine
             }
             $plan = $team ? $teams[$team] : null;
             $r['shift'] = $plan
-                ? self::teamShift($plan['days'], $plan['grace'] !== null ? (int) $plan['grace'] : (int) $r['grace_minutes'], $plan['name'])
+                ? self::teamShift($plan['days'], $plan['grace'] !== null ? (int) $plan['grace'] : (int) $r['grace_minutes'], $plan['name'], $r['late_rules'])
                 : self::shiftInfo($r);
             unset($r['team_schedule'], $r['team_grace'], $r['parent_schedule'], $r['parent_grace']);
             $out[(int) $r['id']] = $r;
@@ -285,6 +288,8 @@ final class AttendanceEngine
                 $missions[(int) $m['employee_id']][$d] = $m['destination'];
                 if ($m['from_time'] !== null) {
                     $windows[(int) $m['employee_id']][$d][] = [wall_ts("$d {$m['from_time']}"), wall_ts("$d {$m['to_time']}"), 'mission', 0];
+                } else { // the whole day: whoever still passes by the office is not late
+                    $windows[(int) $m['employee_id']][$d][] = [wall_ts("$d 00:00:00"), wall_ts("$d 00:00:00") + 2 * 86400, 'mission', 0];
                 }
             }
         }
@@ -338,8 +343,16 @@ final class AttendanceEngine
             'after_min' => Settings::int('overtime_after_minutes'),
             'half_day' => (int) round(Settings::float('overtime_half_day_hours') * 60),
             'round' => max(1, Settings::int('overtime_round_minutes')),
-            'after_grace' => Settings::bool('late_after_grace'),
-        ];
+            'round_near' => Settings::get('overtime_round_way') === 'near',
+            'after_grace' => Settings::bool('late_after_grace') && !AttendancePolicy::byTable(), // the table is in times of day
+        ] + AttendancePolicy::rules();
+    }
+
+    /** Overtime minutes of a day as Settings round them: to the nearest hour, 2:30 is 3 and 2:29 is 2. */
+    private static function rounded(int $minutes, array $rules): int
+    {
+        $rest = $minutes % $rules['round'];
+        return $minutes - $rest + ($rules['round_near'] && $rest * 2 >= $rules['round'] ? $rules['round'] : 0);
     }
 
     private static function dayRecord(
@@ -360,6 +373,8 @@ final class AttendanceEngine
             'holiday' => $holiday, 'leave' => $leave, 'mission' => $mission, 'offday' => $offday,
             'permission' => array_sum(array_map(static fn ($w) => $w[3], $windows)),
             'open' => false, 'incomplete' => false,
+            'missing' => false,                          // one punch only, and nothing approved explains the other one
+            'cut' => ['late' => 0.0, 'early' => 0.0, 'missing' => 0.0], // days of pay the rules take for the day (absences: totals())
             'shift_start' => wall_date($start), 'shift_end' => wall_date($end),
             'special' => $plan['special'], // the team's hours were changed for this date
         ];
@@ -386,7 +401,7 @@ final class AttendanceEngine
                     if ($rules['off_days']) {
                         $r['overtime'] = $r['worked'] < $rules['half_day'] ? 0.5 : 1;
                     } elseif ($rules['off_hours']) {
-                        $r['overtime_off'] = $r['worked'] - $r['worked'] % $rules['round'];
+                        $r['overtime_off'] = self::rounded($r['worked'], $rules);
                     }
                 }
             } else {
@@ -394,14 +409,20 @@ final class AttendanceEngine
                 if ($lateSeconds > 0) {
                     $lateSeconds -= self::covered($start, $first, $windows);
                 }
-                $grace = $s['grace'] * 60;
-                $r['late'] = $lateSeconds > $grace ? intdiv($lateSeconds - ($rules['after_grace'] ? $grace : 0), 60) : 0;
+                $late = max(0, intdiv($lateSeconds, 60)); // whole minutes, as the clock shows them: 9:15:40 is still 9:15
+                $r['late'] = $late > $s['grace'] ? $late - ($rules['after_grace'] ? $s['grace'] : 0) : 0;
+                if ($last === null && $nowTs >= $winEnd) {
+                    $r['missing'] = !array_filter($windows, static fn ($w) => ($w[0] <= $start && $w[1] > $start) || ($w[0] < $end && $w[1] >= $end));
+                    if ($rules['missing_days'] > 0 && $first * 2 > $start + $end) {
+                        $r['late'] = 0; // the punch is the check-out: the check-in is what is missing
+                    }
+                }
                 if ($last !== null) {
-                    $earlySeconds = $last < $end ? $end - $last - self::covered($last, $end, $windows) : 0;
+                    $earlySeconds = $last < $end && $nowTs >= $end ? $end - $last - self::covered($last, $end, $windows) : 0; // before the end they may still come back
                     $r['early'] = max(0, intdiv($earlySeconds, 60));
                     $stayed = intdiv(max(0, $last - $end), 60);
                     if ($rules['after_hours'] && $stayed >= max(1, $rules['after_min'])) {
-                        $r['overtime_after'] = $stayed - $stayed % $rules['round'];
+                        $r['overtime_after'] = self::rounded($stayed, $rules);
                     }
                 }
                 $r['status'] = $r['late'] > 0 ? 'late' : 'present';
@@ -409,6 +430,7 @@ final class AttendanceEngine
             if ($last === null) {
                 $r[$nowTs < $winEnd ? 'open' : 'incomplete'] = true;
             }
+            $r['cut'] = AttendancePolicy::day($r, $rules, $s['late_table']);
             return $r;
         }
 
@@ -516,9 +538,11 @@ final class AttendanceEngine
     }
 
     /**
-     * A whole month (or several) of compute() with what HR took off it: what the reports show and the payroll counts.
-     * 'removed' says how much was taken off, 'day_removed' the same for single days.
-     * @param array{days:array<string,array>, adjustments:list<array>} $row
+     * A whole month (or several) of compute() with HR's changes to it: what the reports show and the payroll counts.
+     * 'removed' says how much was taken off, 'day_removed' the same for single days (and 'set' / 'penalty', the
+     * deduction HR gave the day or added to it). The deductions, in days of pay: 'cut' by reason, 'cut_days' together,
+     * 'day_cuts' by date; 'cut_minutes' instead when lateness is counted by the minute.
+     * @param array{days:array<string,array>, adjustments:list<array>, employee?:array} $row
      */
     public static function totals(array $row): array
     {
@@ -526,6 +550,9 @@ final class AttendanceEngine
         $removed = ['absent' => 0, 'overtime' => 0, 'overtime_off' => 0, 'overtime_after' => 0, 'late' => 0, 'early' => 0, 'late_days' => 0];
         $byDay = [];
         $month = ['absent' => 0.0, 'overtime' => 0.0, 'overtime_off' => 0, 'overtime_after' => 0];
+        $absentOff = []; // month => absent days HR took off it
+        $set = [];       // date => the deduction HR gave it
+        $penalty = 0.0;
         foreach ($row['adjustments'] as $a) {
             $date = $a['work_date'];
             if ($date === null) {
@@ -533,12 +560,13 @@ final class AttendanceEngine
                 $month['overtime'] += (float) $a['overtime_days'];
                 $month['overtime_off'] += (int) $a['overtime_off_minutes'];
                 $month['overtime_after'] += (int) $a['overtime_after_minutes'];
+                $absentOff[$a['period']] = ($absentOff[$a['period']] ?? 0.0) + (float) $a['absent_days'];
                 continue;
             }
             if (!isset($days[$date])) {
                 continue;
             }
-            $byDay[$date] ??= ['absent' => 0, 'late' => 0, 'early' => 0];
+            $byDay[$date] ??= ['absent' => 0, 'late' => 0, 'early' => 0, 'set' => null, 'penalty' => 0.0];
             if ((float) $a['absent_days'] && $days[$date]['status'] === 'absent') { // not when a punch or a leave was added since
                 $days[$date]['status'] = 'excused';
                 $byDay[$date]['absent'] = 1;
@@ -554,6 +582,11 @@ final class AttendanceEngine
                 $days[$date]['status'] = 'present';
                 $removed['late_days']++;
             }
+            if (($a['cut_days'] ?? null) !== null) { // the last one counts
+                $set[$date] = (float) $a['cut_days'];
+            }
+            $byDay[$date]['penalty'] += (float) ($a['penalty_days'] ?? 0);
+            $penalty += (float) ($a['penalty_days'] ?? 0);
         }
         $t = self::summarize($days);
         foreach ($month as $k => $cut) {
@@ -561,7 +594,66 @@ final class AttendanceEngine
             $t[$k] = self::whole($t[$k] - $cut);
             $removed[$k] = self::whole($removed[$k] + $cut);
         }
-        return $t + ['removed' => $removed, 'day_removed' => $byDay];
+        return self::deductions($days, $set, $byDay, $absentOff, $row['employee']['shift']['late_table'] ?? AttendancePolicy::LATE_TABLE, $penalty)
+            + $t + ['removed' => $removed];
+    }
+
+    /** The deductions of totals(), after HR's changes. */
+    private static function deductions(array $days, array $set, array $byDay, array $absentOff, array $table, float $penalty): array
+    {
+        $rules = AttendancePolicy::rules();
+        $cut = ['absent' => 0.0, 'late' => 0.0, 'early' => 0.0, 'missing' => 0.0, 'penalty' => $penalty];
+        $minutes = 0.0;
+        $dayCuts = [];
+        $absences = []; // month => its absences: the ones the rules count, the ones HR gave a deduction
+        foreach ($days as $date => $d) {
+            if ($d['status'] === 'absent') {
+                $absences[substr((string) $date, 0, 7)][isset($set[$date]) ? 'set' : 'rule'][] = (string) $date;
+                continue;
+            }
+            $part = AttendancePolicy::day($d, $rules, $table);
+            $byMinute = AttendancePolicy::minutes($d, $rules);
+            if (!array_sum($part) && !$byMinute) {
+                continue; // nothing to take off, so nothing of HR's either (a punch or a permission was added since)
+            }
+            if (isset($set[$date])) {
+                $reason = array_key_first(array_filter($part)) ?? ($d['late'] ? 'late' : 'early');
+                $part = [$reason => $set[$date]] + ['late' => 0.0, 'early' => 0.0, 'missing' => 0.0];
+                $byMinute = 0.0;
+                $byDay[$date]['set'] = $set[$date];
+            }
+            foreach ($part as $k => $v) {
+                $cut[$k] += $v;
+            }
+            $minutes += $byMinute;
+            if (array_sum($part)) {
+                $dayCuts[$date] = array_sum($part);
+            }
+        }
+        foreach ($absences as $period => $list) {
+            $rule = $list['rule'] ?? [];
+            $given = $list['set'] ?? [];
+            $off = min((float) ($absentOff[$period] ?? 0), count($rule) + count($given));
+            $fromRule = min($off, count($rule)); // HR takes days off a month's absences, not single dates: the dearest go first
+            $cut['absent'] += AttendancePolicy::absences(count($rule) - $fromRule, $rules);
+            $share = $given ? 1 - ($off - $fromRule) / count($given) : 0;
+            foreach ($given as $date) {
+                $cut['absent'] += $set[$date] * $share;
+                $byDay[$date]['set'] = $set[$date];
+                $dayCuts[$date] = $set[$date];
+            }
+            foreach ($off > 0 ? [] : $rule as $i => $date) { // which ones were taken off is not known
+                $dayCuts[$date] = AttendancePolicy::absence($i + 1, $rules);
+            }
+        }
+        foreach ($byDay as $date => $b) {
+            if ($b['penalty'] > 0) {
+                $dayCuts[$date] = ($dayCuts[$date] ?? 0) + $b['penalty'];
+            }
+        }
+        ksort($dayCuts);
+        $cut = array_map(static fn ($n) => round($n, 3), $cut);
+        return ['cut' => $cut, 'cut_days' => round(array_sum($cut), 3), 'cut_minutes' => $minutes, 'day_cuts' => array_filter($dayCuts), 'day_removed' => $byDay];
     }
 
     /** 3.0 as 3, 2.5 as it is. */
@@ -736,6 +828,12 @@ final class AttendanceEngine
             'verify_mode' => $verifyMode,
         ]);
         return ['type' => $type, 'time' => $now];
+    }
+
+    /** "HH:MM" as minutes since midnight. */
+    public static function minutesOf(string $time): int
+    {
+        return self::toMinutes($time);
     }
 
     private static function toMinutes(string $time): int

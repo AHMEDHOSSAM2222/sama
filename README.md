@@ -12,7 +12,7 @@ It runs on XAMPP, shared hosting or any Linux server. The interface is in Englis
 | **Fingerprint kiosk** | A tablet or laptop at the entrance becomes a punch station. Employees tap and touch the sensor, with no login needed. Part of the phone / laptop fingerprint extra, so it works only while that is on |
 | **Dashboard (لوحة التحكم)** | Number tiles on top: **total employees** and the **employee count of each branch** (a tile opens that branch's employees). Then the **employees in each branch** (head count, who came in today, who is absent, as a bar per branch that opens the branch's attendance, with a table view) and the **absence streak** list below. Works in Arabic, on phones and in dark mode |
 | **Absence streaks (الانقطاع عن العمل)** | Employees absent **3 working days in a row** or more are listed on the dashboard, longest first, with the first day of the streak and their last attendance. Weekends and holidays don't count, and a day at work, on leave or on a mission ends the streak. The number of days is set in Settings → Attendance and pay rules |
-| **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period, early leave, overtime days (a day worked on a day off or a public holiday), missing check-outs, night shifts, weekends, manual punches. **Adjust the month (تعديل الشهر)**: before payroll is closed, HR or the admin takes absent days, overtime days, or one day's lateness off an employee's month, and the employee sees what was changed and why. Public holidays can exclude departments and teams that work normally that day (a team includes the teams inside it) |
+| **Attendance** | Daily report, monthly report (summary plus a day-by-day grid), each employee's calendar and a full punch log. Lateness with a grace period and a table of deductions per shift (a quarter of a day, half a day, a day), early leave, overtime after the shift and on days off, missing check-outs, night shifts, weekends, manual punches. **Adjust the month (تعديل الشهر)**: before payroll is closed, HR or the admin takes absent days, overtime days, or one day's lateness off an employee's month, and the employee sees what was changed and why. Public holidays can exclude departments and teams that work normally that day (a team includes the teams inside it) |
 | **Clients (العملاء)** | The banks and companies you place staff at (for example CIB, Banque Misr), each with its own teams and employees. Adding one asks for its **name and type** (bank or company) only. HR chooses every employee's client, team, branch and department on the employee page. Employees with no client are your own staff |
 | **Teams (التيمات)** | Teams inside a bank or company, for example CIB **Active** and **Inactive**, each with its own **team leader**. A team can also sit **inside another team** (one level, e.g. **PIL Active** inside **Active**): its own leader approves first; with no leader of its own, or for that leader's own requests, the outer team's leader approves. The outer team's leader sees everyone inside under My team, and filtering by the outer team includes the teams inside it. The team leader approves the team's requests first and sees the team under My team. Each team can also have a **head of collection**, who approves after the team leader and before HR and also sees the team (a team inside a team uses the outer team's head unless it has its own). A team of another client is refused on the employee page. Attendance, employees and payroll filter and export per team |
 | **Team hours (مواعيد التيمات)** | Each team can have **its own days and hours**, e.g. one team works Sunday–Thursday 9:00 AM – 5:00 PM plus Friday 10:00 AM – 4:00 PM, another works Sundays only. Everyone in the team follows them instead of their own shift; a team inside a team follows the outer team unless it has its own. **Special days** change a team's hours on one date (or a few): it comes in on its day off, works other hours, or is off on a working day, and its people can be told in the bell and by email. The **Team hours** page shows, for any day, which teams work, their hours and who came in (working now, late, absent, not in yet), the teams that are off, and every team's week in one grid. The dashboard lists the teams working today |
@@ -320,21 +320,23 @@ Times of day are shown on the 12-hour clock everywhere (`5:05 PM`, `5:05 م` in 
 * **Whose hours**: a team's special day for that date, else the team's own weekly hours (or those of the team it sits in), else the employee's shift (else the default shift). Days the team or shift doesn't work are days off.
 * Each employee day starts **4 hours before that day's start** and ends where the next day's begins, so days with different hours never lose a punch. A night shift such as 10:00 PM – 6:00 AM therefore stays on one day.
 * **First punch = check-in, last punch = check-out**, whatever key was pressed on the terminal. Single punches are flagged as *missing check-out*.
-* **Late**: arriving later than the grace period counts every minute from the shift start (or, when Settings say so, only the minutes after the grace period). **Early leave**: leaving before the shift ends.
+* **Late**: arriving after the grace period, in whole minutes (9:15:40 is still 9:15). What it costs is the shift's **lateness table**: with the company's policy a quarter of a day until 9:30, half a day until 10:00 and a day after that. Settings can also count every late minute instead (from the shift start, or only the minutes after the grace period). **Early leave**: leaving before the shift ends; more than 15 minutes early without permission is half a day.
+* **One punch only** (the check-in or the check-out is missing when the day is over) is half a day. **An absence** without permission or leave is a day and a quarter, and 3 days from the second one of the same month. All of these are set in Settings.
 * **Overtime** is counted the way HR chooses in **Settings → Attendance and pay rules**:
-  * **in days** (the default): a day worked on a day off (weekend, or a day the team doesn't work) or a public holiday is **one overtime day**. Staying after the shift on a working day is not overtime. A day off worked for less than a chosen number of hours can count half a day.
-  * **in hours**: the time after the end of the shift, and all the hours worked on a day off or a holiday.
+  * **in days**: a day worked on a day off (weekend, or a day the team doesn't work) or a public holiday is **one overtime day**. Staying after the shift on a working day is not overtime. A day off worked for less than a chosen number of hours can count half a day.
+  * **in hours** (the default): the time after the end of the shift, and all the hours worked on a day off or a holiday. 8 hours are a day, so 2 hours are a quarter of a day and 4 are half a day.
   * **days and hours**: days off worked are overtime days, and the time after the shift counts in hours.
   * **no overtime**.
 
-  Less than the least time (30 minutes by default, one number for days off and one for after the shift) doesn't count, and the hours of each day can be rounded down to 15, 30 or 60 minutes. The reports, emails, payslips and HR's changes to a month follow the chosen way.
+  Less than the least time (30 minutes by default, one number for days off and one for after the shift) doesn't count, and the hours of each day are rounded to the nearest hour (2:30 is 3 hours, 2:29 is 2); Settings can round to 15 or 30 minutes, or down. The reports, emails, payslips and HR's changes to a month follow the chosen way.
 * With no punches, a day is a weekend, holiday, leave, mission or absence.
-* An approved **permission** (or a mission with times) cancels the lateness or early leave that falls inside its time window.
+* An approved **permission** (or a mission with times) cancels the lateness or early leave that falls inside its time window. A whole-day mission or an approved leave excuses the whole day, and a permission or mission that reaches the start or the end of the day explains the missing punch.
 * A public holiday can list departments and teams that work normally (for example a bank team that comes in). For them, and for the teams inside a listed team, the day is an ordinary working day. A team's special working day on a holiday does the same.
 * Leave requests count the employee's working days the same way (team hours, special days, holidays). Payroll's minute rate uses the team's average day.
 * **HR's changes to a month (تعديل الشهر)**: on an employee's month (Attendance → the employee, or the employee page → Attendance), whoever has the page *Attendance* (HR and the admin) can take off:
   * **off the month**: absent days and overtime (days, or hours like `1:30`, as Settings count it), each number on its own; days are whole or half. There is no fixed rate between them: for someone absent 5 days who also worked 3 days off, HR may take 2 absent days and 2 overtime days off, or only the absent days.
-  * **one day**: *Adjust* on the day takes off its absence, or all or part of its lateness or early leave.
+  * **one day**: *Adjust* on the day changes its deduction: none, a quarter of a day, half a day, a day… An absence with *No deduction* is no longer an absence, and *One day* is an absence HR agreed to (it does not count as repeated). When lateness is counted by the minute, HR takes minutes off instead.
+  * **a violation**: *Record a violation* adds a deduction to a day, for example tampering with the attendance (a day).
 
   A reason is required. The punches stay as they are; the monthly reports, the absent days next to the leave balances and the payroll count what is left, and show what was taken off, for example `3 (5 − 2)`. A draft payslip is worked out again at once. The employee gets a notification and sees each change with its reason, who made it and when, on My attendance and on the payslip. A change can be cancelled; it stays in the list as cancelled. Once the month's payroll is with Finance or approved nothing can be changed (HR can take it back from Finance). HR staff cannot adjust their own month; someone else in HR or the admin does. The CEO, Finance and team leaders only see the changes.
 * **Absence streak (انقطاع)**: absent on N working days in a row (3 by default, Settings → Attendance and pay rules). Weekends, holidays and today before the shift ends are skipped; a day with punches, a leave or a mission ends it. Streaks are looked up as far as 90 days back.
@@ -343,11 +345,12 @@ Times of day are shown on the 12-hour clock everywhere (`5:05 PM`, `5:05 م` in 
 
 **Settings → Attendance and pay rules** (its own line in the menu too) has everything HR needs for these calculations on one page. Whoever has the page *Settings* (the admin and HR) can change it:
 
-* **Overtime**: in days, in hours, both or none; what a day off, an hour on a day off and an hour after the shift are paid; the least time; half days; rounding.
-* **Lateness and absence**: the deduction rates of lateness, early leave and absence (0 = no deduction), lateness from the shift start or from the end of the grace period, and the days of an absence streak.
-* **Pay**: the day divisor, the hours in a day's pay (0 = the hours of the employee's shift), Finance's approval, and an example that shows a day, an hour, an overtime hour and each deduction for any salary while you type.
-* **Permissions and missions**: hours and number of permissions a month (2 hours by default), hours of missions a month (0 = no limit, the default; a whole-day mission counts the hours of the shift), and whether a mission needs a photo.
-* **Hours**: the default shift, and the shifts themselves (start, end, grace period, days off), with links to the team hours, public holidays and leave types.
+* **Working hours and lateness**: each shift is a card with its hours, days off and lateness table, written in times of arrival (no deduction until 9:15, a quarter of a day until 9:30, half a day until 10:00, later a day). *Edit* changes the times, the deductions and the number of steps; moving the start moves the times with it. *Put a department on this shift* moves everyone of a department or a team at once.
+* **Violations and their deductions**: one punch only, leaving early without permission, an absence, a repeated absence (from which one of the month) and tampering, each picked in days of pay. *More options* has lateness by the minute and the days of an absence streak.
+* **Overtime**: in hours, in days, both or none; how many hours make a day (8); rounding; and under *More options* what an overtime hour or day is paid and the least time.
+* **Pay**: the day divisor (30), whether the allowances count in a day's pay, Finance's approval, and an example (salary, allowances, days absent, overtime days) that works out the net pay while you type.
+* **Permissions and missions**: permissions a month (2), the longest one (2 hours) and their hours a month (4), hours of missions a month (0 = no limit; a whole-day mission counts the hours of the shift), and whether a mission needs a photo. Unused permissions are not carried over.
+* **Default shift**, for employees without one, with links to the team hours, public holidays and leave types.
 
 When a rule that changes the pay is saved, every **draft** payroll is worked out again (bonuses and other deductions stay). A payroll that is with Finance or approved keeps its numbers. Attendance reports always use the rules as they are now, also for past months.
 
@@ -464,20 +467,22 @@ After a successful backup, replace the old backup line in `/etc/cron.d/sama-back
 ## Payroll formulas
 
 ```
-daily rate   = base salary ÷ day divisor (30)
-minute rate  = daily rate ÷ shift length in minutes (or ÷ the hours in a day's pay, when set)
+daily rate   = (base salary + allowances) ÷ day divisor (30)
+minute rate  = daily rate ÷ the hours in a day's pay (8; 0 = the hours of the shift)
 gross        = base (pro-rated for new hires) + allowances + overtime + bonus
-overtime     = overtime days × daily rate × rate on days off (1.5)
-               or, counted in hours:
-               minutes on days off × minute rate × rate on days off (1.5) + minutes after the shift × minute rate × rate after the shift (1.35)
-deductions   = absent days × daily rate × absence rate (1)
-             + late minutes × minute rate × lateness rate (1) + early-leave minutes × minute rate × early-leave rate (1)
+overtime     = minutes on days off × minute rate × rate (1) + minutes after the shift × minute rate × rate (1)
+               or, counted in days: overtime days × daily rate × rate (1)
+deductions   = days of pay for absence (1.25 for the first of the month, 3 for the next ones) × daily rate
+             + days of pay for lateness, early leave, missing punches and violations × daily rate
+               (or, lateness by the minute: late and early-leave minutes × minute rate × their rates)
              + unpaid-leave days × daily rate
              + other deductions (loans, insurance, tax… entered manually)
-net          = gross − deductions
+net          = gross − deductions, never below zero
 ```
 
-Absent days, overtime and late minutes are what is left after HR's changes to the month (see *How attendance is calculated*).
+Example: a salary of 1000 and allowances of 200 make a day 40. Five absences HR agreed to (200) and three overtime days (120) give 1200 − 200 + 120 = 1120.
+
+Absent days, overtime and lateness are what is left after HR's changes to the month (see *How attendance is calculated*).
 
 All these numbers can be changed in **Settings → Attendance and pay rules**. Recalculating a draft payroll keeps your manual bonuses and deductions.
 

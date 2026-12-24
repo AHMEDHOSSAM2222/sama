@@ -151,12 +151,13 @@ final class AttendanceController
         }
         if (input('export')) {
             excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Overtime hours taken off by HR', 'Late (min) taken off by HR'],
+                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out', 'Absence deduction (days)', 'Lateness and violations deduction (days)', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Overtime hours taken off by HR', 'Late (min) taken off by HR'],
                 array_map(static fn ($r) => [
                     $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
                     $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
                     $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
                     round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], overtime_hours($r['total']), $r['total']['incomplete'],
+                    $r['total']['cut']['absent'], round($r['total']['cut_days'] - $r['total']['cut']['absent'], 3),
                     $r['total']['removed']['absent'], $r['total']['removed']['overtime'], overtime_hours($r['total']['removed']), $r['total']['removed']['late'] + $r['total']['removed']['early'],
                 ], $rows));
         }
@@ -196,7 +197,7 @@ final class AttendanceController
         ]);
     }
 
-    /** HR takes absent days or overtime off a month, or one day's absence or lateness. */
+    /** HR takes absent days or overtime off a month, one day's absence or lateness, sets the deduction of a day, or records a violation. */
     public function adjust(string $id): void
     {
         $user = Auth::requirePermission('attendance');
@@ -209,6 +210,7 @@ final class AttendanceController
                 'date' => input('date'), 'absent_days' => input('absent_days'), 'overtime_days' => input('overtime_days'),
                 'overtime_off' => input('overtime_off'), 'overtime_after' => input('overtime_after'),
                 'late_minutes' => input('late_minutes'), 'early_minutes' => input('early_minutes'),
+                'cut_days' => input('cut_days'), 'penalty_days' => input('penalty_days'), 'penalty_kind' => input('penalty_kind'),
             ], (string) input('reason', ''), $user);
             flash('success', __('Saved. The employee was told and sees the change on their attendance page.'));
         } catch (\DomainException $e) {

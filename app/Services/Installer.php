@@ -11,7 +11,14 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 36;
+    public const SCHEMA_VERSION = 37;
+    /** The rules of the company's attendance policy: an upgrade to it puts these at their values in Settings::DEFAULTS. */
+    public const POLICY_SETTINGS = ['late_mode', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
+        'absence_repeat_days', 'tampering_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'overtime_mode', 'overtime_rate', 'overtime_hour_rate',
+        'overtime_round_minutes', 'overtime_round_way', 'permission_max_per_month', 'permission_max_hours_each', 'permission_max_hours_month'];
+    /** The policy's second shift, 8:00 – 4:00. */
+    public const INTERNATIONAL_SHIFT = 'التحصيل الدولي والتتبع';
+
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -67,6 +74,7 @@ final class Installer
                 'grace_minutes' => 15, 'weekend_days' => $weekend,
             ]);
             Settings::set('default_shift_id', (string) $id);
+            self::internationalShift();
         }
         if (!DB::val('SELECT COUNT(*) FROM leave_types')) {
             foreach ([
@@ -81,6 +89,15 @@ final class Installer
                 ]);
             }
             self::casualFromAnnual();
+        }
+    }
+
+    /** The policy's 8:00 – 4:00 shift, with the days off of the default one, unless there already is one with these hours. */
+    private static function internationalShift(): void
+    {
+        if (!DB::val("SELECT 1 FROM shifts WHERE start_time = '08:00:00' AND end_time = '16:00:00' LIMIT 1")) {
+            DB::insert('shifts', ['name' => self::INTERNATIONAL_SHIFT, 'start_time' => '08:00:00', 'end_time' => '16:00:00', 'grace_minutes' => 15,
+                'weekend_days' => AttendanceEngine::defaultShift()['weekend_days']]);
         }
     }
 
@@ -363,6 +380,20 @@ final class Installer
         if ($version < 36) { // the number on the terminals is the employee code (code 30 = number 30), linked by itself; pin_choices comes from createSchema()
             PinLink::keepOldLinks();
             PinLink::autoQuietly();
+        }
+        if ($version < 37) { // the company's attendance policy: a table of lateness on each shift, violations in days, overtime to the nearest hour
+            self::addColumn('shifts', 'late_rules', 'VARCHAR(500) NULL AFTER weekend_days');
+            self::addColumn('payslips', 'cuts', 'VARCHAR(255) NULL AFTER late_deduction');
+            self::addColumn('attendance_adjustments', 'cut_days', 'DECIMAL(5,2) NULL AFTER early_minutes');
+            self::addColumn('attendance_adjustments', 'penalty_days', 'DECIMAL(5,2) NOT NULL DEFAULT 0 AFTER cut_days');
+            self::addColumn('attendance_adjustments', 'penalty_kind', 'VARCHAR(20) NULL AFTER penalty_days');
+            foreach (self::POLICY_SETTINGS as $key) {
+                Settings::set($key, Settings::DEFAULTS[$key]);
+            }
+            if (DB::val('SELECT 1 FROM shifts LIMIT 1')) { // else seedDefaults() makes both
+                self::internationalShift();
+            }
+            PayrollService::recalculateDrafts();
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

@@ -190,11 +190,11 @@ final class Notifier
                         __('Late / early leave') => (fmt_minutes((int) $s['late_minutes']) ?: '0:00') . ' / ' . (fmt_minutes((int) $s['early_leave_minutes']) ?: '0:00'),
                         __('Overtime') => ($ot = fmt_ot($s['overtime_days'], $s['overtime_minutes'], true)) === '—' ? '0' : $ot,
                     ];
-                    foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
+                    foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness and violations', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions', 'total_deductions' => 'Total deductions'] as $f => $label) {
                         $rows[__('Deductions (days)') . ': ' . __($label)] = fmt_days(deduction_days($s, $f));
                     }
                     foreach (MonthAdjustment::ofMonth((int) $s['employee_id'], (string) $s['period'], false) as $i => $a) {
-                        $rows[__('HR took off') . ($i ? ' (' . ($i + 1) . ')' : '')] = MonthAdjustment::text($a) . ' — ' . $a['reason'];
+                        $rows[__('HR change') . ($i ? ' (' . ($i + 1) . ')' : '')] = MonthAdjustment::text($a) . ' — ' . $a['reason'];
                     }
                     if ($s['note']) {
                         $rows[__('Note')] = $s['note'];
@@ -315,9 +315,9 @@ final class Notifier
             'attendance_absent' => ['title' => __('You were absent on :date', [':date' => fmt_date($d['date'] ?? '')]),
                 'body' => __('No punch was recorded and no leave or mission covers the day. If this is a mistake, tell HR.')],
             'attendance_adjusted' => ['title' => __('HR changed your attendance for :month', [':month' => $d['period'] ?? '']),
-                'body' => __('Taken off: :what.', [':what' => MonthAdjustment::text($d)]) . ' “' . ($d['reason'] ?? '') . '”'],
+                'body' => (isset($d['cut_days']) || (float) ($d['penalty_days'] ?? 0) ? MonthAdjustment::text($d) . '.' : __('Taken off: :what.', [':what' => MonthAdjustment::text($d)])) . ' “' . ($d['reason'] ?? '') . '”'],
             'attendance_unadjusted' => ['title' => __('HR cancelled a change to your attendance for :month', [':month' => $d['period'] ?? '']),
-                'body' => __('It counts again: :what.', [':what' => MonthAdjustment::text($d)])],
+                'body' => isset($d['cut_days']) || (float) ($d['penalty_days'] ?? 0) ? __('Cancelled: :what.', [':what' => MonthAdjustment::text($d)]) : __('It counts again: :what.', [':what' => MonthAdjustment::text($d)])],
             'attendance_month' => ['title' => __('Your attendance in :month', [':month' => $d['month'] ?? '']),
                 'body' => __('Present :p of :s days · late :l days (:m) · absent :a', [
                     ':p' => $d['present'] ?? 0, ':s' => $d['scheduled'] ?? 0, ':l' => $d['late_days'] ?? 0,

@@ -34,6 +34,11 @@ final class RequestService
             }
             $minutes = intdiv(wall_ts("$date $to:00") - wall_ts("$date $from:00"), 60);
 
+            $each = Settings::float('permission_max_hours_each');
+            if ($each > 0 && $minutes > $each * 60) {
+                throw new \DomainException(__('A permission is :h hours at most.', [':h' => Settings::get('permission_max_hours_each')]));
+            }
+
             $overlap = DB::val(
                 "SELECT COUNT(*) FROM permission_requests WHERE employee_id = ? AND permission_date = ? AND status IN ('pending','approved')
                     AND from_time < ? AND to_time > ?",
@@ -188,6 +193,7 @@ final class RequestService
             'minutes' => (int) $row['minutes'],
             'max_count' => Settings::int('permission_max_per_month'),
             'max_minutes' => (int) round(Settings::float('permission_max_hours_month') * 60),
+            'max_each' => (int) round(Settings::float('permission_max_hours_each') * 60),
         ];
     }
 

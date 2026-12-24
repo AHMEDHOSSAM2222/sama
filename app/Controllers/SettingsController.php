@@ -69,10 +69,17 @@ final class SettingsController
         'overtime_half_day_hours'    => [0, 24, 'Less than this many hours is half a day'],
         'late_deduction_rate'        => [0, 10, 'Lateness deduction rate'],
         'early_deduction_rate'       => [0, 10, 'Early leave deduction rate'],
-        'absence_deduction_rate'     => [0, 10, 'Absence deduction rate'],
+        'early_leave_days'           => [0, 31, 'Leaving early without permission'],
+        'early_leave_grace'          => [0, 240, 'Minutes of leaving early that cost nothing'],
+        'missing_punch_days'         => [0, 31, 'One punch only (the check-in or the check-out is missing)'],
+        'absence_deduction_rate'     => [0, 31, 'Absent without permission or leave'],
+        'absence_repeat_from'        => [0, 31, 'Repeated from absence number'],
+        'absence_repeat_days'        => [0, 31, 'Absent again in the same month'],
+        'tampering_days'             => [0, 31, 'Tampering with the attendance'],
         'day_divisor'                => [1, 31, 'Day divisor'],
         'pay_day_hours'              => [0, 24, 'Hours in a day\'s pay'],
         'permission_max_per_month'   => [0, 31, 'Max permissions per month'],
+        'permission_max_hours_each'  => [0, 24, 'Longest permission (hours)'],
         'permission_max_hours_month' => [0, 200, 'Max permission hours per month'],
         'mission_max_hours_month'    => [0, 744, 'Max mission hours per month'],
         'absence_streak_days'        => [2, 60, 'Days absent in a row that count as an absence streak'],
@@ -80,10 +87,13 @@ final class SettingsController
 
     /** What changes a payslip: a draft payroll is worked out again when one of these changes. */
     private const PAY_RULES = ['overtime_mode', 'overtime_rate', 'overtime_hour_rate', 'overtime_min_minutes', 'overtime_after_minutes', 'overtime_half_day_hours',
-        'overtime_round_minutes', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'absence_deduction_rate', 'day_divisor', 'pay_day_hours', 'default_shift_id'];
+        'overtime_round_minutes', 'overtime_round_way', 'late_mode', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'early_leave_days', 'early_leave_grace',
+        'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from', 'absence_repeat_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'default_shift_id'];
 
     public const OVERTIME_MODES = ['days', 'hours', 'both', 'off'];
     public const OVERTIME_ROUNDS = [1, 15, 30, 60];
+    /** Settings that are one of a few words. */
+    private const WORDS = ['overtime_mode' => self::OVERTIME_MODES, 'overtime_round_way' => ['near', 'down'], 'late_mode' => ['table', 'minutes']];
 
     /** Everything HR sets for working out attendance and pay, on one page. */
     public function rules(): void
@@ -96,6 +106,7 @@ final class SettingsController
             'shiftHours' => round(AttendanceEngine::shiftInfo(AttendanceEngine::defaultShift())['minutes'] / 60, 2),
             'drafts' => array_column(DB::all("SELECT period FROM payroll_runs WHERE status = 'draft' ORDER BY period"), 'period'),
             'canOrganize' => Auth::can('organization'),
+            'groups' => SetupController::shiftGroups(),
         ]);
     }
 
@@ -112,13 +123,15 @@ final class SettingsController
                 $wrong[] = __(':label (from :min to :max)', [':label' => __($label), ':min' => $min, ':max' => $max]);
             }
         }
-        if (in_array(input('overtime_mode'), self::OVERTIME_MODES, true)) {
-            Settings::set('overtime_mode', (string) input('overtime_mode'));
+        foreach (self::WORDS as $key => $words) {
+            if (in_array(input($key), $words, true)) {
+                Settings::set($key, (string) input($key));
+            }
         }
         if (in_array(input_int('overtime_round_minutes'), self::OVERTIME_ROUNDS, true)) {
             Settings::set('overtime_round_minutes', (string) input_int('overtime_round_minutes'));
         }
-        foreach (['late_after_grace', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
+        foreach (['late_after_grace', 'day_rate_allowances', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         $shift = input_int('default_shift_id');

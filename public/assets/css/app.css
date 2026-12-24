@@ -617,3 +617,31 @@ td.cell-total { background: var(--surface-2); }
 .live-panel[data-live-on] > .dot { color: var(--ok); animation: live-dot 1.6s ease-in-out infinite; }
 @keyframes live-dot { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-panel[data-live-on] > .dot { animation: none; } }
+
+/* Attendance and pay rules: the shifts with their lateness tables, the violations and the example */
+.rules-title { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; font-size: 16px; }
+.shift-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+.shift-cards > .card { display: flex; flex-direction: column; }
+.shift-cards .card-header h2 { margin: 0; }
+.shift-cards .card-header .num { margin-top: 2px; color: var(--muted); }
+.late-table td, .late-table th { padding: 8px 16px; }
+.shift-foot { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: auto; padding: 10px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.shift-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; flex-basis: 100%; }
+.late-steps, .late-steps [data-late-steps] { display: flex; flex-direction: column; gap: 8px; }
+.late-steps { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.late-steps > .link-btn { align-self: flex-start; }
+.late-step { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1.2fr) 32px; align-items: center; gap: 8px; }
+.rule-rows { display: flex; flex-direction: column; }
+.rule-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) 190px; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.rule-rows > div:first-child { padding-top: 0; }
+.rule-rows small.hint { display: block; margin-top: 2px; }
+input.in-line { display: inline-block; width: 58px; padding: 2px 6px; text-align: center; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 13px; }
+.pay-example { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.card-body details > summary { cursor: pointer; color: var(--primary-strong); font-weight: 500; }
+@media (max-width: 560px) {
+  .rule-rows > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .late-step { grid-template-columns: 44px 116px minmax(0, 1fr) 28px; gap: 6px; }
+  .late-step input, .late-step select { padding-inline: 6px; }
+}

@@ -153,6 +153,7 @@ $r->get('/shifts', [C\SetupController::class, 'shifts']);
 $r->post('/shifts', [C\SetupController::class, 'saveShift']);
 $r->post('/shifts/{id}', [C\SetupController::class, 'saveShift']);
 $r->post('/shifts/{id}/delete', [C\SetupController::class, 'deleteShift']);
+$r->post('/shifts/{id}/assign', [C\SetupController::class, 'assignShift']);
 $r->get('/holidays', [C\SetupController::class, 'holidays']);
 $r->post('/holidays', [C\SetupController::class, 'saveHoliday']);
 $r->post('/holidays/{id}', [C\SetupController::class, 'updateHoliday']);

@@ -11,7 +11,7 @@
   <?php else: /* employees see how many days of pay were taken off and why, not their pay */ ?>
     <thead>
       <tr><th rowspan="2"><?= e(__('Month')) ?></th><th colspan="5" class="th-group"><?= e(__('Deductions (days)')) ?></th><th rowspan="2"></th></tr>
-      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th>
+      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness and violations')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th>
         <th class="right"><?= e(__('Other deductions')) ?></th><th class="right"><?= e(__('Total deductions')) ?></th></tr>
     </thead>
     <tbody>

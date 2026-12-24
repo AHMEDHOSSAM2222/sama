@@ -8,15 +8,17 @@ use App\Core\Settings;
 
 /**
  * Monthly payroll from attendance:
- *   daily rate   = base salary / day divisor (30 by default)
+ *   daily rate   = (base salary + allowances) / day divisor (30 by default; Settings can leave the allowances out)
  *   minute rate  = daily rate / shift length in minutes (or a fixed number of hours, Settings)
  *   + overtime   = overtime days (days off or holidays worked) × daily rate × overtime rate, or in hours:
  *                  minutes on days off × minute rate × overtime rate + minutes after the shift × minute rate × hour rate
- *   − absence    = absent days × daily rate × absence rate
- *   − lateness   = late minutes × minute rate × late rate + early-leave minutes × minute rate × early-leave rate
+ *   − absence    = the days of pay the absences cost (AttendancePolicy: 1.25 for the first, 3 for the next ones) × daily rate
+ *   − lateness   = the days of pay of the shift's lateness table, early leave, missing punches and violations × daily rate;
+ *                  or, by the minute: late minutes × minute rate × late rate + early-leave minutes × minute rate × early-leave rate
  *   − unpaid     = unpaid leave days × daily rate
  * Absent days, overtime days and late minutes are what is left after HR's adjustments of the month (MonthAdjustment).
  * Each payslip keeps its daily rate, so a deduction can also be shown in days (amount ÷ daily rate).
+ * The net pay is never below zero, however long the absence.
  * Base salary and allowances are pro-rated for employees hired during the month.
  */
 final class PayrollService
@@ -84,10 +86,8 @@ final class PayrollService
         $divisor = max(1, Settings::float('day_divisor'));
         $otRate = Settings::float('overtime_rate');
         $hourRate = Settings::float('overtime_hour_rate');
-        $lateRate = Settings::float('late_deduction_rate');
-        $earlyRate = Settings::float('early_deduction_rate');
         $payMinutes = (int) round(Settings::float('pay_day_hours') * 60); // 0 = the shift's own hours
-        $absRate = Settings::float('absence_deduction_rate');
+        $withAllowances = Settings::bool('day_rate_allowances');
         $daysInMonth = (int) gmdate('t', wall_ts($from . ' 00:00:00'));
         $keep = [];
 
@@ -106,12 +106,12 @@ final class PayrollService
             $factor = min(1, $employedDays / $daysInMonth);
             $earned = round($base * $factor, 2);
             $allowances = round((float) $emp['allowances'] * $factor, 2);
-            $daily = $base / $divisor;
+            $daily = ($base + ($withAllowances ? (float) $emp['allowances'] : 0)) / $divisor;
             $minute = $daily / max(1, $payMinutes ?: $emp['shift']['minutes']);
 
             $overtimePay = round($t['overtime'] * $daily * $otRate + $t['overtime_off'] * $minute * $otRate + $t['overtime_after'] * $minute * $hourRate, 2);
-            $absence = round($t['absent'] * $daily * $absRate, 2);
-            $late = round(($t['late'] * $lateRate + $t['early'] * $earlyRate) * $minute, 2);
+            $absence = round($t['cut']['absent'] * $daily, 2);
+            $late = round(($t['cut_days'] - $t['cut']['absent']) * $daily + $t['cut_minutes'] * $minute, 2);
             $unpaid = round($t['unpaid_leave'] * $daily, 2);
             $bonus = (float) ($adjust[$empId]['bonus'] ?? 0);
             $other = (float) ($adjust[$empId]['other_deductions'] ?? 0);
@@ -125,8 +125,9 @@ final class PayrollService
                 'paid_leave_days' => $t['paid_leave'], 'unpaid_leave_days' => $t['unpaid_leave'],
                 'late_minutes' => $t['late'], 'early_leave_minutes' => $t['early'], 'overtime_minutes' => $t['overtime_off'] + $t['overtime_after'], 'overtime_days' => $t['overtime'],
                 'overtime_pay' => $overtimePay, 'absence_deduction' => $absence, 'late_deduction' => $late,
+                'cuts' => ($cuts = array_filter($t['cut'])) ? json_encode($cuts) : null,
                 'unpaid_leave_deduction' => $unpaid, 'bonus' => $bonus, 'other_deductions' => $other,
-                'gross_pay' => $gross, 'total_deductions' => $deductions, 'net_pay' => round($gross - $deductions, 2),
+                'gross_pay' => $gross, 'total_deductions' => $deductions, 'net_pay' => self::net($gross, $deductions),
                 'note' => $adjust[$empId]['note'] ?? null,
             ];
             if (isset($adjust[$empId])) {
@@ -142,6 +143,11 @@ final class PayrollService
         }
     }
 
+    private static function net(float $gross, float $deductions): float
+    {
+        return max(0.0, round($gross - $deductions, 2));
+    }
+
     /** Re-totals a payslip after bonus / other deductions are edited. */
     public static function retotal(int $payslipId): void
     {
@@ -151,6 +157,6 @@ final class PayrollService
         }
         $gross = round((float) $p['earned_base'] + (float) $p['allowances'] + (float) $p['overtime_pay'] + (float) $p['bonus'], 2);
         $ded = round((float) $p['absence_deduction'] + (float) $p['late_deduction'] + (float) $p['unpaid_leave_deduction'] + (float) $p['other_deductions'], 2);
-        DB::update('payslips', ['gross_pay' => $gross, 'total_deductions' => $ded, 'net_pay' => round($gross - $ded, 2)], 'id = ?', [$payslipId]);
+        DB::update('payslips', ['gross_pay' => $gross, 'total_deductions' => $ded, 'net_pay' => self::net($gross, $ded)], 'id = ?', [$payslipId]);
     }
 }

@@ -5,7 +5,11 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Core\Settings;
+use App\Services\AttendanceEngine;
+use App\Services\AttendancePolicy;
 use App\Services\LoginRole;
+use App\Services\PayrollService;
 
 /** Departments, shifts and public holidays. */
 final class SetupController
@@ -275,15 +279,25 @@ final class SetupController
         view('setup/shifts', [
             'title' => __('Shifts'),
             'shifts' => self::shiftRows(),
+            'groups' => self::shiftGroups(),
         ]);
+    }
+
+    /** Departments and teams that can be put on a shift together. @return array{department:list<array>, team:list<array>} */
+    public static function shiftGroups(): array
+    {
+        $of = static fn (string $table, string $column) => DB::all("SELECT g.id, g.name, COUNT(e.id) AS employees FROM $table g
+            JOIN employees e ON e.$column = g.id AND e.status = 'active' GROUP BY g.id, g.name ORDER BY g.name");
+        return ['department' => $of('departments', 'department_id'), 'team' => $of('teams', 'team_id')];
     }
 
     /** The shifts with how many employees are on each, for the Shifts page and Settings. */
     public static function shiftRows(): array
     {
         return DB::all(
-            'SELECT s.*, COUNT(e.id) AS employees FROM shifts s LEFT JOIN employees e ON e.shift_id = s.id
-              GROUP BY s.id ORDER BY s.name'
+            "SELECT s.*, COUNT(e.id) AS employees FROM shifts s LEFT JOIN employees e ON e.shift_id = s.id AND e.status = 'active'
+              GROUP BY s.id ORDER BY s.id = ? DESC, s.start_time, s.name",
+            [(int) Settings::get('default_shift_id')]
         );
     }
 
@@ -299,7 +313,18 @@ final class SetupController
         $name = mb_substr((string) input('name', ''), 0, 80);
         $start = (string) input('start_time', '');
         $end = (string) input('end_time', '');
+        $clock = static fn ($t) => is_string($t) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t);
         $grace = input_int('grace_minutes') ?? 0;
+        $table = null;
+        if (input('grace_until') !== null && $clock($start)) { // the form gives times of arrival; they are kept as minutes after the start
+            $after = static fn (string $t) => (AttendanceEngine::minutesOf($t) - AttendanceEngine::minutesOf($start) + 1440) % 1440;
+            try {
+                [$grace, $table] = self::lateTable($after, $clock);
+            } catch (\DomainException $e) {
+                flash('error', $e->getMessage());
+                redirect(self::shiftsPage());
+            }
+        }
         $weekend = array_values(array_unique(array_filter(
             array_map('intval', (array) ($_POST['weekend_days'] ?? [])),
             static fn ($d) => $d >= 0 && $d <= 6
@@ -315,9 +340,69 @@ final class SetupController
             'end_time' => $end . ':00',
             'grace_minutes' => $grace,
             'weekend_days' => implode(',', $weekend),
-        ];
+        ] + ($table ? ['late_rules' => json_encode($table)] : []);
         $id ? DB::update('shifts', $data, 'id = ?', [(int) $id]) : DB::insert('shifts', $data);
-        flash('success', __('Shift saved.'));
+        flash('success', __('Shift saved.') . ($id ? self::draftsAgain() : ''));
+        redirect(self::shiftsPage());
+    }
+
+    /**
+     * The lateness table of the shift form: no deduction until a time, then steps (until a time, so many days), then
+     * "later than that". @return array{0:int, 1:list<array{0:?int,1:float}>} the grace period and the table, in minutes after the start
+     */
+    private static function lateTable(\Closure $after, \Closure $clock): array
+    {
+        $days = static function ($v): float {
+            if (!is_numeric($v) || (float) $v < 0 || (float) $v > 31) {
+                throw new \DomainException(__('Choose the deduction of every step of the lateness table.'));
+            }
+            return round((float) $v, 2);
+        };
+        $until = (string) input('grace_until');
+        $grace = $clock($until) ? $after($until) : -1;
+        if ($grace < 0 || $grace > 240) {
+            throw new \DomainException(__('The time without a deduction must be from the start of the shift to 4 hours after it.'));
+        }
+        $table = [];
+        $done = $grace;
+        foreach (array_values((array) ($_POST['late_until'] ?? [])) as $i => $time) {
+            if ($time === '') {
+                continue; // a step left empty
+            }
+            $minutes = $clock($time) ? $after($time) : -1;
+            if ($minutes > 0 && $minutes <= $grace && !$table) {
+                continue; // the time without a deduction was moved past this step
+            }
+            if ($minutes <= $done || $minutes > 960 || count($table) >= AttendancePolicy::MAX_STEPS) {
+                throw new \DomainException(__('Each time in the lateness table must be later than the one before it.'));
+            }
+            $table[] = [$minutes, $days(((array) ($_POST['late_days'] ?? []))[$i] ?? null)];
+            $done = $minutes;
+        }
+        $table[] = [null, $days(input('late_last'))];
+        return [$grace, $table];
+    }
+
+    /** Hours and lateness tables change what a draft payslip takes off. */
+    private static function draftsAgain(): string
+    {
+        $months = PayrollService::recalculateDrafts();
+        return $months ? ' ' . __('The draft payroll of :months was worked out again.', [':months' => implode(', ', $months)]) : '';
+    }
+
+    /** Puts everyone of a department or a team on a shift. */
+    public function assignShift(string $id): void
+    {
+        Auth::requirePermission('organization');
+        $name = DB::val('SELECT name FROM shifts WHERE id = ?', [(int) $id]);
+        [$kind, $group] = explode('-', (string) input('group', '')) + [1 => ''];
+        $column = ['department' => 'department_id', 'team' => 'team_id'][$kind] ?? null;
+        if (!$name || !$column || !(int) $group) {
+            flash('error', __('Choose a department or a team.'));
+            redirect(self::shiftsPage());
+        }
+        $n = DB::update('employees', ['shift_id' => (int) $id], "$column = ? AND status = 'active'", [(int) $group]);
+        flash('success', __(':n employees moved to the shift :shift.', [':n' => $n, ':shift' => $name]) . self::draftsAgain());
         redirect(self::shiftsPage());
     }
 
@@ -325,7 +410,7 @@ final class SetupController
     {
         Auth::requirePermission('organization');
         DB::run('DELETE FROM shifts WHERE id = ?', [(int) $id]);
-        flash('success', __('Shift deleted. Its employees now use the default shift.'));
+        flash('success', __('Shift deleted. Its employees now use the default shift.') . self::draftsAgain());
         redirect(self::shiftsPage());
     }
 

@@ -10,7 +10,9 @@ use App\Core\DB;
  * What HR (or the admin) takes off an employee's month before payroll is closed:
  *   - off the month: absent days and / or overtime (days or hours, as Settings count it), each number written on its own
  *     (no fixed rate between them);
- *   - one day: its absence, or some or all of its lateness / early leave.
+ *   - one day: its absence, or some or all of its lateness / early leave (minutes);
+ *   - or the deduction of one day in days of pay, instead of what the rules take (0 = none; an absence HR knew about = a day);
+ * and a violation HR adds to a day (tampering with the attendance), which is deducted.
  * The punches stay as they are: AttendanceEngine::totals() takes these off the month's totals, so the reports, the
  * employee's page and the payroll agree. The employee is told and sees each change with its reason. Once the month's
  * payroll is with Finance or approved, nothing can be changed; while it is a draft the payslip is worked out again.
@@ -81,7 +83,8 @@ final class MonthAdjustment
 
     /**
      * @param array{date?:?string, absent_days?:mixed, overtime_days?:mixed, overtime_off?:mixed, overtime_after?:mixed, late_minutes?:mixed, early_minutes?:mixed} $change
-     *        with a date: that day's lateness / early leave (minutes) or its absence (absent_days = 1);
+     *        with a date: that day's lateness / early leave (minutes) or its absence (absent_days = 1), or its deduction
+     *        (cut_days, in days of pay), or a violation to deduct (penalty_days, penalty_kind);
      *        without: days off the month's totals; overtime_off / overtime_after are hours ("1:30" or 1.5)
      */
     public static function add(int $employeeId, string $month, array $change, string $reason, array $user): int
@@ -94,6 +97,11 @@ final class MonthAdjustment
             throw new \DomainException(__('Write the reason. The employee sees it.'));
         }
         $date = ($change['date'] ?? '') ?: null;
+        $penalty = trim((string) ($change['penalty_days'] ?? ''));
+        $cut = trim((string) ($change['cut_days'] ?? ''));
+        if ($penalty !== '' || ($cut !== '' && $date !== null)) {
+            return self::deduct($employeeId, $month, (string) $date, $cut, $penalty, (string) ($change['penalty_kind'] ?? ''), $reason, $user);
+        }
         $values = $date === null
             ? ['absent_days' => self::days($change['absent_days'] ?? 0), 'overtime_days' => self::days($change['overtime_days'] ?? 0),
                 'overtime_off_minutes' => self::hours($change['overtime_off'] ?? 0), 'overtime_after_minutes' => self::hours($change['overtime_after'] ?? 0)]
@@ -132,12 +140,59 @@ final class MonthAdjustment
                     });
                 }
             }
-            $id = DB::insert('attendance_adjustments', ['employee_id' => $employeeId, 'period' => $month, 'work_date' => $date] + $values
-                + ['reason' => $reason, 'created_by' => $user['id'], 'created_at' => now()]);
-            self::payslip($run, $month, $employeeId);
-            return $id;
+            return self::save($employeeId, $month, $date, $values, $reason, $user, $run);
         });
         self::tell($id, 'attendance_adjusted', $user);
+        return $id;
+    }
+
+    /** The deduction of one day as HR decides it, or a violation HR adds to a day; both in days of pay. */
+    private static function deduct(int $employeeId, string $month, string $date, string $cut, string $penalty, string $kind, string $reason, array $user): int
+    {
+        $days = $penalty !== '' ? $penalty : $cut;
+        if (!is_numeric($days) || (float) $days < 0 || (float) $days > 31) {
+            throw new \DomainException(__('Choose how many days to deduct.'));
+        }
+        $days = round((float) $days, 2);
+        if (!valid_date($date) || substr($date, 0, 7) !== $month || $date > today()) {
+            throw new \DomainException(__('Choose a day of this month.'));
+        }
+        if ($penalty !== '' && ($days <= 0 || !isset(AttendancePolicy::VIOLATIONS[$kind]))) {
+            throw new \DomainException(__('Choose the violation and how many days to deduct.'));
+        }
+        $id = DB::tx(static function () use ($employeeId, $month, $date, $penalty, $kind, $days, $reason, $user): int {
+            $run = self::lock($employeeId, $month);
+            [$from, $to] = month_bounds($month);
+            $row = AttendanceEngine::compute($from, $to, ['employee_id' => $employeeId])[$employeeId];
+            $day = $row['days'][$date];
+            if ($day['status'] === 'not_hired') {
+                throw new \DomainException(__('Choose a day of this month.'));
+            }
+            if ($penalty !== '') {
+                return self::save($employeeId, $month, $date, ['penalty_days' => $days, 'penalty_kind' => $kind], $reason, $user, $run);
+            }
+            $now = AttendanceEngine::totals($row);
+            $was = $now['day_removed'][$date] ?? ['absent' => 0, 'late' => 0, 'early' => 0, 'set' => null, 'penalty' => 0.0];
+            $absent = $day['status'] === 'absent' && !$was['absent'];
+            $current = $was['set'] ?? ($now['day_cuts'][$date] ?? 0) - $was['penalty'];
+            if (!$absent && $was['set'] === null && $current <= 0 && !AttendancePolicy::minutes($day, AttendancePolicy::rules())) {
+                throw new \DomainException(__('Nothing is deducted for that day.'));
+            }
+            if (($current > 0 || $was['set'] !== null) && abs($current - $days) < 0.005) {
+                throw new \DomainException(__('That is already the deduction of this day: :days.', [':days' => day_part($days)]));
+            }
+            // an absence with nothing deducted is no absence: it leaves the month's count too
+            return self::save($employeeId, $month, $date, $absent && $days == 0 ? ['absent_days' => 1] : ['cut_days' => $days], $reason, $user, $run);
+        });
+        self::tell($id, 'attendance_adjusted', $user);
+        return $id;
+    }
+
+    private static function save(int $employeeId, string $month, ?string $date, array $values, string $reason, array $user, ?int $run): int
+    {
+        $id = DB::insert('attendance_adjustments', ['employee_id' => $employeeId, 'period' => $month, 'work_date' => $date] + $values
+            + ['reason' => $reason, 'created_by' => $user['id'], 'created_at' => now()]);
+        self::payslip($run, $month, $employeeId);
         return $id;
     }
 
@@ -174,6 +229,9 @@ final class MonthAdjustment
             (int) ($a['overtime_after_minutes'] ?? 0) ? __('Overtime after the shift: :time hours', [':time' => fmt_minutes((int) $a['overtime_after_minutes'])]) : '',
             (int) $a['late_minutes'] ? __('Lateness on :date: :time', [':date' => fmt_date($a['work_date']), ':time' => fmt_minutes((int) $a['late_minutes'])]) : '',
             (int) $a['early_minutes'] ? __('Early leave on :date: :time', [':date' => fmt_date($a['work_date']), ':time' => fmt_minutes((int) $a['early_minutes'])]) : '',
+            ($a['cut_days'] ?? null) !== null ? __('The deduction of :date is now: :days', [':date' => fmt_date($a['work_date']), ':days' => day_part((float) $a['cut_days'])]) : '',
+            (float) ($a['penalty_days'] ?? 0) ? __(':violation on :date: :days deducted', [':violation' => __(AttendancePolicy::VIOLATIONS[$a['penalty_kind']] ?? 'Other violation'),
+                ':date' => fmt_date($a['work_date']), ':days' => day_part((float) $a['penalty_days'])]) : '',
         ]);
         return implode(' · ', $parts);
     }
@@ -201,7 +259,7 @@ final class MonthAdjustment
     private static function tell(int $id, string $kind, array $user): void
     {
         $a = DB::one('SELECT * FROM attendance_adjustments WHERE id = ?', [$id]);
-        $data = array_intersect_key($a, array_flip(['period', 'work_date', 'absent_days', 'overtime_days', 'overtime_off_minutes', 'overtime_after_minutes', 'late_minutes', 'early_minutes', 'reason']));
+        $data = array_intersect_key($a, array_flip(['period', 'work_date', 'absent_days', 'overtime_days', 'overtime_off_minutes', 'overtime_after_minutes', 'late_minutes', 'early_minutes', 'cut_days', 'penalty_days', 'penalty_kind', 'reason']));
         Notifier::employees([(int) $a['employee_id']], $kind, $data, '/me/attendance?month=' . $a['period']);
     }
 

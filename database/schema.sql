@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS shifts (
   end_time      TIME         NOT NULL,           -- may be earlier than start_time (overnight shift)
   grace_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 15,
   weekend_days  VARCHAR(20)  NOT NULL DEFAULT '5,6', -- 0=Sunday … 6=Saturday
+  late_rules    VARCHAR(500) NULL,               -- lateness in days of pay: [[minutes after the start, days], …, [null, days]]; NULL = the usual table (AttendancePolicy)
   created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -323,7 +324,7 @@ CREATE TABLE IF NOT EXISTS payslips (
   run_id                 INT UNSIGNED NOT NULL,
   employee_id            INT UNSIGNED NOT NULL,
   base_salary            DECIMAL(12,2) NOT NULL DEFAULT 0,
-  daily_rate             DECIMAL(12,4) NOT NULL DEFAULT 0,  -- base salary ÷ day divisor, so deductions can be shown in days
+  daily_rate             DECIMAL(12,4) NOT NULL DEFAULT 0,  -- a day's pay: (salary + allowances) ÷ day divisor, so deductions can be shown in days
   earned_base            DECIMAL(12,2) NOT NULL DEFAULT 0,
   allowances             DECIMAL(12,2) NOT NULL DEFAULT 0,
   working_days           SMALLINT NOT NULL DEFAULT 0,
@@ -337,7 +338,8 @@ CREATE TABLE IF NOT EXISTS payslips (
   overtime_days          DECIMAL(5,1) NOT NULL DEFAULT 0,    -- overtime counted in days: days off and holidays worked
   overtime_pay           DECIMAL(12,2) NOT NULL DEFAULT 0,
   absence_deduction      DECIMAL(12,2) NOT NULL DEFAULT 0,
-  late_deduction         DECIMAL(12,2) NOT NULL DEFAULT 0,
+  late_deduction         DECIMAL(12,2) NOT NULL DEFAULT 0,   -- lateness, early leave, missing punches and violations
+  cuts                   VARCHAR(255) NULL,                  -- days of pay behind the deductions, by reason: {"absent":4.25,"late":0.5}
   unpaid_leave_deduction DECIMAL(12,2) NOT NULL DEFAULT 0,
   bonus                  DECIMAL(12,2) NOT NULL DEFAULT 0,
   other_deductions       DECIMAL(12,2) NOT NULL DEFAULT 0,
@@ -577,6 +579,9 @@ CREATE TABLE IF NOT EXISTS attendance_adjustments (
   overtime_after_minutes INT UNSIGNED NOT NULL DEFAULT 0, -- and after the shift
   late_minutes  INT UNSIGNED NOT NULL DEFAULT 0,
   early_minutes INT UNSIGNED NOT NULL DEFAULT 0,
+  cut_days      DECIMAL(5,2) NULL,                    -- the deduction HR gave the day instead of what the rules take
+  penalty_days  DECIMAL(5,2) NOT NULL DEFAULT 0,      -- a violation HR recorded on the day …
+  penalty_kind  VARCHAR(20) NULL,                     -- … AttendancePolicy::VIOLATIONS
   reason        VARCHAR(255) NOT NULL,
   created_by    INT UNSIGNED NULL,
   created_at    DATETIME NOT NULL,

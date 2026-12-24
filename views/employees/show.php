@@ -236,7 +236,7 @@ if ($tab === 'access') {
     <thead>
       <tr><th rowspan="2"><?= e(__('Month')) ?></th><th rowspan="2"><?= e(__('Status')) ?></th><?php if ($seesPay): ?><th rowspan="2" class="right"><?= e(__('Net pay')) ?></th><?php endif; ?>
         <th colspan="4" class="th-group"><?= $seesPay ? e(__('Deductions')) . ' (' . e(\App\Core\Settings::get('currency')) . ')' : e(__('Deductions (days)')) ?></th><?php if ($seesPay): ?><th rowspan="2"></th><?php endif; ?></tr>
-      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other deductions')) ?></th></tr>
+      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness and violations')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other deductions')) ?></th></tr>
     </thead>
     <tbody>
     <?php foreach ($slips as $p): ?>

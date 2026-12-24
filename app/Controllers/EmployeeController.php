@@ -328,7 +328,7 @@ final class EmployeeController
             self::seesPay()
                 ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
                     'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))]
-                : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence (days)', 'Lateness (days)', 'Unpaid leave (days)', 'Other deductions (days)'],
+                : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence (days)', 'Lateness and violations (days)', 'Unpaid leave (days)', 'Other deductions (days)'],
                     'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), ...array_map(
                         static fn ($f) => ($d = deduction_days($p, $f)) ? -$d : 0,
                         ['absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions']

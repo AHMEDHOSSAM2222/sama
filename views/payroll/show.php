@@ -75,21 +75,21 @@ $base = '/payroll/' . $run['id'];
   <thead><tr>
     <th class="col-name"><?= e(__('Employee')) ?></th><th class="right"><?= e(__('Base')) ?></th><th class="right"><?= e(__('Allowances')) ?></th>
     <th class="right"><?= e(__('Days')) ?></th><th class="right"><?= e(__('Overtime')) ?></th><th class="right"><?= e(__('Bonus')) ?></th>
-    <th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other')) ?></th>
+    <th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness and violations')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th><th class="right"><?= e(__('Other')) ?></th>
     <th class="right"><?= e(__('Net pay')) ?></th><th></th>
   </tr></thead>
   <tbody>
   <?php foreach ($slips as $s): ?>
     <tr>
       <td><b><?= e(full_name($s)) ?></b><br><small class="muted"><?= e($s['code']) ?><?= $s['department'] ? ' · ' . e($s['department']) : '' ?></small>
-        <?php foreach ($adjusted[(int) $s['employee_id']] ?? [] as $a): ?><br><small class="adjusted" title="<?= e($a['reason']) ?>"><?= e(__('HR took off')) ?>: <?= e(App\Services\MonthAdjustment::text($a)) ?></small><?php endforeach; ?></td>
+        <?php foreach ($adjusted[(int) $s['employee_id']] ?? [] as $a): ?><br><small class="adjusted" title="<?= e($a['reason']) ?>"><?= e(__('HR change')) ?>: <?= e(App\Services\MonthAdjustment::text($a)) ?></small><?php endforeach; ?></td>
       <td class="right num"><?= e(money($s['earned_base'], false)) ?></td>
       <td class="right num"><?= e(money($s['allowances'], false)) ?></td>
       <td class="right num nowrap" title="<?= e(__('Present')) ?> / <?= e(__('Working days')) ?> · <?= e(__('Absent')) ?>"><?= (int) $s['present_days'] ?>/<?= (int) $s['working_days'] ?><?= (float) $s['absent_days'] ? ' <small style="color:var(--danger)">−' . (float) $s['absent_days'] . '</small>' : '' ?></td>
       <td class="right num"><?= e(money($s['overtime_pay'], false)) ?><?php if (($ot = fmt_ot($s['overtime_days'], $s['overtime_minutes'], true)) !== '—'): ?><br><small class="muted"><?= e($ot) ?></small><?php endif; ?></td>
       <td class="right num"><?= e(money($s['bonus'], false)) ?></td>
       <td class="right num"><?= e(money($s['absence_deduction'], false)) ?></td>
-      <td class="right num"><?= e(money($s['late_deduction'], false)) ?><br><small class="muted"><?= e(fmt_minutes((int) $s['late_minutes'] + (int) $s['early_leave_minutes'])) ?></small></td>
+      <td class="right num"><?= e(money($s['late_deduction'], false)) ?><br><small class="muted"><?= e(cuts_text($s['cuts']) ?: fmt_minutes((int) $s['late_minutes'] + (int) $s['early_leave_minutes'])) ?></small></td>
       <td class="right num"><?= e(money($s['unpaid_leave_deduction'], false)) ?></td>
       <td class="right num"><?= e(money($s['other_deductions'], false)) ?></td>
       <td class="right num"><b><?= e(money($s['net_pay'], false)) ?></b></td>
