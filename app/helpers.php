@@ -361,7 +361,43 @@ function valid_month(?string $m): bool
 /** A leave year as people read it: "1 Oct 2026 – 30 Sep 2027 · first year". @param array $year LeaveService::leaveYear() */
 function leave_year_text(array $year): string
 {
-    return fmt_date($year['from']) . ' – ' . fmt_date($year['to']) . ($year['number'] === 1 ? ' · ' . __('first year') : '');
+    $why = !empty($year['senior']) ? leave_senior_label($year['senior']) : ($year['number'] === 1 ? __('first year') : '');
+    return fmt_date($year['from']) . ' – ' . fmt_date($year['to']) . ($why !== '' ? ' · ' . $why : '');
+}
+
+/** Why an employee has the leave of long service. @param string $senior LeaveService::senior() */
+function leave_senior_label(string $senior): string
+{
+    return $senior === 'service'
+        ? __('completed :n years', [':n' => (int) Settings::get('leave_senior_years')])
+        : __('over :n years old', [':n' => (int) Settings::get('leave_senior_age')]);
+}
+
+/** Who has the leave of long service, as HR set it: "After 10 years or over age 50" ('' = nobody). */
+function leave_senior_rule(): string
+{
+    [$years, $age] = [(int) Settings::get('leave_senior_years'), (int) Settings::get('leave_senior_age')];
+    return match (true) {
+        $years > 0 && $age > 0 => __('After :y years or over age :a', [':y' => $years, ':a' => $age]),
+        $years > 0 => __('After :y years', [':y' => $years]),
+        $age > 0 => __('Over age :a', [':a' => $age]),
+        default => '',
+    };
+}
+
+/** Date of birth: the one HR saved, else the one inside an Egyptian national ID (14 digits: 2 = 19xx or 3 = 20xx, then YYMMDD). */
+function birth_date(array $employee): ?string
+{
+    if (!empty($employee['birth_date'])) {
+        return $employee['birth_date'];
+    }
+    $id = preg_replace('/\D+/', '', \App\Services\Importer::latinDigits((string) ($employee['national_id'] ?? '')));
+    if (!preg_match('/^([23])(\d\d)(\d\d)(\d\d)\d{7}$/', $id, $m)) {
+        return null;
+    }
+    $year = ($m[1] === '2' ? 1900 : 2000) + (int) $m[2];
+    $date = sprintf('%04d-%02d-%02d', $year, $m[3], $m[4]);
+    return checkdate((int) $m[3], (int) $m[4], $year) && $date < today() ? $date : null;
 }
 
 function add_days(string $date, int $days): string

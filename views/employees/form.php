@@ -21,6 +21,7 @@ $isNew = !isset($emp['id']);
         <div class="<?= $cls('email') ?>"><label><?= e(__('Email')) ?></label><input type="email" name="email" value="<?= $v('email') ?>" maxlength="160"><?= $err('email') ?></div>
         <div class="field"><label><?= e(__('Phone')) ?></label><input type="tel" name="phone" value="<?= $v('phone') ?>" maxlength="40"></div>
         <div class="field"><label><?= e(__('National ID')) ?></label><input type="text" name="national_id" value="<?= $v('national_id') ?>" maxlength="40"></div>
+        <div class="<?= $cls('birth_date') ?>"><label><?= e(__('Birth date')) ?> <span class="hint"><?= e(__('empty = from the national ID')) ?></span></label><input type="date" name="birth_date" value="<?= $v('birth_date') ?>"><?= $err('birth_date') ?></div>
         <div class="field"><label><?= e(__('Reference number')) ?></label><input type="text" name="reference_number" value="<?= $v('reference_number') ?>" maxlength="60"></div>
         <div class="field full"><label><?= e(__('Address')) ?></label><input type="text" name="address" value="<?= $v('address') ?>" maxlength="255"></div>
       </div>

@@ -125,6 +125,13 @@ $modes = [
           <label class="check full"><input type="checkbox" name="mission_requires_attachment" value="1"<?= $chk('mission_requires_attachment') ?>> <span><?= e(__('Missions need an attachment: the employee sends a photo of the mission with the request')) ?></span></label>
         </div></div>
 
+      <div class="card" id="long-service"><div class="card-header"><h2><?= icon('leave') ?> <?= e(__('Leave of long service')) ?></h2></div>
+        <div class="card-body form-grid">
+          <div class="field"><?= $num('leave_senior_years', 'Years of service completed', '0 = not used', 0, 60) ?></div>
+          <div class="field"><?= $num('leave_senior_age', 'Age in years', '0 = not used', 0, 100) ?></div>
+          <p class="hint full" style="margin:0"><?= e(__('Whoever reaches either of them gets the days of long service instead of the usual ones.')) ?> <a href="<?= e(url('/leave-types')) ?>"><?= e(__('Leave types and their days')) ?></a></p>
+        </div></div>
+
       <div class="card" id="default-shift"><div class="card-header"><h2><?= icon('clock') ?> <?= e(__('Default shift')) ?></h2></div>
         <div class="card-body stack" style="gap:8px">
           <select name="default_shift_id" aria-label="<?= e(__('Default shift')) ?>"><option value="">—</option><?php foreach ($shifts as $sh): ?><option value="<?= (int) $sh['id'] ?>"<?= selected($s['default_shift_id'], $sh['id']) ?>><?= e($sh['name']) ?> (<?= e(time_range($sh['start_time'], $sh['end_time'])) ?>)</option><?php endforeach; ?></select>

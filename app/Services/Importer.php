@@ -20,6 +20,7 @@ final class Importer
         'email'       => ['email', 'e-mail', 'mail', 'البريد', 'البريد الإلكتروني', 'الإيميل'],
         'phone'       => ['phone', 'mobile', 'telephone', 'tel', 'phone number', 'الهاتف', 'الموبايل', 'رقم الهاتف', 'التليفون', 'المحمول', 'رقم الموبايل'],
         'national_id' => ['national id', 'nid', 'id number', 'national number', 'الرقم القومي', 'رقم البطاقة'],
+        'birth_date'  => ['birth date', 'date of birth', 'birthdate', 'birthday', 'dob', 'تاريخ الميلاد', 'تاريخ ميلاد', 'الميلاد'],
         'reference_number' => ['reference number', 'reference no', 'reference', 'ref no', 'ref number', 'ref', 'الرقم المرجعي', 'رقم مرجعي', 'الرقم المرجعى'],
         'address'     => ['address', 'home address', 'العنوان', 'عنوان', 'عنوان السكن', 'السكن'],
         'job_title'   => ['job title', 'title', 'position', 'job', 'الوظيفة', 'المسمى الوظيفي'],
@@ -193,6 +194,14 @@ final class Importer
                         $result['errors'][] = ['row' => $line, 'message' => __('Hire date ":d" not understood (use YYYY-MM-DD or DD/MM/YYYY).', [':d' => $get('hire_date')])];
                     } else {
                         $data['hire_date'] = $date;
+                    }
+                }
+                if ($get('birth_date') !== '') {
+                    $date = self::parseDate($get('birth_date'));
+                    if ($date === null || $date >= today()) {
+                        $result['errors'][] = ['row' => $line, 'message' => __('Birth date ":d" not understood (use YYYY-MM-DD or DD/MM/YYYY).', [':d' => $get('birth_date')])];
+                    } elseif ($date !== birth_date(['national_id' => $get('national_id')])) { // else it is already in the national ID
+                        $data['birth_date'] = $date;
                     }
                 }
                 foreach (['base_salary', 'allowances'] as $f) {

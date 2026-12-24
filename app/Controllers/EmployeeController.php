@@ -20,7 +20,7 @@ use App\Services\Workflow;
 
 final class EmployeeController
 {
-    private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'reference_number', 'address', 'job_title',
+    private const FIELDS = ['code', 'first_name', 'last_name', 'email', 'phone', 'national_id', 'birth_date', 'reference_number', 'address', 'job_title',
         'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id', 'hire_date', 'base_salary', 'allowances', 'device_pin', 'card_number', 'status'];
 
     /** Why someone left the company. */
@@ -134,8 +134,8 @@ final class EmployeeController
         }
         if (input('export')) {
             excel_download(($group ?? 'employees') . '.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Reference number', 'Address', 'Job title', 'Department', 'Client', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
-                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], $e['reference_number'], $e['address'], $e['job_title'],
+                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Birth date', 'Reference number', 'Address', 'Job title', 'Department', 'Client', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
+                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], birth_date($e), $e['reference_number'], $e['address'], $e['job_title'],
                     $e['department'], $e['company'], $e['team'] ?? ($e['group_team'] ?? null), $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
                     __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees));
         }
@@ -304,7 +304,7 @@ final class EmployeeController
                 [__('Employee code'), $emp['code']], [__('Name'), full_name($emp)], [__('Job title'), $emp['job_title']],
                 [__('Department'), $emp['department']], [__('Client'), $emp['company']], [__('Branch'), $emp['branch']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
                 [__('Hire date'), $emp['hire_date']], [__('Base salary'), $emp['base_salary']], [__('Allowances'), $emp['allowances']],
-                [__('Phone'), $emp['phone']], [__('Email'), $emp['email']], [__('National ID'), $emp['national_id']],
+                [__('Phone'), $emp['phone']], [__('Email'), $emp['email']], [__('National ID'), $emp['national_id']], [__('Birth date'), birth_date($emp)],
                 [__('Reference number'), $emp['reference_number']], [__('Address'), $emp['address']],
                 [__('Device PIN'), $emp['device_pin']], [__('Status'), __(ucfirst($emp['status']))],
             ]],
@@ -727,6 +727,9 @@ final class EmployeeController
         if ($d['hire_date'] !== '' && !valid_date($d['hire_date'])) {
             $e['hire_date'] = __('Enter a valid date.');
         }
+        if ($d['birth_date'] !== '' && (!valid_date($d['birth_date']) || $d['birth_date'] >= today())) {
+            $e['birth_date'] = __('Enter a valid date.');
+        }
         foreach (['base_salary', 'allowances'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = '0';
@@ -771,7 +774,7 @@ final class EmployeeController
         $d += $d['status'] === 'inactive'
             ? self::leftInput(valid_date($d['hire_date']) ? $d['hire_date'] : null, $wasLeft, $e)
             : ['left_on' => null, 'left_reason' => null, 'left_note' => null];
-        foreach (['email', 'phone', 'national_id', 'reference_number', 'address', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
+        foreach (['email', 'phone', 'national_id', 'birth_date', 'reference_number', 'address', 'job_title', 'hire_date', 'device_pin', 'card_number', 'department_id', 'company_id', 'team_id', 'branch_id', 'shift_id', 'team_leader_id'] as $f) {
             if ($d[$f] === '') {
                 $d[$f] = null;
             }

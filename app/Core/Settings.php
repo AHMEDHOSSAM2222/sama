@@ -66,6 +66,9 @@ final class Settings
         // Missions (مأمورية)
         'mission_max_hours_month'    => '0', // 0 = no limit; a whole day counts the employee's hours that day
         'mission_requires_attachment' => '1', // employees send a photo of the mission with the request
+        // Leave of long service (30 days): from which completed years of service, or which age; 0 = not used
+        'leave_senior_years'         => '10',
+        'leave_senior_age'           => '50',
         // Email notifications
         'mail_enabled'               => '0',
         'mail_driver'                => 'smtp', // smtp | mail | log

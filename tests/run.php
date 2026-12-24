@@ -5308,11 +5308,12 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     [, $page] = http('GET', "$base/leave-types", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, 'Total balance') && !str_contains($page, 'Annual leave + Casual leave') && str_contains($page, 'Part of the total balance of')
         && str_contains($page, 'name="counts_from_id"'));
-    assert_eq(2, preg_match_all('#<td class="right num">21<br><small class="muted">first year: 15</small></td>#', $page), 'the total of 21 days on the annual and the casual row, 15 in the first year');
+    assert_eq(2, preg_match_all('#<td class="right num">21<br><small class="muted">first year: 15</small><br><small class="muted">long service: 30</small></td>#', $page), 'the total of 21 days on the annual and the casual row, 15 in the first year, 30 after long service');
+    assert_true(str_contains($page, 'After 10 years or over age 50'));
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
-    $save = static function (int $id, string $from, ?string $days = null, ?string $first = null) use ($base, $hr, $m): void {
+    $save = static function (int $id, string $from, ?string $days = null, ?string $first = null, ?string $senior = null) use ($base, $hr, $m): void {
         $t = DB::one('SELECT * FROM leave_types WHERE id = ?', [$id]);
-        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'first_year_days' => $first ?? (string) $t['first_year_days'], 'days_per_year' => $days ?? (string) (float) $t['days_per_year'],
+        http('POST', "$base/leave-types/$id", http_build_query(['_csrf' => $m[1], 'name' => $t['name'], 'first_year_days' => $first ?? (string) $t['first_year_days'], 'senior_days' => $senior ?? (string) $t['senior_days'], 'days_per_year' => $days ?? (string) (float) $t['days_per_year'],
             'counts_from_id' => $from, 'paid' => $t['paid'] ? '1' : '', 'waiting_months' => $t['waiting_months'], 'requires_attachment' => $t['requires_attachment'] ? '1' : '', 'color' => $t['color']]),
             'application/x-www-form-urlencoded', [$hr]);
     };
@@ -5337,6 +5338,22 @@ test('web: My leaves, My day, the employee page and the balances page show the t
     assert_eq(null, $first($annual), 'empty: like the other years');
     $save($annual, '', null, '8');
 
+    $long = static fn () => DB::val('SELECT senior_days FROM leave_types WHERE id = ?', [$annual]);
+    assert_eq('23.0', $long(), 'kept by the other changes');
+    $save($annual, '', null, null, '25');
+    $save($annual, '', null, null, '-1');
+    assert_eq('25.0', $long(), 'HR changes the days of long service; a wrong number is refused');
+    $save($annual, '', null, null, '');
+    assert_eq(null, $long(), 'empty: like the other years');
+    $save($annual, '', null, null, '23');
+
+    // why someone has 30 days: their years or their age, on the employee's own page and HR's
+    DB::update('employees', ['hire_date' => '2010-01-01'], 'id = ?', [$emp]);
+    assert_true(str_contains(http('GET', "$base/me", '', 'text/plain', [$me])[1], 'completed 10 years'));
+    DB::update('employees', ['hire_date' => add_days(today(), -40), 'birth_date' => '1960-02-03'], 'id = ?', [$emp]);
+    assert_true(str_contains(http('GET', "$base/me/leaves", '', 'text/plain', [$me])[1], 'over 50 years old'));
+    DB::update('employees', ['birth_date' => null], 'id = ?', [$emp]);
+
     // the leave year on the pages: in the first year, and without a hire date
     DB::update('employees', ['hire_date' => add_days(today(), -40)], 'id = ?', [$emp]);
     $none = DB::insert('employees', ['code' => 'SB-0', 'first_name' => 'Aa', 'last_name' => 'Nodate', 'hire_date' => null]);
@@ -5346,6 +5363,9 @@ test('web: My leaves, My day, the employee page and the balances page show the t
         assert_true($code === 200 && str_contains($page, 'no hire date') && str_contains($page, 'Employees without a hire date:'), "balances$q");
     }
     assert_eq(200, http('GET', "$base/employees/$emp/export", '', 'text/plain', [$hr])[0]);
+    assert_true(str_contains($page, 'Employees whose age is not known:') && !str_contains($page, 'over 50 years old'));
+    DB::update('employees', ['birth_date' => '1960-02-03'], 'id = ?', [$none]);
+    assert_true(str_contains(http('GET', "$base/leaves/balances", '', 'text/plain', [$hr])[1], 'over 50 years old'), 'the page says why they have 30 days');
     DB::run('DELETE FROM employees WHERE id = ?', [$none]);
     DB::update('employees', ['hire_date' => '2020-01-01'], 'id = ?', [$emp]);
 });
@@ -5388,11 +5408,123 @@ test('leave years start on the hire date: 15 days in the first year with 7 casua
     $old = DB::insert('employees', ['code' => 'LY-2', 'first_name' => 'Old', 'last_name' => 'Hand', 'hire_date' => '2015-05-05']);
     $none = DB::insert('employees', ['code' => 'LY-3', 'first_name' => 'No', 'last_name' => 'Date', 'hire_date' => null]);
     $all = LeaveService::balancesFor([$emp => '2025-10-01', $old => '2015-05-05', $none => null], [$emp => '2026-09-30', $old => '2026-01-01', $none => '2026-01-01']);
-    assert_eq([[$emp, 1, 15.0], [$old, 11, 21.0], [$none, 0, 21.0]], array_map(static fn ($id) => [$id, $all[$id][0]['year']['number'], LeaveService::pools($all[$id])[0]['entitled']], [$emp, $old, $none]));
+    assert_eq([[$emp, 1, 15.0], [$old, 11, 30.0], [$none, 0, 21.0]], array_map(static fn ($id) => [$id, $all[$id][0]['year']['number'], LeaveService::pools($all[$id])[0]['entitled']], [$emp, $old, $none]));
 
     DB::update('leave_types', ['waiting_months' => $waiting], 'id = ?', [$annual]);
     DB::run('DELETE FROM leave_requests WHERE employee_id = ?', [$emp]);
     DB::run('DELETE FROM employees WHERE id IN (?, ?, ?)', [$emp, $old, $none]);
+});
+
+test('leave of long service: 30 days after 10 years or over age 50, the age from the birth date or the national ID', function () {
+    // an Egyptian national ID holds the date of birth
+    $born = static fn (?string $id, ?string $date = null) => birth_date(['national_id' => $id, 'birth_date' => $date]);
+    assert_eq(['1975-06-15', '2001-02-28', '1975-06-15'], [$born('27506150100015'), $born('30102280100015'), $born('٢٧٥٠٦١٥٠١٠٠٠١٥')]);
+    assert_eq('1975-06-15', $born('2 750615 01 00015'), 'spaces inside');
+    assert_eq([null, null, null, null, null, null], [$born(null), $born(''), $born('2750615010001'), $born('27513150100015'), $born('47506150100015'), $born('39912310100015')], 'missing, short, month 13, wrong century, in the future');
+    assert_eq('1980-01-01', $born('27506150100015', '1980-01-01'), 'the date HR wrote comes first');
+
+    $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
+    assert_eq(['10', '50', '23.0'], [Settings::get('leave_senior_years'), Settings::get('leave_senior_age'), DB::val('SELECT senior_days FROM leave_types WHERE id = ?', [$annual])]);
+    $waiting = DB::val('SELECT waiting_months FROM leave_types WHERE id = ?', [$annual]);
+    DB::update('leave_types', ['waiting_months' => 0], 'id = ?', [$annual]);
+    $emp = DB::insert('employees', ['code' => 'LS-1', 'first_name' => 'Long', 'last_name' => 'Service', 'hire_date' => '2015-05-10']);
+    $on = static function (string $date) use ($emp): array { // [annual, total, left of the total, why]
+        $b = LeaveService::balances($emp, $date);
+        $first = array_values(array_filter($b, static fn ($x) => $x['pool'] !== null))[0];
+        return [$first['entitled'], $first['pool']['entitled'], $first['pool']['remaining'], $first['year']['senior']];
+    };
+    // by service: from the day 10 years are completed
+    assert_eq([14.0, 21.0, 21.0, null], $on('2025-05-09'));
+    assert_eq([23.0, 30.0, 30.0, 'service'], $on('2025-05-10'));
+    assert_true(str_ends_with(leave_year_text(LeaveService::balances($emp, '2025-06-01')[0]['year']), 'completed 10 years'));
+
+    // by age: from the 50th birthday, in the middle of a leave year
+    DB::update('employees', ['hire_date' => '2022-01-01', 'national_id' => '27506150100015'], 'id = ?', [$emp]);
+    assert_eq([[14.0, 21.0, 21.0, null], [23.0, 30.0, 30.0, 'age']], [$on('2025-06-14'), $on('2025-06-15')]);
+    LeaveService::create($emp, $annual, '2025-02-02', '2025-02-19', null); // 14 days: Sunday to Wednesday
+    assert_eq([7.0, 16.0], [$on('2025-06-14')[2], $on('2025-06-15')[2]], 'the days used before the birthday stay used');
+    assert_throws(static fn () => LeaveService::create($emp, $annual, '2025-06-11', '2025-06-11', null), DomainException::class, '(0 days left)');
+    LeaveService::create($emp, $annual, '2025-06-16', '2025-06-17', null);
+    assert_eq(14.0, $on('2025-06-30')[2]);
+    // over 50 in the first year of service, and without a hire date
+    DB::update('employees', ['hire_date' => '2026-01-01'], 'id = ?', [$emp]);
+    assert_eq([23.0, 30.0, 30.0, 'age'], $on('2026-03-01'));
+    DB::update('employees', ['hire_date' => null], 'id = ?', [$emp]);
+    assert_eq([23.0, 30.0, 30.0, 'age'], $on('2026-03-01'));
+
+    // HR changes the numbers, or turns one of them off
+    Settings::set('leave_senior_age', '55');
+    assert_eq([null, 'After 10 years or over age 55'], [$on('2026-03-01')[3], leave_senior_rule()]);
+    Settings::set('leave_senior_age', '0');
+    DB::update('employees', ['hire_date' => '2010-01-01'], 'id = ?', [$emp]);
+    assert_eq(['service', 'After 10 years'], [$on('2026-03-01')[3], leave_senior_rule()]);
+    Settings::set('leave_senior_years', '20');
+    assert_eq([14.0, 21.0, 21.0, null], $on('2026-03-01'));
+    Settings::set('leave_senior_years', '0');
+    assert_eq([null, ''], [$on('2045-03-01')[3], leave_senior_rule()]);
+    Settings::set('leave_senior_years', '10');
+    Settings::set('leave_senior_age', '50');
+
+    // import: the date of birth, only when it is not in the national ID already
+    $r = Importer::employees([['Code', 'Name', 'National ID', 'تاريخ الميلاد'], ['LS-1', 'Long Service', '27506150100015', '15/06/1975'], ['LS-2', 'No Id', '', '03/02/1970'], ['LS-3', 'Bad Date', '', 'soon']]);
+    $saved = array_column(DB::all("SELECT code, birth_date FROM employees WHERE code LIKE 'LS-%'"), 'birth_date', 'code');
+    assert_eq([1, ['LS-1' => null, 'LS-2' => '1970-02-03', 'LS-3' => null]], [count($r['errors']), $saved]);
+
+    DB::update('leave_types', ['waiting_months' => $waiting], 'id = ?', [$annual]);
+    DB::run('DELETE FROM leave_requests WHERE employee_id = ?', [$emp]);
+    DB::run("DELETE FROM employees WHERE code LIKE 'LS-%'");
+});
+
+test('upgrade: version 40 adds the 30 days and the birth date, once', function () {
+    $annual = (int) DB::val("SELECT id FROM leave_types WHERE name = 'Annual leave'");
+    $upgrade = static function (array $a, bool $drop = true) use ($annual): ?string {
+        DB::update('leave_types', $a, 'id = ?', [$annual]);
+        if ($drop) {
+            DB::pdo()->exec('ALTER TABLE leave_types DROP COLUMN senior_days');
+            DB::pdo()->exec('ALTER TABLE employees DROP COLUMN birth_date');
+        }
+        Settings::set('schema_version', '39');
+        Installer::migrate();
+        DB::val('SELECT birth_date FROM employees LIMIT 1');
+        return DB::val('SELECT senior_days FROM leave_types WHERE id = ?', [$annual]);
+    };
+    assert_eq('23.0', $upgrade(['days_per_year' => 14]), '30 with the 7 casual days');
+    assert_eq(null, $upgrade(['days_per_year' => 25]), 'more than 30 already');
+    assert_eq('25.0', $upgrade(['days_per_year' => 14, 'senior_days' => 25], false), 'HR\'s number stays');
+    DB::update('leave_types', ['senior_days' => 23], 'id = ?', [$annual]);
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+});
+
+test('web: HR writes the birth date; the employee page says where it came from; the rules page has the years and the age', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    [, $page] = http('GET', "$base/employees/create", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'name="birth_date"') && preg_match('/name="_csrf" value="([^"]+)"/', $page, $m) === 1);
+    $post = static fn (string $path, array $d) => http('POST', "$base$path", http_build_query(['_csrf' => $m[1]] + $d), 'application/x-www-form-urlencoded', [$hr]);
+    $person = ['code' => 'LSW-1', 'first_name' => 'Web', 'last_name' => 'Born', 'status' => 'active', 'national_id' => '27506150100015', 'hire_date' => '2022-01-01'];
+    [, $page] = $post('/employees', ['birth_date' => add_days(today(), 1)] + $person);
+    assert_true(str_contains($page, 'Enter a valid date.') && !DB::val("SELECT 1 FROM employees WHERE code = 'LSW-1'"), 'not in the future');
+    $post('/employees', ['birth_date' => ''] + $person);
+    $id = (int) DB::val("SELECT id FROM employees WHERE code = 'LSW-1'");
+    $show = static fn () => http('GET', "$base/employees/$id", '', 'text/plain', [$hr])[1];
+    assert_true(str_contains($show(), fmt_date('1975-06-15')) && str_contains($show(), 'from the national ID'));
+    $post("/employees/$id", ['birth_date' => '1990-04-05'] + $person);
+    assert_eq('1990-04-05', DB::val('SELECT birth_date FROM employees WHERE id = ?', [$id]));
+    assert_true(str_contains($show(), fmt_date('1990-04-05')) && !str_contains($show(), 'from the national ID'));
+    assert_eq(200, http('GET', "$base/employees/$id/export", '', 'text/plain', [$hr])[0]);
+    [$code, $xlsx] = http('GET', "$base/employees?q=LSW-1&export=xlsx", '', 'text/plain', [$hr]);
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    file_put_contents($file, $xlsx);
+    $rows = Xlsx::read($file, 'employees.xlsx');
+    unlink($file);
+    assert_eq('1990-04-05', $rows[1][array_search('Birth date', $rows[0], true)] ?? null, 'in its own column of the Excel file');
+
+    [, $page] = http('GET', "$base/settings/rules", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, 'name="leave_senior_years" value="10"') && str_contains($page, 'name="leave_senior_age" value="50"'));
+    $post('/settings/rules', ['leave_senior_years' => '12', 'leave_senior_age' => '101'] + form_fields($page, '/settings/rules')); // the rest of the page stays
+    Settings::flush();
+    assert_eq(['12', '50'], [Settings::get('leave_senior_years'), Settings::get('leave_senior_age')], 'saved, except the wrong number');
+    Settings::set('leave_senior_years', '10');
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
 });
 
 test('upgrade: version 39 gives the first year 15 days, whatever HR called or set the types, once', function () {

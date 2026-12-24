@@ -78,6 +78,7 @@ if ($tab === 'access') {
           <dt><?= e(__('Email')) ?></dt><dd><bdi><?= e($emp['email'] ?: '—') ?></bdi></dd>
           <dt><?= e(__('Phone')) ?></dt><dd><?= e($emp['phone'] ?: '—') ?></dd>
           <dt><?= e(__('National ID')) ?></dt><dd><?= e($emp['national_id'] ?: '—') ?></dd>
+          <dt><?= e(__('Birth date')) ?></dt><dd><?php if ($born = birth_date($emp)): ?><?= e(fmt_date($born)) ?> <small class="muted">(<?= e(__(':n years old', [':n' => date_diff(date_create($born), date_create(today()))->y])) ?><?= $emp['birth_date'] ? '' : e(' · ' . __('from the national ID')) ?>)</small><?php else: ?>—<?php endif; ?></dd>
           <dt><?= e(__('Reference number')) ?></dt><dd><bdi><?= e($emp['reference_number'] ?: '—') ?></bdi></dd>
           <dt><?= e(__('Address')) ?></dt><dd><bdi><?= e($emp['address'] ?: '—') ?></bdi></dd>
           <dt><?= e(__('Hire date')) ?></dt><dd><?= e(fmt_date($emp['hire_date'])) ?></dd>

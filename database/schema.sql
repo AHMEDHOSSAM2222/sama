@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS employees (
   email            VARCHAR(160) NULL,
   phone            VARCHAR(40)  NULL,
   national_id      VARCHAR(40)  NULL,
+  birth_date       DATE NULL,                       -- NULL = from the national ID (birth_date() in helpers.php)
   reference_number VARCHAR(60)  NULL,               -- the employee's reference number (e.g. insurance or file number)
   address          VARCHAR(255) NULL,
   job_title        VARCHAR(120) NULL,
@@ -274,6 +275,7 @@ CREATE TABLE IF NOT EXISTS leave_types (
   name          VARCHAR(80) NOT NULL UNIQUE,
   days_per_year DECIMAL(5,1) NULL,                  -- NULL = unlimited
   first_year_days DECIMAL(5,1) NULL,                -- days in the first year of service, NULL = the same (annual 8 + casual 7 = 15, later 14 + 7 = 21)
+  senior_days DECIMAL(5,1) NULL,                    -- days after long service or over an age (settings leave_senior_years / leave_senior_age), NULL = the same (annual 23 + casual 7 = 30)
   counts_from_id INT UNSIGNED NULL,                 -- part of that type's total balance (casual 7 + annual 14 = 21)
   paid          TINYINT(1) NOT NULL DEFAULT 1,
   waiting_months TINYINT UNSIGNED NOT NULL DEFAULT 0, -- months of service before this leave can be used

@@ -83,6 +83,8 @@ final class SettingsController
         'permission_max_hours_month' => [0, 200, 'Max permission hours per month'],
         'mission_max_hours_month'    => [0, 744, 'Max mission hours per month'],
         'absence_streak_days'        => [2, 60, 'Days absent in a row that count as an absence streak'],
+        'leave_senior_years'         => [0, 60, 'Years of service completed'],
+        'leave_senior_age'           => [0, 100, 'Age in years'],
     ];
 
     /** What changes a payslip: a draft payroll is worked out again when one of these changes. */

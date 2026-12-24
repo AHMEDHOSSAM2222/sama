@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\App;
 use App\Core\DB;
+use App\Core\Settings;
 
 final class LeaveService
 {
@@ -53,13 +54,29 @@ final class LeaveService
         return $year === (int) substr(today(), 0, 4) ? today() : sprintf('%04d-12-31', $year);
     }
 
-    /** Days a leave type gives in a leave year (null = unlimited). @param array $type row of leave_types */
-    public static function entitlement(array $type, int $yearNumber): ?float
+    /**
+     * Why an employee has the leave of long service (30 days) on a date: 'service' = completed the years of service,
+     * 'age' = reached the age, null = neither. HR sets both numbers (0 = not used).
+     * @param array $year leaveYear() of that date
+     */
+    public static function senior(array $year, ?string $birthDate, string $on): ?string
+    {
+        $years = (int) Settings::get('leave_senior_years');
+        if ($years > 0 && $year['number'] > $years) { // the 11th leave year starts when 10 years are completed
+            return 'service';
+        }
+        $age = (int) Settings::get('leave_senior_age');
+        return $age > 0 && $birthDate && (new \DateTimeImmutable($birthDate))->modify("+$age years")->format('Y-m-d') <= $on ? 'age' : null;
+    }
+
+    /** Days a leave type gives in a leave year (null = unlimited). @param array $type row of leave_types @param array $year 'year' of balances() */
+    public static function entitlement(array $type, array $year): ?float
     {
         if ($type['days_per_year'] === null) {
             return null;
         }
-        return (float) ($yearNumber === 1 ? $type['first_year_days'] ?? $type['days_per_year'] : $type['days_per_year']);
+        $special = $year['senior'] ? $type['senior_days'] : ($year['number'] === 1 ? $type['first_year_days'] : null);
+        return (float) ($special ?? $type['days_per_year']);
     }
 
     /** Working days of a request in each leave year it touches. @return array<string,float> first day of the leave year => days */
@@ -139,7 +156,7 @@ final class LeaveService
     }
 
     /**
-     * Balances of many employees with two queries in all (the balances page lists everyone).
+     * Balances of many employees with three queries in all (the balances page lists everyone).
      * @param array<int, ?string> $hireDates employee id => hire date
      * @param string|array<int, string> $on one date for all, or employee id => date
      * @return array<int, list<array>> employee id => what balances() returns
@@ -147,8 +164,11 @@ final class LeaveService
     public static function balancesFor(array $hireDates, string|array $on): array
     {
         $years = [];
+        $people = $hireDates ? array_column(DB::all('SELECT id, birth_date, national_id FROM employees WHERE id IN (' . DB::in(array_keys($hireDates)) . ')', array_keys($hireDates)), null, 'id') : [];
         foreach ($hireDates as $id => $hire) {
-            $years[$id] = self::leaveYear($hire ?: null, is_array($on) ? $on[$id] : $on);
+            $date = is_array($on) ? $on[$id] : $on;
+            $year = self::leaveYear($hire ?: null, $date);
+            $years[$id] = $year + ['senior' => self::senior($year, isset($people[$id]) ? birth_date($people[$id]) : null, $date)];
         }
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         $usage = [];
@@ -177,7 +197,7 @@ final class LeaveService
             $rows = [];
             foreach ($types as $t) {
                 $id = (int) $t['id'];
-                $entitled = self::entitlement($t, $years[$employeeId]['number']);
+                $entitled = self::entitlement($t, $years[$employeeId]);
                 $used = $usage[$employeeId][$id]['approved'] ?? 0.0;
                 $pending = $usage[$employeeId][$id]['pending'] ?? 0.0;
                 $from = self::availableFrom($hire, (int) $t['waiting_months']);
@@ -309,7 +329,7 @@ final class LeaveService
                 throw new \DomainException(__('This period overlaps another leave request.'));
             }
             foreach (array_filter($parts) as $yearStart => $charged) {
-                foreach (self::balances($employeeId, $yearStart) as $b) {
+                foreach (self::balances($employeeId, max($yearStart, $start)) as $b) {
                     if ((int) $b['type']['id'] === $typeId && $b['remaining'] !== null && $charged > $b['remaining']) {
                         throw new \DomainException(__('Not enough :type balance (:left days left).', [
                             ':type' => $type['name'], ':left' => rtrim(rtrim(number_format(max(0, $b['remaining']), 1), '0'), '.'),
