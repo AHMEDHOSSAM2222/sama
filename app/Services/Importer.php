@@ -242,9 +242,12 @@ final class Importer
                     }
                     $id = DB::insert('employees', ['code' => mb_substr($code, 0, 30)] + $data + ['hire_date' => null]);
                     if (empty($data['device_pin'])) {   // a number no terminal uses yet
-                        DB::update('employees', ['device_pin' => DeviceService::freePin($id, $usedPins)], 'id = ?', [$id]);
+                        DB::update('employees', ['device_pin' => DeviceService::pinFor($id, mb_substr($code, 0, 30), $usedPins)], 'id = ?', [$id]);
                     }
                     $result['created']++;
+                }
+                if (isset($data['device_pin']) && $data['device_pin'] !== $code && $data['device_pin'] !== ($existing['device_pin'] ?? null)) {
+                    PinLink::chose((string) $data['device_pin'], $id);   // the sheet says so
                 }
                 $touched[$id] = $existing['device_pin'] ?? null;
                 if ($get('team_leader') !== '') {
@@ -269,6 +272,9 @@ final class Importer
             $emp = DB::one('SELECT * FROM employees WHERE id = ?', [$id]);
             DB::run('UPDATE attendance_logs SET employee_id = ? WHERE employee_id IS NULL AND device_pin = ?', [$id, $emp['device_pin']]);
             DeviceService::syncEmployee($emp, $oldPin);
+        }
+        if ($touched) {
+            PinLink::autoQuietly();
         }
         return $result;
     }

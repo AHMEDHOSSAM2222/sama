@@ -7,6 +7,10 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
   <div class="alert alert-info"><?= e(__('Employees can create their own account from the sign-in page with their employee code and national ID. :n employees have no account yet.', [':n' => $withoutAccount])) ?>
     <?php if ($missingNationalId > 0): ?><b><?= e(__(':n of them have no national ID on file, so they cannot register until you add it.', [':n' => $missingNationalId])) ?></b><?php endif; ?></div>
 <?php endif; ?>
+<?php if ($notCodes): ?>
+  <div class="alert alert-info row" style="justify-content:space-between;gap:12px"><span><?= e(__(':n users still sign in with a number that is not their employee code.', [':n' => $notCodes])) ?></span>
+    <form method="post" action="<?= e(url('/users/use-codes')) ?>" data-confirm="<?= e(__('Change the username of :n users to their employee code? Their passwords stay the same. Tell them to sign in with their code from now on.', [':n' => $notCodes])) ?>"><?= csrf_field() ?><button class="btn btn-sm"><?= e(__('Make the username the employee code')) ?></button></form></div>
+<?php endif; ?>
 <p class="hint"><?= e(__('You choose which pages each user can open. Admins open everything and are the only ones who see this page. Team leaders and managers approve their team\'s requests from where they are assigned, without any page here; every login also has its own self-service pages.')) ?></p>
 <form class="toolbar" method="get" action="<?= e(url('/users')) ?>">
   <input type="search" name="q" value="<?= e($q) ?>" placeholder="<?= e(__('Search by name, code or username')) ?>">
@@ -53,7 +57,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
     <?= csrf_field() ?>
     <div class="card-header"><h2 data-dialog-title><?= e(__('New user')) ?></h2><button type="button" class="icon-btn" data-close><?= icon('x') ?></button></div>
     <div class="card-body form-grid">
-      <div class="field"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = the employee\'s fingerprint number')) ?></span></label><input type="text" name="username" autocomplete="off" dir="ltr"></div>
+      <div class="field"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = the employee code')) ?></span></label><input type="text" name="username" autocomplete="off" dir="ltr"></div>
       <div class="field"><label><?= e(__('Password')) ?> <span class="hint"><?= e(__('empty = keep current')) ?></span></label><input type="password" name="password" autocomplete="new-password"></div>
       <div class="field"><label><?= e(__('Role')) ?> <span class="hint"><?= e(__('fills in its usual pages')) ?></span></label>
         <select name="role" data-role-select data-presets="<?= e(json_encode($presets)) ?>">

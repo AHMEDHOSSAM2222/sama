@@ -11,7 +11,7 @@ use App\Services\PinLink;
 /** "Link terminal numbers": which employee each number on the fingerprint terminals belongs to. */
 final class DeviceLinkController
 {
-    private const FILTERS = ['all', 'unlinked', 'suggested', 'mismatch', 'linked'];
+    private const FILTERS = ['all', 'unlinked', 'suggested', 'code', 'mismatch', 'linked'];
 
     public function index(): void
     {
@@ -50,7 +50,7 @@ final class DeviceLinkController
             excel_download('terminal-numbers-' . today() . '.xlsx',
                 ['Number on the terminal', 'Name on the terminal', 'Terminals', 'Punches (90 days)', 'Last punch', 'Code', 'Employee', 'Status'],
                 array_map(static fn ($r) => [
-                    (string) $r['pin'], implode(' / ', $r['names']), implode(', ', array_unique($r['devices'])), $r['punches'], $r['last'],
+                    (string) $r['pin'], implode(' / ', $r['names']), implode(', ', array_unique($r['devices'])), $r['punches'], excel_time($r['last'], true),
                     $r['employee']['code'] ?? '', $r['employee'] ? full_name($r['employee']) : '', __(self::stateLabel($r['state'])),
                 ], $rows), 'Terminal numbers');
         }
@@ -63,6 +63,7 @@ final class DeviceLinkController
             'counts' => $counts,
             'unknown' => $unknown,
             'show' => $show,
+            'byCode' => $counts['code'] > 0 && PinLink::codeChanges() !== [],
             'q' => (string) input('q', ''),
             'employees' => $data['employees'],
             'missing' => $data['missing'],
@@ -75,8 +76,19 @@ final class DeviceLinkController
     public function save(): void
     {
         Auth::requirePermission('devices');
+        $same = (string) input('same', '');
+        if ($same !== '') {   // "Same person": the name on the terminal is theirs, only written differently
+            $emp = DB::one('SELECT id, first_name, last_name FROM employees WHERE device_pin = ?', [$same]);
+            if ($emp) {
+                PinLink::chose($same, (int) $emp['id']);
+                flash('success', __('Number :pin stays with :name.', [':pin' => $same, ':name' => full_name($emp)]));
+            }
+            back('/devices/link');
+        }
         if (input('accept') === 'all') {
             $changes = PinLink::suggestions();
+        } elseif (input('accept') === 'codes') {
+            $changes = PinLink::codeChanges();
         } else {
             $changes = [];
             $was = is_array($_POST['was'] ?? null) ? $_POST['was'] : [];
@@ -87,6 +99,7 @@ final class DeviceLinkController
             }
         }
         $r = PinLink::apply($changes);
+        PinLink::autoQuietly();   // a number this freed may be someone's code
         if ($r['linked'] || $r['unlinked']) {
             flash('success', __(':n numbers linked, :u unlinked. :m punches moved to the right employees.', [
                 ':n' => $r['linked'], ':u' => $r['unlinked'], ':m' => $r['moved'],
@@ -131,6 +144,7 @@ final class DeviceLinkController
         return match ($state) {
             'linked' => 'Linked',
             'suggested' => 'Suggestion',
+            'code' => 'Needs your check',
             'mismatch' => 'Different name',
             default => 'Not linked',
         };

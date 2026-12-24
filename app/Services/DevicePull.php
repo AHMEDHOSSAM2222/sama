@@ -656,6 +656,7 @@ final class DevicePull
             }
             DB::update('devices', ['users_read_at' => $now], 'id = ?', [$deviceId]);
         });
+        PinLink::autoQuietly();   // numbers that are employee codes
     }
 
     private const NO_LIST = 'the terminal has punches but sent an empty list of people';

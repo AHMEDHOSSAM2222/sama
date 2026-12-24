@@ -180,6 +180,7 @@ $r->post('/notifications/read-all', [C\NotificationController::class, 'readAll']
 $r->get('/notifications/{id}', [C\NotificationController::class, 'open']);
 $r->get('/users', [C\SettingsController::class, 'users']);
 $r->post('/users', [C\SettingsController::class, 'saveUser']);
+$r->post('/users/use-codes', [C\SettingsController::class, 'useCodes']);
 $r->post('/users/{id}', [C\SettingsController::class, 'saveUser']);
 $r->post('/users/{id}/delete', [C\SettingsController::class, 'deleteUser']);
 

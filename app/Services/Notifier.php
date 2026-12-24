@@ -306,6 +306,8 @@ final class Notifier
                 : ['title' => __('Your team works on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
                     'body' => __(':team works :hours that day.', [':team' => $d['team'] ?? '', ':hours' => times12($d['hours'] ?? '')])
                         . (!empty($d['note']) ? ' ' . $d['note'] : '')],
+            'numbers_linked' => ['title' => __('Terminal numbers linked by employee code: :n', [':n' => (int) ($d['n'] ?? 0)]),
+                'body' => __('Each one now belongs to the employee whose code is that number. Open the list to check the names.')],
             'payslip_ready' => ['title' => __('Your payslip for :p is ready', [':p' => $d['period'] ?? '']),
                 'body' => __('Open My payslips to see it.')],
             'attendance_late' => ['title' => __('You were late on :date', [':date' => fmt_date($d['date'] ?? '')]),

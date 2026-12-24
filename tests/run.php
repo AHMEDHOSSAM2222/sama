@@ -2498,6 +2498,136 @@ test('numbers: a new employee gets a number no terminal or punch uses; a changed
     assert_eq([0, true], [$deletes('70002'), $deletes('79998') > 0]);
 });
 
+test('automatic link: number 30 is the employee with code 30, by itself; what is doubtful waits for HR', function () use ($linkDev, $base) {
+    $second = DB::insert('devices', ['serial_number' => 'LINK02', 'name' => 'Link two', 'mode' => 'push', 'approved' => 1]);
+    $mk = static fn (string $code, string $name, ?string $pin = null, array $more = []) => DB::insert('employees',
+        ['code' => $code, 'first_name' => $name, 'last_name' => 'Auto', 'device_pin' => $pin, 'hire_date' => '2025-01-01'] + $more);
+    $pin = static fn (int $id) => DB::val('SELECT device_pin FROM employees WHERE id = ?', [$id]);
+    $owner = static fn (string $n) => array_map('intval', array_column(DB::all('SELECT employee_id FROM attendance_logs WHERE device_pin = ? ORDER BY punch_time', [$n]), 'employee_id'));
+    $person = static fn (int $dev, string $n, string $name) => DB::insert('device_users', ['device_id' => $dev, 'pin' => $n, 'name' => $name, 'updated_at' => now()]);
+    $punch = static fn (string $n, string $time, int $dev) => DeviceService::storePunches($dev, [[$n, $time, 0, 1]]);
+    $before = PinLink::plan();
+    try {
+        // A punch of a number nobody has: linked at once, on every terminal; an exact match only
+        $a = $mk('880030', 'Amal', '990001');
+        $lead = $mk('0880031', 'Lead', '990002');
+        DB::insert('attendance_logs', ['device_pin' => '880030', 'punch_time' => '2025-02-02 09:00:00', 'source' => 'device', 'device_id' => $linkDev]);
+        assert_eq(1, $punch('880030', '2025-02-03 09:00:00', $second));
+        assert_eq(['880030', [$a, $a]], [$pin($a), $owner('880030')]);
+        $punch('880031', '2025-02-03 09:00:00', $second);
+        assert_eq(['0880031', [0]], [$pin($lead), $owner('880031')], 'code 0880031 has number 0880031; 880031 is another one');
+        // The list of people from a terminal is enough
+        $b = $mk('880032', 'Basma', '990003');
+        DB::insert('device_users', ['device_id' => $second, 'pin' => '880032', 'name' => 'basma auto', 'updated_at' => now()]);
+        PinLink::auto();
+        assert_eq('880032', $pin($b));
+        // Someone who only carries the number (never punched, not on a terminal) gets a free one
+        $c = $mk('880033', 'Carim', '990004');
+        $carrier = $mk('AU-X', 'Carrier', '880033');
+        $punch('880034', '2025-02-03 09:00:00', $second);   // nobody's code: nothing happens
+        assert_eq('990004', $pin($c));
+        PinLink::auto();
+        assert_eq('880033', $pin($c));
+        assert_true(!in_array($pin($carrier), [null, '', '880033'], true), 'a free number: ' . $pin($carrier));
+
+        // Left for HR: held by someone who punches with it, an employee who punches with another number,
+        // someone else's name on the terminal, two people on two terminals
+        $held = $mk('880040', 'Hala', '990005');
+        $holder = $mk('AU-H', 'Holder', '880040');
+        $punch('880040', '2025-02-04 09:00:00', $second);
+        $two = $mk('880041', 'Tarek', '990006');
+        $punch('990006', '2025-02-04 09:00:00', $second);
+        $punch('880041', '2025-02-04 09:00:00', $second);
+        $person($second, '880042', 'Somebody Else');
+        $named = $mk('880042', 'Nada', '990007');
+        $person($second, '880043', 'Sameh Auto');
+        $person($linkDev, '880043', 'Wael Person');
+        $twin = $mk('880043', 'Sameh', '990008');
+        PinLink::auto();
+        assert_eq(['990005', '880040', '990006', '990007', '990008'], array_map($pin, [$held, $holder, $two, $named, $twin]));
+        assert_eq([[$holder], [$two], [0]], [$owner('880040'), $owner('990006'), $owner('880041')]);
+        $check = array_diff_key(PinLink::plan()['check'], $before['check']);
+        assert_eq(['880040' => 'held', '880041' => 'other', '880042' => 'name', '880043' => 'name'], array_map(static fn ($c) => $c['why'], $check));
+        // ... but not when the name on the terminal says it is the employee's and not the holder's
+        $person($second, '880044', 'Yasser Auto');
+        $yes = $mk('880044', 'Yasser', '990009');
+        $wrong = DB::insert('employees', ['code' => 'AU-W', 'first_name' => 'Wrong', 'last_name' => 'Holder', 'device_pin' => '880044', 'hire_date' => '2025-01-01']);
+        $punch('880044', '2025-02-04 09:00:00', $second);
+        assert_eq([$wrong], $owner('880044'));
+        PinLink::auto();
+        assert_eq(['880044', [$yes]], [$pin($yes), $owner('880044')]);
+
+        // HR's page: the four wait there with a reason, and one button links them (not the two people)
+        DB::insert('users', ['username' => 'al.hr', 'password_hash' => password_hash('alhr12345', PASSWORD_DEFAULT), 'role' => 'hr']);
+        $hr = web_login($base, 'al.hr', 'alhr12345');
+        assert_true(str_contains(http('GET', "$base/devices", '', 'text/plain', [$hr])[1], '/devices/link?show=code'), 'the terminals page tells');
+        [, $page] = http('GET', "$base/devices/link?show=code", '', 'text/plain', [$hr]);
+        foreach (['880040', '880041', '880042', '880043'] as $n) {
+            assert_true(str_contains($page, "name=\"pin[$n]\""), $n);
+        }
+        assert_true(!str_contains($page, 'name="pin[880030]"') && str_contains($page, 'Another employee already punches') && str_contains($page, 'already punches with number 990006'));
+        preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+        $post = static fn (array $d) => http('POST', "$base/devices/link", http_build_query(['_csrf' => $m[1]] + $d), 'application/x-www-form-urlencoded', [$hr]);
+        assert_eq(302, $post(['accept' => 'codes'])[0]);
+        assert_eq(['880040', '880041', '880042', '990008'], array_map($pin, [$held, $two, $named, $twin]));
+        assert_eq([[$held], [$two], [$two]], [$owner('880040'), $owner('880041'), $owner('990006')]);
+
+        // Linked by the first terminal, then another branch's list has someone else under the same number
+        $sara = $mk('880050', 'Sara', '990010');
+        $person($second, '880050', 'Sara Auto');
+        PinLink::auto();
+        assert_eq(['880050', false], [$pin($sara), isset(PinLink::plan()['check']['880050'])]);
+        $person($linkDev, '880050', 'Zeyad Person');
+        assert_eq(['id' => $sara, 'why' => 'two'], PinLink::plan()['check']['880050']);
+        assert_true(!isset(PinLink::codeChanges()['880050']));
+        assert_true(str_contains(http('GET', "$base/devices/link?show=code", '', 'text/plain', [$hr])[1], 'form="same-person" name="same" value="880050"'));
+        $post(['same' => '880050']);
+        assert_eq(['880050', false], [$pin($sara), isset(PinLink::plan()['check']['880050'])], 'the same person: HR said so');
+
+        // What HR links or unlinks by hand stays
+        $post(['was' => ['880030' => '880030'], 'pin' => ['880030' => '']]);
+        $punch('880030', '2025-02-05 09:00:00', $second);
+        assert_eq([null, [0, 0, 0]], [$pin($a), $owner('880030')]);
+        $post(['was' => ['880030' => ''], 'pin' => ['880030' => 'AU-H']]);
+        PinLink::auto();
+        assert_eq(['880030', null], [$pin($holder), $pin($a)]);
+        assert_true(!isset(PinLink::plan()['check']['880030']), 'HR decided');
+    } finally {
+        DB::run("DELETE FROM users WHERE username = 'al.hr'");
+        DB::run("DELETE FROM attendance_logs WHERE device_pin LIKE '8800%' OR device_pin LIKE '9900%'");
+        DB::run("DELETE FROM device_users WHERE pin LIKE '8800%'");
+        DB::run("DELETE FROM employees WHERE last_name = 'Auto' OR code = 'AU-W'");
+        DB::run('DELETE FROM devices WHERE id = ?', [$second]);
+    }
+});
+
+test('automatic link: a new or imported employee gets their code as number; an update keeps the links made by hand', function () use ($linkDev) {
+    $pin = static fn (string $code) => DB::val('SELECT device_pin FROM employees WHERE code = ?', [$code]);
+    DB::insert('attendance_logs', ['device_pin' => '880060', 'punch_time' => '2025-02-03 09:00:00', 'source' => 'device', 'device_id' => $linkDev]);
+    DB::insert('device_users', ['device_id' => $linkDev, 'pin' => '880062', 'name' => 'Other Person', 'updated_at' => now()]);
+    $r = Importer::employees([['Code', 'Name', 'Hire date'], ['880060', 'Imp One', '2025-01-01'], ['880061', 'Imp Two', '2025-01-01'], ['880062', 'Imp Three', '2025-01-01'], ['IMP-L', 'Imp Letters', '2025-01-01']]);
+    assert_eq(4, $r['created'], json_encode($r['errors']));
+    assert_eq(['880060', '880061'], [$pin('880060'), $pin('880061')]);
+    assert_eq((int) DB::val("SELECT id FROM employees WHERE code = '880060'"), (int) DB::val("SELECT employee_id FROM attendance_logs WHERE device_pin = '880060'"), 'the older punch is theirs');
+    assert_true(!in_array($pin('880062'), [null, '880062'], true), 'the terminal has someone else under that number');
+    assert_true(DeviceService::freePin(880060) !== '880060' && DeviceService::freePin(880061) !== '880061');
+
+    // Update from the version before: employee 880061 was linked by hand to number 880070, where they punch
+    $id = (int) DB::val("SELECT id FROM employees WHERE code = '880061'");
+    DB::update('employees', ['device_pin' => '880070'], 'id = ?', [$id]);
+    DB::insert('attendance_logs', ['device_pin' => '880070', 'employee_id' => $id, 'punch_time' => '2025-02-03 09:00:00', 'source' => 'device', 'device_id' => $linkDev]);
+    DB::insert('attendance_logs', ['device_pin' => '880061', 'punch_time' => '2025-02-03 09:00:00', 'source' => 'device', 'device_id' => $linkDev]);
+    DB::update('employees', ['device_pin' => 'old60'], 'code = ?', ['880060']);
+    DB::run('DELETE FROM pin_choices WHERE employee_id = ?', [$id]);
+    Settings::set('schema_version', '35');
+    Installer::migrate();
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+    assert_eq([$id, '880070', '880060'], [(int) DB::val("SELECT employee_id FROM pin_choices WHERE pin = '880070'"), $pin('880061'), $pin('880060')]);
+    DB::run("DELETE FROM attendance_logs WHERE device_pin LIKE '8800%'");
+    DB::run("DELETE FROM device_users WHERE pin LIKE '8800%'");
+    DB::run("DELETE FROM employees WHERE code LIKE '8800%' OR code = 'IMP-L'");
+});
+
 test('web: HR links numbers on the page and reads the names from the terminals; other users cannot open it', function () use ($base) {
     DB::insert('users', ['username' => 'link.hr', 'password_hash' => password_hash('linkhr12', PASSWORD_DEFAULT), 'role' => 'hr']);
     $nine = DB::insert('employees', ['code' => 'LK-9', 'first_name' => 'Somebody', 'last_name' => 'Elsewhere', 'hire_date' => '2024-01-01']);
@@ -3144,8 +3274,8 @@ test('registration: employee code + national ID create an employee account and t
     assert_true($ok['ok']);
     $user = DB::one('SELECT * FROM users WHERE id = ?', [$ok['user_id']]);
     assert_eq('employee', $user['role']);
-    assert_eq('8801', $user['username'], 'the login is named after the fingerprint number');
-    assert_eq('8801', $ok['username']);
+    assert_eq('REG1', $user['username'], 'the login is the employee code');
+    assert_eq('REG1', $ok['username']);
     assert_eq($id, (int) $user['employee_id']);
     assert_true(password_verify('secret123', $user['password_hash']));
     assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM login_attempts WHERE username = 'register:REG1'"));
@@ -3153,7 +3283,7 @@ test('registration: employee code + national ID create an employee account and t
     $n = DB::one("SELECT * FROM notifications WHERE kind = 'account_created' AND user_id = ? ORDER BY id DESC", [$admins[0]]);
     assert_true($n !== null);
     assert_eq('New account: Reg One', Notifier::text($n)['title']);
-    assert_true(str_contains(Notifier::text($n)['body'], '8801'));
+    assert_true(str_contains(Notifier::text($n)['body'], 'REG1'));
 
     $again = Registration::register('REG1', '29001010101234', 'secret123', 'secret123');
     assert_true(!$again['ok'] && str_contains($again['error'], 'already have an account'));
@@ -3161,7 +3291,7 @@ test('registration: employee code + national ID create an employee account and t
 
 test('registration: refuses taken usernames, weak passwords, missing IDs and inactive employees; accounts are employee role', function () {
     DB::insert('employees', ['code' => 'REG2', 'first_name' => 'Reg', 'last_name' => 'Two', 'national_id' => '28512120105678', 'hire_date' => '2025-01-01', 'device_pin' => '8802']);
-    DB::insert('users', ['username' => '8802', 'password_hash' => 'x', 'role' => 'employee']); // someone already has that name
+    DB::insert('users', ['username' => 'REG2', 'password_hash' => 'x', 'role' => 'employee']); // someone already has that name
     DB::insert('employees', ['code' => 'REG3', 'first_name' => 'No', 'last_name' => 'Id', 'hire_date' => '2025-01-01']);
     DB::insert('employees', ['code' => 'REG4', 'first_name' => 'Gone', 'last_name' => 'Away', 'national_id' => '28001010101111', 'status' => 'inactive', 'hire_date' => '2025-01-01']);
 
@@ -3180,7 +3310,7 @@ test('registration: refuses taken usernames, weak passwords, missing IDs and ina
     $ok = Registration::register('REG2', '28512120105678', 'secret123', 'secret123');
     assert_true($ok['ok']);
     assert_eq('employee', DB::val('SELECT role FROM users WHERE id = ?', [$ok['user_id']]));
-    assert_eq('REG2', $ok['username'], 'the fingerprint number is taken: the employee code');
+    assert_eq('8802', $ok['username'], 'the code is taken: the fingerprint number');
     DB::run("DELETE FROM login_attempts WHERE username LIKE 'register:%'");
 });
 
@@ -3228,9 +3358,9 @@ test('web: an employee registers from the sign-in page and is signed in', functi
     [$code, $me] = http('GET', "$base/me", '', 'text/plain', [$jar]);
     assert_eq(200, $code);
     assert_true(str_contains($me, 'Web'));
-    assert_true(str_contains($me, '8803'), 'they are told their username');
+    assert_true(str_contains($me, 'REGW'), 'they are told their username');
     // the new account signs in with its fingerprint number and the chosen password, and it is not staff
-    $cookie = web_login($base, '8803', 'joiner123');
+    $cookie = web_login($base, 'REGW', 'joiner123');
     [$code] = http('GET', "$base/settings", '', 'text/plain', [$cookie]);
     assert_eq(403, $code);
 
@@ -3286,7 +3416,7 @@ test('web: an employee sends sick leave with a photo; the employee, their leader
     [$code, $body, $headers] = http('GET', "$base/leaves/$id/attachment", '', 'text/plain', [$cookie]);
     assert_eq([200, file_get_contents($jpgFile)], [$code, $body]);
     assert_true((bool) preg_grep('#^Content-Type: image/jpeg#i', $headers));
-    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['8803', 'joiner123', 404]] as [$user, $pass, $expected]) {
+    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['REGW', 'joiner123', 404]] as [$user, $pass, $expected]) {
         [$code] = http('GET', "$base/leaves/$id/attachment", '', 'text/plain', [web_login($base, $user, $pass)]);
         assert_eq($expected, $code);
     }
@@ -3329,7 +3459,7 @@ test('web: an employee sends a mission with a photo of it; without one it is ref
     [$code, $body, $headers] = http('GET', "$base/missions/$id/attachment", '', 'text/plain', [$cookie]);
     assert_eq([200, file_get_contents($jpgFile)], [$code, $body]);
     assert_true((bool) preg_grep('#^Content-Type: image/jpeg#i', $headers));
-    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['8803', 'joiner123', 404]] as [$user, $pass, $expected]) {
+    foreach ([['leader.web', 'leader123', 200], ['hr.full', 'hrfull123', 200], ['REGW', 'joiner123', 404]] as [$user, $pass, $expected]) {
         assert_eq($expected, http('GET', "$base/missions/$id/attachment", '', 'text/plain', [web_login($base, $user, $pass)])[0], $user);
     }
     assert_true(str_contains(http('GET', "$base/approvals", '', 'text/plain', [web_login($base, 'leader.web', 'leader123')])[1], "/missions/$id/attachment"), 'the team leader sees it before approving');
@@ -4479,18 +4609,18 @@ test('web: HR sets each email\'s mode, time and recipients, then sends or drops 
     Settings::flush();
 });
 
-test('usernames: a new login is the employee\'s fingerprint number, else their code', function () {
+test('usernames: a new login is the employee code, else their fingerprint number', function () {
     $id = DB::insert('employees', ['code' => 'UN-1', 'first_name' => 'User', 'last_name' => 'Name', 'hire_date' => '2024-01-01', 'device_pin' => 'Q8']);
     $emp = DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$id]);
-    assert_eq('Q8', Username::forEmployee($emp));
-    assert_true(Username::valid('Q8', $emp), 'their own short number is allowed');
+    assert_eq('UN-1', Username::forEmployee($emp));
+    assert_true(Username::valid('Q8', $emp) && Username::valid('30', ['code' => '30']), 'their own short number or code is allowed');
     assert_true(!Username::valid('Q8') && !Username::valid('Q9', $emp), 'other short names are not');
     assert_true(!Username::valid('two words', $emp) && Username::valid('ahmed.ali'));
     $mk = static fn (string $u) => DB::insert('users', ['username' => $u, 'password_hash' => 'x', 'role' => 'employee']);
-    $a = $mk('Q8');
-    assert_eq('UN-1', Username::forEmployee($emp), 'the number is taken: the employee code');
-    assert_eq('Q8', Username::forEmployee($emp, $a), 'the login that has it keeps it');
-    $b = $mk('UN-1');
+    $a = $mk('UN-1');
+    assert_eq('Q8', Username::forEmployee($emp), 'the code is taken: the fingerprint number');
+    assert_eq('UN-1', Username::forEmployee($emp, $a), 'the login that has it keeps it');
+    $b = $mk('Q8');
     assert_eq('UN-1-Q8', Username::forEmployee($emp));
     $c = $mk('UN-1-Q8');
     assert_eq("emp$id", Username::forEmployee($emp));
@@ -4501,7 +4631,25 @@ test('usernames: a new login is the employee\'s fingerprint number, else their c
     assert_eq('UN-2', Username::forEmployee(DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$noPin])), 'no fingerprint number yet: the code');
 });
 
-test('web: a login made with only a password is named after the fingerprint number (new employee, Access tab, Users page)', function () use ($base) {
+test('usernames: the admin turns old number logins into employee codes, also when two swap names', function () {
+    $mk = static function (string $code, ?string $username): int {
+        $id = DB::insert('employees', ['code' => $code, 'first_name' => 'Swap', 'last_name' => 'Name', 'hire_date' => '2024-01-01']);
+        DB::insert('users', ['username' => $username ?? "emp$id", 'password_hash' => 'x', 'role' => 'employee', 'employee_id' => $id]);
+        return $id;
+    };
+    $ids = [$mk('770001', '770002'), $mk('770002', '770001'), $mk('770003', null), $mk('770004', 'typed.swap'), $mk('770005', '770006'), $mk('770007', '770008')];
+    $taken = DB::insert('users', ['username' => '770005', 'password_hash' => 'x', 'role' => 'employee']);   // a login that stays has this name
+    $name = static fn (int $id) => DB::val('SELECT username FROM users WHERE employee_id = ?', [$id]);
+    $others = count(array_diff_key(Username::notCodes(), array_flip(array_column(DB::all('SELECT id FROM users WHERE employee_id IN (' . DB::in($ids) . ')', $ids), 'id'))));
+    assert_eq($others + 4, count(Username::notCodes()));
+    assert_eq($others + 4, Username::useCodes());
+    assert_eq(['770001', '770002', '770003', 'typed.swap', '770006', '770007'], array_map($name, $ids));
+    assert_eq([], Username::notCodes());
+    DB::run('DELETE FROM users WHERE id = ? OR employee_id IN (' . DB::in($ids) . ')', [$taken, ...$ids]);
+    DB::run('DELETE FROM employees WHERE id IN (' . DB::in($ids) . ')', $ids);
+});
+
+test('web: a login made with only a password is named after the employee code (new employee, Access tab, Users page)', function () use ($base) {
     DB::insert('users', ['username' => 'un.hr', 'password_hash' => password_hash('unhr12345', PASSWORD_DEFAULT), 'role' => 'hr']);
     DB::insert('users', ['username' => 'un.admin', 'password_hash' => password_hash('unadmin12', PASSWORD_DEFAULT), 'role' => 'admin']);
     $hr = web_login($base, 'un.hr', 'unhr12345');
@@ -4514,9 +4662,33 @@ test('web: a login made with only a password is named after the fingerprint numb
     [$code] = http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => 'UN-NEW', 'first_name' => 'Pin', 'last_name' => 'Login', 'status' => 'active', 'device_pin' => '8804', 'password' => 'unnew1234']), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq(302, $code);
     $new = (int) DB::val("SELECT id FROM employees WHERE code = 'UN-NEW'");
-    assert_eq('8804', DB::val('SELECT username FROM users WHERE employee_id = ?', [$new]));
-    $login = web_login($base, '8804', 'unnew1234');
-    assert_eq(200, http('GET', "$base/me", '', 'text/plain', [$login])[0], 'they sign in with their fingerprint number');
+    assert_eq('UN-NEW', DB::val('SELECT username FROM users WHERE employee_id = ?', [$new]));
+    $login = web_login($base, 'UN-NEW', 'unnew1234');
+    assert_eq(200, http('GET', "$base/me", '', 'text/plain', [$login])[0], 'they sign in with their code');
+    // code 08: the username and the number on the terminals, nothing else typed
+    [$code] = http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => '08', 'first_name' => 'Code', 'last_name' => 'Eight', 'status' => 'active', 'password' => 'eight12345']), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(302, $code);
+    $eight = DB::one("SELECT e.id, e.device_pin, u.username FROM employees e JOIN users u ON u.employee_id = e.id WHERE e.code = '08'");
+    assert_eq(['08', '08'], [$eight['device_pin'], $eight['username']]);
+    assert_eq(200, http('GET', "$base/me", '', 'text/plain', [web_login($base, '08', 'eight12345')])[0]);
+    // a terminal has someone else under that number: HR is told, and the number is not taken
+    $dev = DB::insert('devices', ['serial_number' => 'UN-DEV', 'name' => 'Names', 'mode' => 'push', 'approved' => 0]);
+    DB::insert('device_users', ['device_id' => $dev, 'pin' => '07', 'name' => 'Somebody Else', 'updated_at' => now()]);
+    http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => '07', 'first_name' => 'Code', 'last_name' => 'Seven', 'status' => 'active']), 'application/x-www-form-urlencoded', [$hr]);
+    $seven = DB::one("SELECT id, device_pin FROM employees WHERE code = '07'");
+    assert_true(!in_array($seven['device_pin'], [null, '', '07'], true));
+    assert_true(str_contains(http('GET', "$base/employees/{$seven['id']}", '', 'text/plain', [$hr])[1], 'Number 07 is not linked to them'), 'HR is told');
+    DB::run('DELETE FROM employees WHERE id = ?', [$seven['id']]);
+    DB::run('DELETE FROM devices WHERE id = ?', [$dev]);
+    // the code changes: the login and the unused number follow it
+    $form = ['_csrf' => $csrf, 'code' => '09', 'first_name' => 'Code', 'last_name' => 'Eight', 'status' => 'active', 'device_pin' => '08'];
+    assert_eq(302, http('POST', "$base/employees/{$eight['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr])[0]);
+    $row = static fn () => array_values(DB::one('SELECT e.code, e.device_pin, u.username FROM employees e JOIN users u ON u.employee_id = e.id WHERE e.id = ?', [$eight['id']]));
+    assert_eq(['09', '09', '09'], $row());
+    DB::update('users', ['role' => 'finance', 'permissions' => 'payroll'], 'employee_id = ?', [$eight['id']]);
+    http('POST', "$base/employees/{$eight['id']}", http_build_query(['code' => '010', 'device_pin' => '09'] + $form), 'application/x-www-form-urlencoded', [$hr]);
+    assert_eq(['010', '010', '09'], $row(), 'an office login: only the admin changes it');
+    DB::run('DELETE FROM employees WHERE id = ?', [$eight['id']]);
     // a typed username still wins, and a short one that isn't their number is refused
     http('POST', "$base/employees", http_build_query(['_csrf' => $csrf, 'code' => 'UN-TYPED', 'first_name' => 'Typed', 'last_name' => 'Name', 'status' => 'active', 'device_pin' => '8805', 'username' => 'typed.name', 'password' => 'untyped12']), 'application/x-www-form-urlencoded', [$hr]);
     assert_eq('typed.name', DB::val("SELECT u.username FROM users u JOIN employees e ON e.id = u.employee_id WHERE e.code = 'UN-TYPED'"));
@@ -4526,12 +4698,12 @@ test('web: a login made with only a password is named after the fingerprint numb
     // the Access tab of an employee without a login: the box shows the number, a password is enough
     $acc = DB::insert('employees', ['code' => 'UN-ACC', 'first_name' => 'Access', 'last_name' => 'Tab', 'hire_date' => '2024-01-01', 'device_pin' => 'Q9']);
     [, $page] = http('GET', "$base/employees/$acc?tab=access", '', 'text/plain', [$hr]);
-    assert_true((bool) preg_match('/name="username" value="Q9"/', $page), 'the fingerprint number is filled in');
+    assert_true((bool) preg_match('/name="username" value="UN-ACC"/', $page), 'the code is filled in');
     http('POST', "$base/employees/$acc/account", http_build_query(['_csrf' => $csrf, 'username' => '', 'password' => 'unacc1234']), 'application/x-www-form-urlencoded', [$hr]);
-    assert_eq('Q9', DB::val('SELECT username FROM users WHERE employee_id = ?', [$acc]));
+    assert_eq('UN-ACC', DB::val('SELECT username FROM users WHERE employee_id = ?', [$acc]));
     // changing the password later keeps the name
     http('POST', "$base/employees/$acc/account", http_build_query(['_csrf' => $csrf, 'username' => '', 'password' => 'unacc5678']), 'application/x-www-form-urlencoded', [$hr]);
-    assert_eq('Q9', DB::val('SELECT username FROM users WHERE employee_id = ?', [$acc]));
+    assert_eq('UN-ACC', DB::val('SELECT username FROM users WHERE employee_id = ?', [$acc]));
 
     // the admin's Users page: pick the employee, leave the username empty
     $admin = web_login($base, 'un.admin', 'unadmin12');
@@ -4539,7 +4711,7 @@ test('web: a login made with only a password is named after the fingerprint numb
     preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
     $viaUsers = DB::insert('employees', ['code' => 'UN-USR', 'first_name' => 'Users', 'last_name' => 'Page', 'hire_date' => '2024-01-01', 'device_pin' => '8807']);
     assert_eq(302, http('POST', "$base/users", http_build_query(['_csrf' => $m[1], 'username' => '', 'password' => 'unusers12', 'role' => 'employee', 'employee_id' => $viaUsers, 'active' => '1']), 'application/x-www-form-urlencoded', [$admin])[0]);
-    assert_eq('8807', DB::val('SELECT username FROM users WHERE employee_id = ?', [$viaUsers]));
+    assert_eq('UN-USR', DB::val('SELECT username FROM users WHERE employee_id = ?', [$viaUsers]));
     // with no employee there is no number: a username is needed
     $before = (int) DB::val('SELECT COUNT(*) FROM users');
     http('POST', "$base/users", http_build_query(['_csrf' => $m[1], 'username' => '', 'password' => 'unusers12', 'role' => 'hr', 'employee_id' => '']), 'application/x-www-form-urlencoded', [$admin]);

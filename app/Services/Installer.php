@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 35;
+    public const SCHEMA_VERSION = 36;
     /** True when the database exists and has the users table. */
     public static function isInstalled(): bool
     {
@@ -359,6 +359,10 @@ final class Installer
             if (Settings::float('permission_max_hours_month') <= 0) {
                 Settings::set('permission_max_hours_month', '2'); // the company's rule; missions have no limit
             }
+        }
+        if ($version < 36) { // the number on the terminals is the employee code (code 30 = number 30), linked by itself; pin_choices comes from createSchema()
+            PinLink::keepOldLinks();
+            PinLink::autoQuietly();
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

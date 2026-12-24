@@ -150,10 +150,10 @@ Configuration can also come from environment variables: `DB_HOST`, `DB_PORT`, `D
 The admin account is created once, on the setup page (or with `database/install.php`). Everyone else creates their own account:
 
 1. HR adds the employee (or imports them from Excel) with their **employee code** and **national ID**.
-2. The employee opens **Create an account** on the sign-in page, enters the code and national ID, and picks a password. **Their username is their fingerprint number** (the Device PIN, the number they use on the attendance terminal); the page tells them after signing up.
+2. The employee opens **Create an account** on the sign-in page, enters the code and national ID, and picks a password. **Their username is their employee code**; the page tells them after signing up.
 3. The account is ready right away, with the employee role. HR and admins get a notification in the bell.
 
-**Usernames are fingerprint numbers.** Every new login is named after the employee's Device PIN: when HR adds an employee and types only a password, on the **Fingerprint & login** tab, on the admin's **Users** page (pick the employee and leave the username empty) and on the sign-up page. If another login already has that name, the employee code is used instead (then code-PIN). HR can still type another username, and existing logins keep theirs.
+**One number for everything: the employee code.** Code `30` signs in with `30` and punches with number `30` on the terminals. Every new login is the employee's code: when HR adds an employee and types only a password, on the **Fingerprint & login** tab, on the admin's **Users** page (pick the employee and leave the username empty) and on the sign-up page. If another login already has that name, the Device PIN is used instead (then code-PIN). HR can still type another username. When an employee's code changes, a login that was the old code becomes the new one (office logins only when the admin changes it). Logins from before this rule keep their names; the admin's **Users** page counts the ones that are another number and changes them to the codes with one button (**Make the username the employee code**; passwords stay).
 
 Team leaders and administrative managers need nothing extra: those come from the department and employee settings. A self-made account always starts as an employee login, whatever the department (the sign-up page is public, so it never hands out office pages). To give it the pages of its department, open the employee's **Fingerprint & login** tab and click **Give this login the pages of its department**, or change their role on the **Users** page.
 
@@ -273,13 +273,21 @@ Add it by IP `127.0.0.1`. The second command stores punches for PINs 1 and 2; th
 
 For employees enrolled on an IP terminal, tick **Attendance only** on its details page and save. Existing terminals keep their previous mode on upgrade. New IP terminals in the add dialog start with this box checked. The download reads punches without pushing users, executing queued commands, adjusting the clock or downloading fingerprint templates. Review pending commands before disabling this mode, since they can then run again.
 
-A linked Device PIN takes priority. Otherwise a new punch can match an active employee's exact code, including leading zeroes. Unknown IDs remain in the punch log for manual linking. Use consistent IDs across terminals. Check the terminal clock and time zone.
+A linked Device PIN takes priority. Otherwise a new punch matches an active employee's exact code, including leading zeroes. Unknown IDs remain in the punch log for manual linking. Use consistent IDs across terminals. Check the terminal clock and time zone.
 
 With terminal and attendance permissions, open **Attendance → Daily** for today: a punch shows there about a second after it happens, with the current filters. **Live attendance** chooses the terminal the page listens to when the background task is off (with the task on, all terminals are live). A terminal's own page shows its punches the same way, also those of numbers that are not linked yet. The first punch in the shift window is arrival, the last is departure. A single punch leaves checkout open until the window closes. A day with no punches follows the usual schedule, leave and absence rules. Use **Punch log** for individual events.
 
 ## Linking terminal numbers to employees (ربط أرقام البصمة)
 
-Every person on a terminal has a number (user ID / "AC-No"). The employee whose **Device PIN** is that number gets its punches. When the terminal was in use before the system, its numbers are usually not the system's: open **Fingerprint terminals → Link terminal numbers**.
+Every person on a terminal has a number (user ID / "AC-No"). The employee whose **Device PIN** is that number gets its punches. When the terminal was in use before the system, its numbers are usually not the system's.
+
+**A number that is an employee's code is linked by itself**, on every terminal, with nothing to click: number `30` is the active employee with code `30` (exactly: `030`, `E30` and `30` are three different codes). It happens as soon as the number punches or shows up in a terminal's list of people, and when an employee is added, imported or gets a new code; punches the number made before that count for them too, from their hire date. Whoever can open the terminals gets a notification. The system never decides these alone, they wait under **Needs your check** (each with a button, and **Link them all by code** for the whole list):
+
+* another employee already punches with the number, or the employee already punches with another one;
+* the name on a terminal is clearly someone else's, or the number is two different people on two terminals (also when the second terminal's list comes after the number was linked: **Same person** confirms a name that is only written differently; two people need two numbers);
+* numbers HR linked or unlinked by hand stay exactly as HR left them (also the links made before this update).
+
+Everything else is on **Fingerprint terminals → Link terminal numbers**:
 
 * One row per number: the **name typed on the terminal**, which terminals have it, its punches in the last 90 days, and the employee who has it now. The list of people is read from IP terminals after a download when it may have changed (at least hourly; **Read names from the terminals** reads it now); push terminals send a person when they are added or changed, and confirm the employees the server sends. Numbers that only appear in punches are listed too.
 * Type or pick the employee's **code** (or exact name) next to each number and click **Save links**. **Suggestions** come from the same name (any Arabic spelling, "عبد الله" = "عبدالله", a name cut short by the terminal, initials) or an employee code equal to the number (`E0105` = `105`); **Accept all suggestions** links them all at once.
@@ -287,7 +295,7 @@ Every person on a terminal has a number (user ID / "AC-No"). The employee whose 
 * Saving moves the number's punches to the chosen employee (only from their hire date; earlier ones stay with whoever had them), and from then on its punches count for them. When an employee leaves a number that a terminal has under someone else's name, that terminal's punches with the number stop counting for them. The same number means the same person on every terminal: give each person one number everywhere. Each employee has one number. **Nothing is deleted from the terminals** and fingerprints stay as they are; with *Send new / changed employees to terminals* on, the terminals show the employee's name for the number.
 * **Employees not on any terminal**: active employees whose number no terminal has, so they cannot punch there yet.
 * **Excel** exports the list. Numbers can also be set in bulk with an Employees import (`Code` + `Device PIN` / `رقم البصمة`).
-* A new employee without a Device PIN gets a number that is not on any terminal and in no punch, so it is never another person's number. When an employee's Device PIN changes, the old number is removed from the terminals only if it never punched (otherwise it may be someone else's number there, with their fingerprints).
+* A new employee without a Device PIN gets their code when it is a number, otherwise one that is no other employee's code, not on any terminal and in no punch, so it is never another person's number. When an employee's Device PIN changes, the old number is removed from the terminals only if it never punched (otherwise it may be someone else's number there, with their fingerprints).
 
 ## Fingerprint option 2: phone, laptop or kiosk (WebAuthn)
 

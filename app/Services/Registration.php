@@ -26,7 +26,7 @@ final class Registration
     }
 
     /**
-     * The new login is named after the employee's fingerprint number (Username::forEmployee).
+     * The new login is named after the employee's code (Username::forEmployee).
      * @return array{ok:true,user_id:int,employee:array,username:string}|array{ok:false,error:string}
      */
     public static function register(string $code, string $nationalId, string $password, string $confirm): array

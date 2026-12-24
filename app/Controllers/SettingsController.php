@@ -302,9 +302,19 @@ final class SettingsController
             'role' => $role,
             'q' => $q,
             'employees' => DB::all('SELECT e.id, e.code, e.first_name, e.last_name FROM employees e LEFT JOIN users u ON u.employee_id = e.id WHERE u.id IS NULL ORDER BY e.first_name'),
+            'notCodes' => count(\App\Services\Username::notCodes()),
             'withoutAccount' => \App\Services\Registration::withoutAccount(),
             'missingNationalId' => \App\Services\Registration::missingNationalId(),
         ]);
+    }
+
+    /** Logins still named after another number get their employee code as username. */
+    public function useCodes(): void
+    {
+        Auth::requireRole('admin');
+        $n = \App\Services\Username::useCodes();
+        flash('success', __(':n users now sign in with their employee code. Their passwords stay the same.', [':n' => $n]));
+        redirect('/users');
     }
 
     public function saveUser(?string $id = null): void
@@ -320,7 +330,7 @@ final class SettingsController
         $empId = $existing ? (int) $existing['employee_id'] : (int) input_int('employee_id');
         $emp = $empId ? DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$empId]) : null;
         if ($username === '' && !$existing && $emp) {
-            $username = \App\Services\Username::forEmployee($emp);   // their fingerprint number
+            $username = \App\Services\Username::forEmployee($emp);   // their employee code
         }
         $error = null;
         if (!\App\Services\Username::valid($username, $emp)) {

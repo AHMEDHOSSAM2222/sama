@@ -29,6 +29,7 @@ final class DeviceController
             'branches' => branch_list(),
             'serverHost' => parse_url(App::origin(), PHP_URL_HOST),
             'serverPort' => parse_url(App::origin(), PHP_URL_PORT) ?: (App::isHttps() ? 443 : 80),
+            'toCheck' => count(\App\Services\PinLink::plan()['check']),
             'unlinked' => DB::one("SELECT COUNT(DISTINCT device_pin) AS pins, COUNT(*) AS punches FROM attendance_logs WHERE employee_id IS NULL AND source = 'device'"),
         ]);
     }

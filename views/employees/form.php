@@ -70,7 +70,7 @@ $isNew = !isset($emp['id']);
     <fieldset>
       <legend><?= e(__('Fingerprint terminal')) ?></legend>
       <div class="form-grid">
-        <div class="<?= $cls('device_pin') ?>"><label><?= e(__('Device PIN / user ID')) ?> <span class="hint"><?= e(__('The ID this person has on the fingerprint terminals. Leave empty to use the system ID.')) ?></span></label>
+        <div class="<?= $cls('device_pin') ?>"><label><?= e(__('Device PIN / user ID')) ?> <span class="hint"><?= e(__('The number this person has on the fingerprint terminals. Empty = their employee code.')) ?></span></label>
           <input type="text" name="device_pin" value="<?= $v('device_pin') ?>" maxlength="24" pattern="[A-Za-z0-9]+"><?= $err('device_pin') ?></div>
         <div class="field"><label><?= e(__('Card number')) ?> <span class="hint"><?= e(__('Optional RFID card')) ?></span></label><input type="text" name="card_number" value="<?= $v('card_number') ?>" maxlength="40"></div>
       </div>
@@ -80,7 +80,7 @@ $isNew = !isset($emp['id']);
     <fieldset>
       <legend><?= e(__('Login account (optional)')) ?></legend>
       <div class="form-grid">
-        <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = their fingerprint number')) ?></span></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off" dir="ltr"><?= $err('username') ?></div>
+        <div class="<?= $cls('username') ?>"><label><?= e(__('Username')) ?> <span class="hint"><?= e(__('empty = their employee code')) ?></span></label><input type="text" name="username" value="<?= $v('username') ?>" autocomplete="off" dir="ltr"><?= $err('username') ?></div>
         <div class="<?= $cls('password') ?>"><label><?= e(__('Password')) ?></label><input type="password" name="password" autocomplete="new-password"><?= $err('password') ?></div>
         <?php if ($roles = \App\Services\LoginRole::choices()): ?>
         <div class="field"><label><?= e(__('Role')) ?><?php if (!Auth::isAdmin()): ?> <span class="hint"><?= e(__('later only the admin changes an office role')) ?></span><?php endif; ?></label>
@@ -90,7 +90,7 @@ $isNew = !isset($emp['id']);
           </select></div>
         <?php endif; ?>
       </div>
-      <p class="hint"><?= e(\App\Controllers\FingerprintController::enabled() ? __('With a login the employee can punch with their phone fingerprint, request leave and see payslips.') : __('With a login the employee can see their attendance, request leave and see payslips.')) ?> <?= e(__('Type a password to make one: the username is their fingerprint number unless you type another.')) ?></p>
+      <p class="hint"><?= e(\App\Controllers\FingerprintController::enabled() ? __('With a login the employee can punch with their phone fingerprint, request leave and see payslips.') : __('With a login the employee can see their attendance, request leave and see payslips.')) ?> <?= e(__('Type a password to make one: the username is their employee code unless you type another.')) ?></p>
       <p class="hint" data-dept-login data-none="<?= e(__('Their department gives no pages: an employee login (the admin can add pages on the Users page).')) ?>" data-some="<?= e(__('From their department, the login opens: :pages')) ?>"></p>
     </fieldset>
     <?php endif; ?>

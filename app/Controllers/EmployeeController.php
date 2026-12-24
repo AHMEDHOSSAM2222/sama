@@ -12,6 +12,7 @@ use App\Services\DocumentService;
 use App\Services\LeaveService;
 use App\Services\MonthAdjustment;
 use App\Services\LoginRole;
+use App\Services\PinLink;
 use App\Services\RequestService;
 use App\Services\Team;
 use App\Services\Username;
@@ -167,17 +168,19 @@ final class EmployeeController
     {
         Auth::requirePermission('employees');
         [$data, $errors] = $this->validate(null);
-        $login = $this->loginInput($errors, null, false, $fromDept, ['device_pin' => $data['device_pin'] ?? null]);
+        $login = $this->loginInput($errors, null, false, $fromDept, ['device_pin' => $data['device_pin'] ?? null, 'code' => $data['code'] ?? null]);
         if ($errors) {
             $this->form($_POST, $errors);
         }
         $id = DB::tx(function () use ($data, $login): int {
             $id = DB::insert('employees', $data);
-            if (empty($data['device_pin'])) {   // a number no terminal uses yet, so it is nobody else's there
-                DB::update('employees', ['device_pin' => DeviceService::freePin($id)], 'id = ?', [$id]);
+            if (empty($data['device_pin'])) {   // their code, when it is a number
+                DB::update('employees', ['device_pin' => DeviceService::pinFor($id, $data['code'])], 'id = ?', [$id]);
+            } else {
+                PinLink::chose($data['device_pin'], $id);
             }
             if ($login) {
-                if ($login['username'] === '') {   // named after their fingerprint number, which they have only now
+                if ($login['username'] === '') {   // their employee code
                     $login['username'] = Username::forEmployee(DB::one('SELECT id, code, device_pin FROM employees WHERE id = ?', [$id]));
                 }
                 DB::insert('users', $login + ['employee_id' => $id]);
@@ -185,10 +188,15 @@ final class EmployeeController
             }
             return $id;
         });
+        PinLink::autoQuietly();
         $emp = $this->find($id);
         $this->linkLogs($emp);
         DeviceService::syncEmployee($emp);
         flash('success', __('Employee :name added.', [':name' => full_name($emp)]));
+        if (empty($data['device_pin']) && ctype_digit((string) $emp['code']) && $emp['device_pin'] !== $emp['code']) {
+            flash('warn', __('Number :code is not linked to them on the terminals: someone else has it there. Their number is :pin for now. Check it on "Link terminal numbers".',
+                [':code' => $emp['code'], ':pin' => $emp['device_pin']]));
+        }
         if ($login && $fromDept) {
             $this->loginFollows($id, null); // a login takes the role and pages of their department
         }
@@ -373,10 +381,16 @@ final class EmployeeController
             $data['device_pin'] = $old['device_pin'];
         }
         DB::update('employees', $data, 'id = ?', [$old['id']]);
+        if ($data['device_pin'] && (string) $data['device_pin'] !== (string) $old['device_pin']) {
+            PinLink::chose((string) $data['device_pin'], (int) $old['id']);   // typed by HR
+        }
+        $renamed = Username::follow((int) $old['id'], (string) $old['code'], (string) $data['code']);
+        PinLink::autoQuietly();
         $emp = $this->find((int) $id);
         $this->linkLogs($emp);
         DeviceService::syncEmployee($emp, $old['device_pin']);
-        flash('success', __('Employee updated.'));
+        flash('success', __('Employee updated.') . ($renamed !== null
+            ? ' ' . __('Their username is now :username, the new code. The password stays the same.', [':username' => $renamed]) : ''));
         if ((int) $old['department_id'] !== (int) $emp['department_id']) {
             $this->loginFollows((int) $emp['id'], $old['department_id']); // their login moves with them
         }
@@ -409,6 +423,7 @@ final class EmployeeController
         Auth::requirePermission('employees');
         $old = $this->find((int) $id);
         DB::update('employees', ['status' => 'active', 'left_on' => null, 'left_reason' => null, 'left_note' => null], 'id = ?', [$old['id']]);
+        PinLink::autoQuietly();
         $emp = $this->find((int) $id);
         DeviceService::syncEmployee($emp);
         flash('success', __(':name is back at work.', [':name' => full_name($emp)]));
@@ -549,7 +564,7 @@ final class EmployeeController
             redirect('/employees/' . $id, ['tab' => 'access']);
         }
         if ($login['username'] === '') {
-            $login['username'] = Username::forEmployee($emp);   // their fingerprint number
+            $login['username'] = Username::forEmployee($emp);   // their employee code
         }
         if ($user) {
             $login['active'] = input('active') ? 1 : 0;
@@ -769,7 +784,7 @@ final class EmployeeController
      * pages of the employee's department: when "From their department" is picked, and always for a new login made by
      * someone who does not choose roles (LoginRole::choices: the admin and HR do). Returns user row data, or null when
      * no login was asked for. A new login left without a username comes back with username '' and is named after the
-     * employee's fingerprint number (Username::forEmployee).
+     * employee's code (Username::forEmployee).
      */
     private function loginInput(array &$errors, ?array $existing, bool $required = false, ?bool &$fromDept = null, ?array $employee = null): ?array
     {

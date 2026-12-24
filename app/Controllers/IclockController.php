@@ -7,6 +7,7 @@ use App\Core\App;
 use App\Core\DB;
 use App\Core\Settings;
 use App\Services\DeviceService;
+use App\Services\PinLink;
 
 /**
  * ZKTeco ADMS / "iclock" push protocol endpoint for fingerprint terminals.
@@ -211,6 +212,9 @@ final class IclockController
                          ON DUPLICATE KEY UPDATE name = VALUES(name), privilege = VALUES(privilege), updated_at = VALUES(updated_at)',
                         [$device['id'], $pin, DeviceService::text((string) ($kv['Name'] ?? ''), 40) ?: null, min(255, max(0, (int) ($kv['Pri'] ?? 0))), now()]
                     );
+                    if (DB::val("SELECT 1 FROM employees WHERE status = 'active' AND code = ? AND (device_pin IS NULL OR device_pin <> code)", [$pin])) {
+                        PinLink::autoQuietly();   // their code: linked now, so the fingerprints that follow are kept too
+                    }
                 }
             } elseif (str_starts_with($line, 'FP ')) {
                 $kv = DeviceService::parsePairs(substr($line, 3));

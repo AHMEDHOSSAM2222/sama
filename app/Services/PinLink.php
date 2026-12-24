@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
 
@@ -14,6 +15,8 @@ use App\Core\Settings;
  * a suggested employee: same name, or an employee code equal to the number.
  * Saving moves the number's punches to the chosen employee (from the employee's hire date); nothing on the
  * terminals is deleted, so fingerprints are never lost.
+ *
+ * A number that is an employee's code (code 30 = number 30) is linked without anyone doing it: see auto().
  */
 final class PinLink
 {
@@ -57,6 +60,11 @@ final class PinLink
             $rows[$p['pin']]['last'] = max((string) $rows[$p['pin']]['last'], (string) $p['last']);
         }
 
+        $check = self::plan()['check'];
+        foreach (array_keys($check) as $pin) {   // also when nobody punched with it lately
+            $row((string) $pin);
+        }
+
         // Recognize actual code-based matches without changing the employee's Device PIN.
         $codeMatches = [];
         foreach (DB::all("SELECT DISTINCT a.device_pin, a.employee_id, d.name
@@ -90,6 +98,10 @@ final class PinLink
             if ($e['status'] === 'active' && isset($codeMatches[$pin][$e['id']]) && count($codeMatches[$pin]) === 1
                 && !$rows[$pin]['unknown'] && !isset($byPin[$pin])) {
                 $byPin[$pin] = $i;
+            }
+        }
+        foreach ($byPin as $pin => $i) {
+            if (isset($rows[$pin]) && (string) $pin === (string) $employees[$i]['code']) {
                 $rows[$pin]['by_code'] = true;
             }
         }
@@ -143,8 +155,17 @@ final class PinLink
                 }
             }
         }
+        $index = array_column($employees, null, 'id');
+        foreach ($rows as $pin => &$r) {
+            $r['why'] = $check[$pin]['why'] ?? null;
+            if ($r['why'] !== null && $r['why'] !== 'two') {   // an employee's code, but not linked by itself
+                [$r['suggest'], $r['reason']] = [$index[$check[$pin]['id']], 'code'];
+            }
+        }
+        unset($r);
         foreach ($rows as &$r) {
             $r['state'] = match (true) {
+                $r['why'] !== null => 'code',
                 $r['mismatch'] => 'mismatch',
                 $r['employee'] !== null => 'linked',
                 $r['suggest'] !== null => 'suggested',
@@ -164,9 +185,10 @@ final class PinLink
     /**
      * Links numbers to employees. Each employee has one number; nothing is deleted from the terminals.
      * @param array<string, string> $changes number => employee code (or exact name); '' = not linked
+     * @param bool $byHand HR chose them: auto() leaves these numbers alone from now on
      * @return array{linked:int, unlinked:int, moved:int, errors:list<string>}
      */
-    public static function apply(array $changes): array
+    public static function apply(array $changes, bool $byHand = true): array
     {
         $result = ['linked' => 0, 'unlinked' => 0, 'moved' => 0, 'errors' => []];
         $plan = [];
@@ -209,7 +231,7 @@ final class PinLink
             return $result;
         }
 
-        DB::tx(static function () use ($plan, &$result): void {
+        DB::tx(static function () use ($plan, $byHand, &$result): void {
             $ids = [];
             foreach ($plan as $p) {
                 foreach (['new', 'old'] as $k) {
@@ -221,6 +243,9 @@ final class PinLink
             $ids = array_keys($ids);
             DB::run('UPDATE employees SET device_pin = NULL WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids);
             foreach ($plan as $pin => $p) {
+                if ($byHand) {
+                    self::chose((string) $pin, $p['new'] ? (int) $p['new']['id'] : null);
+                }
                 $old = $p['old'] ? (int) $p['old']['id'] : null;
                 if ($p['new']) {
                     // The number the employee leaves: when the terminal has someone else's name on it, its punches were
@@ -259,6 +284,193 @@ final class PinLink
             }
         }
         return $result;
+    }
+
+    /** HR decided who has this number (null: nobody). An employee has one number, so an older choice for them ends. */
+    public static function chose(string $pin, ?int $employeeId): void
+    {
+        if ($employeeId !== null) {
+            DB::run('DELETE FROM pin_choices WHERE employee_id = ? AND pin <> ?', [$employeeId, $pin]);
+        }
+        DB::run('REPLACE INTO pin_choices (pin, employee_id, chosen_at) VALUES (?, ?, ?)', [$pin, $employeeId, now()]);
+    }
+
+    /**
+     * Gives every active employee whose code is a number that number on the terminals (code 30 = number 30), with its
+     * punches. Runs after anything that can bring a new number: a punch nobody has, a terminal's list of people, an
+     * added or changed employee, an import, an update of the system. What it must not decide alone is in plan()['check'].
+     * @return array{linked:int, moved:int}
+     */
+    public static function auto(): array
+    {
+        $plan = self::plan();
+        if (!$plan['link']) {
+            return ['linked' => 0, 'moved' => 0];
+        }
+        $result = self::apply($plan['link'], false);
+        $lost = $plan['lost'];   // they only carried the number, never used it: a free one instead
+        foreach ($lost ? DB::all("SELECT * FROM employees WHERE status = 'active' AND device_pin IS NULL AND id IN (" . DB::in($lost) . ')', $lost) : [] as $e) {
+            $e['device_pin'] = DeviceService::freePin((int) $e['id']);
+            DB::update('employees', ['device_pin' => $e['device_pin']], 'id = ?', [$e['id']]);
+            DeviceService::syncEmployee($e);
+        }
+        if ($result['linked'] && $plan['seen']) {   // HR can look at them on the page
+            Notifier::users(array_column(Auth::usersWith('devices'), 'id'), 'numbers_linked', ['n' => $plan['seen']], '/devices/link?show=linked');
+        }
+        return ['linked' => $result['linked'], 'moved' => $result['moved']];
+    }
+
+    /**
+     * Which numbers auto() links to the employee with that code, and which ones wait for HR on the page:
+     * numbers with someone else's name on a terminal or two people's names on two terminals ("name"), numbers another
+     * employee already punches with ("held"), and employees who already punch with another number ("other"). Also numbers
+     * already linked to their code when a terminal has someone else's name for them ("two"): the same number may be another
+     * person in another branch, whose list came later.
+     * Numbers HR linked or unlinked by hand are in neither.
+     * @return array{link:array<string,string>, lost:list<int>, seen:int, check:array<string, array{id:int, why:string}>}
+     */
+    public static function plan(): array
+    {
+        $plan = ['link' => [], 'lost' => [], 'seen' => 0, 'check' => []];
+        foreach (DB::all("SELECT e.id, e.code, e.first_name, e.last_name, u.name FROM employees e JOIN device_users u ON u.pin = e.device_pin
+                           WHERE e.status = 'active' AND e.device_pin = e.code AND u.name IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM pin_choices c WHERE c.pin = e.code AND c.employee_id = e.id)") as $e) {
+            if (self::clash((string) $e['name'], full_name($e))) {
+                $plan['check'][$e['code']] = ['id' => (int) $e['id'], 'why' => 'two'];
+            }
+        }
+        $people = DB::all("SELECT * FROM employees WHERE status = 'active' AND code REGEXP '^[0-9]{1,24}$' AND (device_pin IS NULL OR device_pin <> code)");
+        if (!$people) {
+            return $plan;
+        }
+        $pins = [];
+        foreach ($people as $e) {
+            foreach ([$e['code'], $e['device_pin']] as $pin) {
+                if ((string) $pin !== '') {
+                    $pins['#' . $pin] = (string) $pin;   // "#": a key that stays text ("007" and "7" are two numbers)
+                }
+            }
+        }
+        $names = $used = $chosen = $holder = [];
+        foreach (array_chunk(array_values($pins), 1000) as $part) {
+            $in = DB::in($part);
+            foreach (DB::all("SELECT pin, name FROM device_users WHERE pin IN ($in)", $part) as $u) {
+                $names['#' . $u['pin']][] = (string) $u['name'];
+            }
+            foreach (DB::all("SELECT DISTINCT device_pin FROM attendance_logs WHERE source = 'device' AND device_pin IN ($in)", $part) as $p) {
+                $used['#' . $p['device_pin']] = true;
+            }
+            foreach (DB::all("SELECT pin, employee_id FROM pin_choices WHERE pin IN ($in)", $part) as $c) {
+                $chosen['#' . $c['pin']] = (int) $c['employee_id'];
+            }
+            foreach (DB::all("SELECT * FROM employees WHERE device_pin IN ($in)", $part) as $e) {
+                $holder['#' . $e['device_pin']] = $e;
+            }
+        }
+        $enrolled = array_flip(array_column(DB::all('SELECT DISTINCT employee_id FROM fingerprint_templates'), 'employee_id'));
+
+        // Whether the terminals have this number under the employee's name, and whether under someone else's.
+        $named = static function (string $pin, array $e) use ($names): array {
+            $own = $other = false;
+            foreach ($names['#' . $pin] ?? [] as $name) {
+                $x = self::tokens($name);
+                $y = self::tokens(full_name($e));
+                if ($x && $y && self::sameScript($x, $y)) {
+                    self::overlap($x, $y) ? $own = true : $other = true;
+                }
+            }
+            return [$own, $other];
+        };
+        // Whether an employee really has the number they carry, or only got it from the system when they were added.
+        // $elsewhere: there is a sign that it is not theirs (their code is a number on a terminal; the name there is another's).
+        $has = static function (array $e, string $pin, bool $elsewhere) use ($names, $used, $chosen, $enrolled, $named): bool {
+            $key = '#' . $pin;
+            [$own, $other] = $named($pin, $e);
+            return match (true) {
+                isset($enrolled[$e['id']]), ($chosen[$key] ?? 0) === (int) $e['id'] => true,
+                $other && !$own => isset($used[$key]) && !$elsewhere,
+                default => isset($used[$key]) || (isset($names[$key]) && !$elsewhere),
+            };
+        };
+
+        foreach ($people as $e) {
+            $pin = (string) $e['code'];
+            $key = '#' . $pin;
+            $now = (string) $e['device_pin'];
+            $other = $holder[$key] ?? null;
+            $seen = isset($names[$key]) || isset($used[$key]);
+            if ((isset($chosen[$key]) && $chosen[$key] !== (int) $e['id']) || ($now !== '' && ($chosen['#' . $now] ?? 0) === (int) $e['id'])) {
+                continue;   // HR decided
+            }
+            [$own, $someone] = $named($pin, $e);
+            $why = match (true) {
+                $someone || self::differ($names[$key] ?? []) => 'name',
+                $other && $has($other, $pin, $own) => 'held',
+                $now !== '' && $has($e, $now, $seen) => 'other',
+                default => null,
+            };
+            if ($why === null) {
+                $plan['link'][$pin] = $pin;   // the number => the employee's code
+                $plan['seen'] += $seen ? 1 : 0;
+                if ($other) {
+                    $plan['lost'][] = (int) $other['id'];
+                }
+            } elseif ($seen) {
+                $plan['check'][$pin] = ['id' => (int) $e['id'], 'why' => $why];
+            }
+        }
+        return $plan;
+    }
+
+    /** The numbers waiting for HR that can go to the employees with that code; not those that are two people on two terminals. */
+    public static function codeChanges(): array
+    {
+        $out = [];
+        foreach (self::plan()['check'] as $pin => $c) {
+            if ($c['why'] !== 'two' && !self::twoPeople((string) $pin)) {
+                $out[(string) $pin] = (string) $pin;
+            }
+        }
+        return $out;
+    }
+
+    /** auto() where a failure must not stop the work around it (saving punches, updating the system). */
+    public static function autoQuietly(): void
+    {
+        try {
+            self::auto();
+        } catch (\Throwable $e) {
+            error_log('link by employee code: ' . $e->getMessage());
+        }
+    }
+
+    /** After an update of the system: the links HR made by hand before stay as they are. */
+    public static function keepOldLinks(): void
+    {
+        // The system gives a new employee their record's number; any other number that is on a terminal came from HR.
+        DB::run("INSERT IGNORE INTO pin_choices (pin, employee_id, chosen_at)
+                 SELECT e.device_pin, e.id, ? FROM employees e
+                  WHERE e.device_pin IS NOT NULL AND e.device_pin <> '' AND e.device_pin <> CAST(e.id AS CHAR) COLLATE utf8mb4_unicode_ci AND e.device_pin <> e.code
+                    AND (EXISTS (SELECT 1 FROM device_users u WHERE u.pin = e.device_pin)
+                         OR EXISTS (SELECT 1 FROM attendance_logs a WHERE a.device_pin = e.device_pin AND a.source = 'device'))", [now()]);
+    }
+
+    /** One number that is clearly two people: different names on two terminals. */
+    public static function twoPeople(string $pin): bool
+    {
+        return self::differ(array_column(DB::all("SELECT name FROM device_users WHERE pin = ? AND name IS NOT NULL", [$pin]), 'name'));
+    }
+
+    private static function differ(array $names): bool
+    {
+        foreach ($names as $i => $a) {
+            foreach (array_slice($names, $i + 1) as $b) {
+                if (self::clash($a, $b)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** The suggestion for every number that has one and no employee yet. */

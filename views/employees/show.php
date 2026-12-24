@@ -321,7 +321,7 @@ if ($tab === 'access') {
     <div class="card-header"><h2><?= icon('user') ?> <?= e(__('Login account')) ?></h2></div>
     <form class="card-body stack" method="post" action="<?= e(url('/employees/' . $eid . '/account')) ?>" style="gap:10px">
       <?= csrf_field() ?>
-      <div class="field"><label><?= e(__('Username')) ?><?php if (!$user): ?> <span class="hint"><?= e(__('their fingerprint number')) ?></span><?php endif; ?></label><input type="text" name="username" value="<?= e($user['username'] ?? \App\Services\Username::forEmployee($emp)) ?>" autocomplete="off" dir="ltr"<?= $user ? ' required' : '' ?>></div>
+      <div class="field"><label><?= e(__('Username')) ?><?php if (!$user): ?> <span class="hint"><?= e(__('their employee code')) ?></span><?php endif; ?></label><input type="text" name="username" value="<?= e($user['username'] ?? \App\Services\Username::forEmployee($emp)) ?>" autocomplete="off" dir="ltr"<?= $user ? ' required' : '' ?>></div>
       <div class="field"><label><?= e(__('Password')) ?> <?php if ($user): ?><span class="hint"><?= e(__('leave empty to keep')) ?></span><?php endif; ?></label><input type="password" name="password" autocomplete="new-password" <?= $user ? '' : 'required' ?>></div>
       <?php $roles = Auth::isAdmin() || !$user || !Auth::isStaff($user) ? LoginRole::choices($user['role'] ?? null) : []; ?>
       <?php if ($roles): ?>

@@ -57,8 +57,11 @@ final class DeviceService
         // Existing terminal links take precedence. Match the exact HR code only on
         // attendance-only terminals, never a partial name or a stripped numeric suffix.
         if (DB::val('SELECT attendance_only FROM devices WHERE id = ?', [$deviceId])) {
+            $nobody = array_flip(array_column(DB::all('SELECT pin FROM pin_choices WHERE employee_id IS NULL'), 'pin')); // unlinked by HR
             foreach (DB::all("SELECT id, code FROM employees WHERE status = 'active'") as $e) {
-                $pins[$e['code']] ??= (int) $e['id'];
+                if (!isset($nobody[$e['code']])) {
+                    $pins[$e['code']] ??= (int) $e['id'];
+                }
             }
         }
         $usePunchState = Settings::bool('device_use_punch_state');
@@ -66,7 +69,8 @@ final class DeviceService
             "INSERT IGNORE INTO attendance_logs (employee_id, device_pin, punch_time, punch_type, source, verify_mode, device_id)
              VALUES (?, ?, ?, ?, 'device', ?, ?)"
         );
-        return DB::tx(static function () use ($rows, $pins, $usePunchState, $stmt, $deviceId): int {
+        $unknown = [];
+        $new = DB::tx(static function () use ($rows, $pins, $usePunchState, $stmt, $deviceId, &$unknown): int {
             $new = 0;
             foreach ($rows as [$pin, $time, $status, $verify]) {
                 $pin = trim((string) $pin);
@@ -79,9 +83,17 @@ final class DeviceService
                     $deviceId,
                 ]);
                 $new += $stmt->rowCount();
+                if (!isset($pins[$pin]) && $stmt->rowCount()) {
+                    $unknown[$pin] = $pin;
+                }
             }
             return $new;
         });
+        // A number nobody has that is an employee's code: it is theirs from now on, with these punches.
+        if ($unknown && DB::val("SELECT 1 FROM employees WHERE status = 'active' AND code IN (" . DB::in($unknown) . ') LIMIT 1', array_values(array_map('strval', $unknown)))) {
+            PinLink::autoQuietly();
+        }
+        return $new;
     }
 
     /**
@@ -141,7 +153,27 @@ final class DeviceService
     }
 
     /**
-     * A number for a new employee that nobody uses: not another employee's, not on any terminal, not in any punch.
+     * The number of a new employee: their code when it is a number (code 30 = number 30 on the terminals). Other codes
+     * get a free one (freePin), and so does a code whose number another employee has, HR gave to someone by hand, or is
+     * someone else's name on a terminal; PinLink::auto() then links it or leaves it for HR.
+     */
+    public static function pinFor(int $id, string $code, ?array &$used = null): string
+    {
+        $emp = DB::one('SELECT * FROM employees WHERE id = ?', [$id]);
+        if (preg_match('/^[0-9]{1,24}$/', $code) && !DB::val('SELECT 1 FROM employees WHERE device_pin = ? AND id <> ?', [$code, $id])
+            && !DB::val('SELECT 1 FROM pin_choices WHERE pin = ? AND employee_id IS NOT NULL AND employee_id <> ?', [$code, $id])
+            && !PinLink::twoPeople($code) && !($emp && PinLink::otherPerson($code, $emp))) {
+            DB::run('DELETE FROM pin_choices WHERE pin = ?', [$code]);   // it was nobody's before this employee was added
+            if ($used !== null) {
+                $used[$code] = true;
+            }
+            return $code;
+        }
+        return self::freePin($id, $used);
+    }
+
+    /**
+     * A number that nobody uses: not another employee's, nor their code, not on any terminal, not in any punch.
      * Starts at $preferred (the employee's id). Pass the same $used array for many employees at once (imports).
      */
     public static function freePin(int $preferred, ?array &$used = null): string
@@ -149,6 +181,7 @@ final class DeviceService
         if ($used === null) {
             $used = [];
             $rows = DB::all("SELECT device_pin AS p FROM employees WHERE device_pin IS NOT NULL AND device_pin <> ''
+                             UNION SELECT code FROM employees
                              UNION SELECT pin FROM device_users
                              UNION SELECT DISTINCT device_pin FROM attendance_logs WHERE device_pin IS NOT NULL AND device_pin <> ''");
             foreach ($rows as $r) {

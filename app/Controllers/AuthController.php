@@ -100,7 +100,7 @@ final class AuthController
         unset($_SESSION['old']);
         Auth::login($result['user_id']);
         flash('success', __('Welcome, :name! Your account is ready.', [':name' => $result['employee']['first_name']]) . ' '
-            . __('Your username is :username (your fingerprint number): sign in with it and your password next time.', [':username' => $result['username']]));
+            . __('Your username is :username: sign in with it and your password next time.', [':username' => $result['username']]));
         redirect('/me');
     }
 

@@ -9,6 +9,10 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
   <span class="spacer"></span>
   <a class="btn" href="<?= e(url('/devices/link')) ?>"><?= icon('users') ?> <?= e(__('Link terminal numbers')) ?></a>
 </div>
+<?php if ($toCheck): ?>
+  <div class="alert alert-warn"><?= e(__(':n numbers on the terminals that are an employee\'s code need your check.', [':n' => $toCheck])) ?>
+    <a href="<?= e(url('/devices/link', ['show' => 'code'])) ?>"><b><?= e(__('Check them')) ?></b></a></div>
+<?php endif; ?>
 <?php if ((int) $unlinked['pins'] > 0): ?>
   <div class="alert alert-warn"><?= e(__(':pins numbers on the terminals are not linked to an employee (:punches punches). Their punches are kept, but count for nobody until you link them.', [':pins' => (int) $unlinked['pins'], ':punches' => (int) $unlinked['punches']])) ?>
     <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><b><?= e(__('Link them')) ?></b></a></div>

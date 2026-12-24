@@ -9,6 +9,7 @@ $badge = static function (array $r) use ($stateLabel): string {
     $class = match ($r['state']) {
         'linked' => 'badge-present',
         'suggested' => 'badge-info',
+        'code' => 'badge-late',
         'mismatch' => 'badge-late',
         default => $r['punches'] + $r['unknown'] > 0 ? 'badge-absent' : 'badge-neutral',
     };
@@ -44,7 +45,7 @@ $badge = static function (array $r) use ($stateLabel): string {
   <div class="card-header">
     <h2><?= e(__('Link terminal numbers')) ?></h2>
     <div class="chips">
-      <?= $chip('all', 'All') ?><?= $chip('unlinked', 'Not linked') ?><?= $chip('suggested', 'Suggestion') ?><?= $chip('mismatch', 'Different name') ?><?= $chip('linked', 'Linked') ?>
+      <?= $chip('all', 'All') ?><?= $chip('unlinked', 'Not linked') ?><?= $chip('suggested', 'Suggestion') ?><?= $chip('code', 'Needs your check') ?><?= $chip('mismatch', 'Different name') ?><?= $chip('linked', 'Linked') ?>
     </div>
     <?php if ($counts['suggested']): ?>
       <form method="post" action="<?= e(url('/devices/link')) ?>" data-confirm="<?= e(__('Link the :n suggested numbers to their employees? Check the list first: each one uses the same name or the same code.', [':n' => $counts['suggested']])) ?>">
@@ -53,10 +54,20 @@ $badge = static function (array $r) use ($stateLabel): string {
       </form>
     <?php endif; ?>
   </div>
-  <p class="card-body hint" style="margin:0;padding-bottom:0"><?= e(__('For each number on the terminal, type or pick the employee\'s code. The number\'s punches move to that employee (from their hire date), and from now on its punches go to them. Nothing is deleted from the terminals and fingerprints stay as they are.')) ?></p>
+  <p class="card-body hint" style="margin:0;padding-bottom:0"><b><?= e(__('A number that is an employee\'s code (30 = code 30) is linked by itself, with its punches. This page is for the others.')) ?></b> <?= e(__('For each number on the terminal, type or pick the employee\'s code. The number\'s punches move to that employee (from their hire date), and from now on its punches go to them. Nothing is deleted from the terminals and fingerprints stay as they are.')) ?></p>
+  <?php if ($counts['code']): ?>
+    <div class="alert alert-warn row" style="justify-content:space-between;gap:12px;margin:12px 16px"><span><?= e(__(':n numbers that are an employee\'s code need your check: another employee punches with the number, the employee punches with another one, or a terminal has someone else\'s name for it.', [':n' => $counts['code']])) ?>
+      <?php if ($show !== 'code'): ?><a href="<?= e(url('/devices/link', ['show' => 'code'])) ?>"><?= e(__('Show them')) ?></a><?php endif; ?></span>
+      <?php if ($show === 'code' && $byCode): ?>
+        <form method="post" action="<?= e(url('/devices/link')) ?>" data-confirm="<?= e(__('Give these numbers to the employees with the same code? Their punches move to them too. Check the names first. Numbers that are two different people on two terminals are left out.')) ?>">
+          <?= csrf_field() ?><input type="hidden" name="accept" value="codes">
+          <button class="btn btn-sm"><?= icon('check') ?> <?= e(__('Link them all by code')) ?></button></form>
+      <?php endif; ?></div>
+  <?php endif; ?>
   <?php if (!$rows): ?>
     <div class="empty-state"><?= e($counts['all'] ? __('Nothing matches.') : __('No numbers yet. Add a terminal and download from it, or read the names from it.')) ?></div>
   <?php else: ?>
+  <form method="post" action="<?= e(url('/devices/link')) ?>" id="same-person"><?= csrf_field() ?></form>
   <form method="post" action="<?= e(url('/devices/link')) ?>" data-link-form>
     <?= csrf_field() ?>
     <div class="table-wrap"><table class="link-table">
@@ -73,7 +84,7 @@ $badge = static function (array $r) use ($stateLabel): string {
           </td>
           <td class="nowrap" data-label="<?= e(__('Punches (90 days)')) ?>">
             <span class="num"><?= (int) $r['punches'] ?></span>
-            <?php if ($r['last']): ?><br><small class="muted"><?= e(__('Last: :d', [':d' => substr((string) $r['last'], 0, 16)])) ?></small><?php endif; ?>
+            <?php if ($r['last']): ?><br><small class="muted"><?= e(__('Last: :d', [':d' => fmt_stamp($r['last'])])) ?></small><?php endif; ?>
             <?php if ($r['unknown']): ?><br><span class="badge badge-late"><?= e(__(':n with no employee', [':n' => $r['unknown']])) ?></span><?php endif; ?>
           </td>
           <td class="pick-cell">
@@ -82,12 +93,21 @@ $badge = static function (array $r) use ($stateLabel): string {
                    placeholder="<?= e(__('Code or name')) ?>" aria-label="<?= e(__('Employee for number :pin', [':pin' => $pin])) ?>"<?= $r['linkable'] ? '' : ' disabled title="' . e(__('Numbers may contain only letters and digits.')) . '"' ?>>
             <small class="muted" data-emp-name><?= $cur ? e($who($cur)) : '' ?></small>
             <?php if (!empty($r['by_code'])): ?><small class="muted"><?= e(__('Matched by employee code')) ?></small><?php endif; ?>
-            <?php if ($r['mismatch']): ?><small class="error-text"><?= e(__('The name on the terminal is different.')) ?></small><?php endif; ?>
+            <?php if ($r['mismatch'] && !$r['why']): ?><small class="error-text"><?= e(__('The name on the terminal is different.')) ?></small><?php endif; ?>
+            <?php if ($r['why'] === 'two'): ?>
+              <small class="error-text"><?= e(__('A terminal has someone else\'s name for this number. If they are two people, give one of them another number on the terminal.')) ?></small>
+              <button class="btn btn-sm" form="same-person" name="same" value="<?= e($pin) ?>"><?= icon('check') ?> <?= e(__('Same person')) ?></button>
+            <?php endif; ?>
             <?php if ($r['suggest']): $s = $r['suggest']; ?>
               <button type="button" class="btn btn-sm suggest-btn" data-use="<?= e((string) $s['code']) ?>">
                 <?= icon('check') ?> <?= e($r['mismatch'] ? __('Maybe: :name', [':name' => full_name($s)]) : full_name($s)) ?> <span class="mono muted"><?= e((string) $s['code']) ?></span>
               </button>
               <small class="muted"><?= e(__($r['reason'] === 'name' ? 'same name' : 'same number as the code')) ?></small>
+              <?php if ($r['why']): ?><small class="error-text"><?= e(match ($r['why']) {
+                  'held' => __('Another employee already punches with this number.'),
+                  'other' => __('This employee already punches with number :pin.', [':pin' => $s['device_pin']]),
+                  default => __('The name on the terminal is different.'),
+              }) ?></small><?php endif; ?>
             <?php endif; ?>
           </td>
           <td><?= $badge($r) ?></td>

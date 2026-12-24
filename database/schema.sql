@@ -202,6 +202,14 @@ CREATE TABLE IF NOT EXISTS device_users (
   CONSTRAINT fk_du_device FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Terminal numbers HR linked (or unlinked) by hand. The automatic link by employee code never changes these.
+CREATE TABLE IF NOT EXISTS pin_choices (
+  pin         VARCHAR(24)  NOT NULL PRIMARY KEY,
+  employee_id INT UNSIGNED NULL,                    -- NULL: nobody
+  chosen_at   DATETIME     NOT NULL,
+  CONSTRAINT fk_pc_employee FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS device_commands (
   id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   device_id    INT UNSIGNED NOT NULL,
