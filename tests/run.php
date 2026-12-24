@@ -78,7 +78,7 @@ $policy = array_intersect_key(Settings::DEFAULTS, array_flip(Installer::POLICY_S
 /** Most tests count lateness by the minute, a plain day for an absence and overtime in days; the attendance policy has tests of its own, which turn it on. */
 function minute_rules(): void
 {
-    foreach (['late_mode' => 'minutes', 'late_after_grace' => '0', 'missing_punch_days' => '0', 'absence_deduction_rate' => '1', 'absence_repeat_from' => '0', 'day_rate_allowances' => '0',
+    foreach (['late_mode' => 'minutes', 'late_show_free' => '0', 'late_after_grace' => '0', 'missing_punch_days' => '0', 'absence_deduction_rate' => '1', 'absence_repeat_from' => '0', 'day_rate_allowances' => '0',
         'pay_day_hours' => '0', 'overtime_mode' => 'days', 'overtime_rate' => '1.5', 'overtime_hour_rate' => '1.35', 'overtime_round_minutes' => '1', 'overtime_round_way' => 'down',
         'permission_max_per_month' => '0', 'permission_max_hours_each' => '0', 'permission_max_hours_month' => '2'] as $key => $value) {
         Settings::set($key, $value);
@@ -635,7 +635,9 @@ test('attendance policy: the lateness table, missing punches, leaving early, rep
     }
     // 25, 26 and 27: absent
     $row = $month();
-    assert_eq([0, 16, 30, 31, 60, 61], array_map(static fn ($d) => $row['days']["2025-02-$d"]['late'], array_map('strval', ['02', '03', '04', '05', '06', '09'])), 'whole minutes, as the clock shows them');
+    assert_eq([15, 16, 30, 31, 60, 61], array_map(static fn ($d) => $row['days']["2025-02-$d"]['late'], array_map('strval', ['02', '03', '04', '05', '06', '09'])), 'whole minutes, as the clock shows them');
+    assert_eq(['late', true, 0.0], [$row['days']['2025-02-02']['status'], $row['days']['2025-02-02']['late_free'], $row['days']['2025-02-02']['cut']['late']], 'until 9:15: late without a deduction');
+    assert_eq([false, 'present'], [$row['days']['2025-02-03']['late_free'], $row['days']['2025-02-10']['status']], 'on time at 9:00');
     $t = AttendanceEngine::totals($row);
     assert_eq(['2025-02-03' => 0.25, '2025-02-04' => 0.25, '2025-02-05' => 0.5, '2025-02-06' => 0.5, '2025-02-09' => 1.0, '2025-02-11' => 0.5, '2025-02-12' => 0.5, '2025-02-13' => 0.5,
         '2025-02-25' => 1.25, '2025-02-26' => 3.0, '2025-02-27' => 3.0], $t['day_cuts']);
@@ -647,6 +649,23 @@ test('attendance policy: the lateness table, missing punches, leaving early, rep
     $s = $slip();
     assert_eq(['40.0000', '40.00', '290.00', '160.00', '790.00'], [$s['daily_rate'], $s['overtime_pay'], $s['absence_deduction'], $s['late_deduction'], $s['net_pay']], '8 hours of overtime are a day');
     assert_eq(['absent' => 7.25, 'late' => 2.5, 'early' => 0.5, 'missing' => 1], json_decode($s['cuts'], true));
+
+    // nothing taken off until 9:30: 9:16 and 9:30 are late all the same, and cost nothing
+    $shiftId = DB::insert('shifts', ['name' => 'Free until 9:30', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 30, 'weekend_days' => '5,6', 'late_rules' => '[[60,0.5],[null,1]]']);
+    DB::update('employees', ['shift_id' => $shiftId], 'id = ?', [$id]);
+    $t = AttendanceEngine::totals($month());
+    assert_eq([6, 15 + 16 + 30 + 31 + 60 + 61, 2.0], [$t['late_days'], $t['late'], $t['cut']['late']]);
+    assert_eq([], array_intersect_key($t['day_cuts'], array_flip(['2025-02-02', '2025-02-03', '2025-02-04'])));
+    Settings::set('late_show_free', '0');
+    $t = AttendanceEngine::totals($month());
+    assert_eq([3, 31 + 60 + 61, 2.0], [$t['late_days'], $t['late'], $t['cut']['late']], 'turned off: only what costs something is late');
+    Settings::set('late_show_free', '1');
+    Settings::set('late_mode', 'minutes');
+    $t = AttendanceEngine::totals($month());
+    assert_eq([6, 31 + 60 + 61 + 15 + 16.0], [$t['late_days'], $t['cut_minutes']], 'by the minute: the free ones cost nothing either');
+    Settings::set('late_mode', 'table');
+    DB::update('employees', ['shift_id' => null], 'id = ?', [$id]);
+    DB::run('DELETE FROM shifts WHERE id = ?', [$shiftId]);
 
     // HR: an absence they agreed to, a day without a deduction, a violation
     $hr = ['id' => $hrUser['id'], 'role' => 'hr', 'employee_id' => null];
@@ -1527,7 +1546,7 @@ test('email types: automatically, after HR approves them, or not at all; at thei
 test('attendance emails at their own time: the employee, one list for each team leader and one for HR, as ticked', function () {
     Settings::set('mail_enabled', '1');
     foreach (['mail_day_late' => '', 'mail_day_absent' => '', 'attendance_mail_month' => '2099-01', 'mail_late_mode' => 'auto', 'mail_absent_mode' => 'auto',
-        'mail_late_time' => '10:30', 'mail_absent_time' => '08:00', 'mail_late_to' => 'team_leader,hr', 'mail_absent_to' => 'employee,hr'] as $k => $v) {
+        'mail_late_time' => '10:30', 'mail_absent_time' => '08:00', 'mail_late_to' => 'team_leader,hr', 'mail_absent_to' => 'employee,hr', 'late_show_free' => '1'] as $k => $v) {
         Settings::set($k, $v);
     }
     DB::run('DELETE FROM email_queue');
@@ -1541,7 +1560,7 @@ test('attendance emails at their own time: the employee, one list for each team 
     $gone = $mk('LST-ABS', $team, 'list.abs@test.co');
     $userA = DB::insert('users', ['username' => 'list.a', 'password_hash' => 'x', 'role' => 'employee', 'employee_id' => $a]);
     $day = '2026-02-17'; // a Tuesday
-    foreach ([[$a, '09:40'], [$a, '17:05'], [$b, '09:25'], [$b, '17:05'], [$outsider, '09:50'], [$outsider, '17:05'], [$leader, '08:55'], [$leader, '17:05']] as [$who, $t]) {
+    foreach ([[$a, '09:40'], [$a, '17:05'], [$b, '09:25'], [$b, '17:05'], [$outsider, '09:50'], [$outsider, '17:05'], [$leader, '09:05'], [$leader, '17:05']] as [$who, $t]) {
         DB::insert('attendance_logs', ['employee_id' => $who, 'punch_time' => "$day $t:00", 'source' => 'manual']);
     }
     $to = static fn (string $email) => DB::all('SELECT subject, body_text FROM email_queue WHERE to_email = ?', [$email]);
@@ -1568,13 +1587,14 @@ test('attendance emails at their own time: the employee, one list for each team 
     $hrLate = array_values(array_filter($to('hr2@test.co'), static fn ($m) => str_contains($m['subject'], 'Late on')));
     assert_eq(1, count($hrLate));
     assert_true(str_contains($hrLate[0]['body_text'], 'LST-OUT') && str_contains($hrLate[0]['body_text'], 'LST-A'));
+    assert_true(!str_contains($hrLate[0]['body_text'], 'LST-TL'), 'inside the grace period: late, but nobody is written to');
     assert_eq([], $to('list.a@test.co'), 'the employee is not ticked for lateness');
     assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'attendance_late'", [$userA]), 'nor in the bell');
     assert_eq(null, AttendanceMail::runDue(strtotime('2026-02-18 15:00'))['day'], 'once a day');
 
     DB::run('DELETE FROM attendance_logs WHERE employee_id IN (?, ?, ?, ?, ?)', [$leader, $a, $b, $outsider, $gone]);
     DB::run("UPDATE employees SET status = 'inactive' WHERE id IN (?, ?, ?, ?, ?)", [$leader, $a, $b, $outsider, $gone]);
-    foreach (['mail_day_late' => '2099-01-01', 'mail_day_absent' => '2099-01-01', 'mail_late_time' => '08:00', 'mail_late_to' => 'employee', 'mail_absent_to' => 'employee'] as $k => $v) {
+    foreach (['mail_day_late' => '2099-01-01', 'mail_day_absent' => '2099-01-01', 'mail_late_time' => '08:00', 'mail_late_to' => 'employee', 'mail_absent_to' => 'employee', 'late_show_free' => '0'] as $k => $v) {
         Settings::set($k, $v);
     }
     Settings::set('mail_enabled', '0');

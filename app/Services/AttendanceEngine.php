@@ -335,6 +335,7 @@ final class AttendanceEngine
     private static function rules(): array
     {
         $mode = (string) Settings::get('overtime_mode');
+        $afterGrace = Settings::bool('late_after_grace') && !AttendancePolicy::byTable(); // the table is in times of day
         return [
             'off_days' => in_array($mode, ['days', 'both'], true), // a day off worked counts as a day …
             'off_hours' => $mode === 'hours',                      // … or its hours
@@ -344,7 +345,8 @@ final class AttendanceEngine
             'half_day' => (int) round(Settings::float('overtime_half_day_hours') * 60),
             'round' => max(1, Settings::int('overtime_round_minutes')),
             'round_near' => Settings::get('overtime_round_way') === 'near',
-            'after_grace' => Settings::bool('late_after_grace') && !AttendancePolicy::byTable(), // the table is in times of day
+            'after_grace' => $afterGrace,
+            'show_free' => Settings::bool('late_show_free') && !$afterGrace,
         ] + AttendancePolicy::rules();
     }
 
@@ -373,6 +375,7 @@ final class AttendanceEngine
             'holiday' => $holiday, 'leave' => $leave, 'mission' => $mission, 'offday' => $offday,
             'permission' => array_sum(array_map(static fn ($w) => $w[3], $windows)),
             'open' => false, 'incomplete' => false,
+            'late_free' => false,                        // late, but inside the grace period: no deduction
             'missing' => false,                          // one punch only, and nothing approved explains the other one
             'cut' => ['late' => 0.0, 'early' => 0.0, 'missing' => 0.0], // days of pay the rules take for the day (absences: totals())
             'shift_start' => wall_date($start), 'shift_end' => wall_date($end),
@@ -410,11 +413,17 @@ final class AttendanceEngine
                     $lateSeconds -= self::covered($start, $first, $windows);
                 }
                 $late = max(0, intdiv($lateSeconds, 60)); // whole minutes, as the clock shows them: 9:15:40 is still 9:15
-                $r['late'] = $late > $s['grace'] ? $late - ($rules['after_grace'] ? $s['grace'] : 0) : 0;
+                if ($late > $s['grace']) {
+                    $r['late'] = $late - ($rules['after_grace'] ? $s['grace'] : 0);
+                } elseif ($late > 0 && $rules['show_free']) {
+                    $r['late'] = $late;
+                    $r['late_free'] = true;
+                }
                 if ($last === null && $nowTs >= $winEnd) {
                     $r['missing'] = !array_filter($windows, static fn ($w) => ($w[0] <= $start && $w[1] > $start) || ($w[0] < $end && $w[1] >= $end));
                     if ($rules['missing_days'] > 0 && $first * 2 > $start + $end) {
                         $r['late'] = 0; // the punch is the check-out: the check-in is what is missing
+                        $r['late_free'] = false;
                     }
                 }
                 if ($last !== null) {

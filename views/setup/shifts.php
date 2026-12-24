@@ -37,7 +37,7 @@ $new = ['name' => '', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'gra
     <table class="late-table"><thead><tr><th><?= e(__('Arrives')) ?></th><th><?= e(__('Deduction')) ?></th></tr></thead><tbody>
       <?php foreach (AttendancePolicy::clockTable($info) as $row): ?>
       <tr><td class="num"><?= e($row['to'] === null ? __(':time or later', [':time' => time12($row['from'])]) : time_range($row['from'], $row['to'])) ?></td>
-        <td><?= $row['days'] > 0 ? '<b>' . e(day_part($row['days'])) . '</b>' : '<span class="muted">' . e(day_part(0)) . '</span>' ?></td></tr>
+        <td><?= $row['days'] > 0 ? '<b>' . e(day_part($row['days'])) . '</b>' : '<span class="muted">' . e(day_part(0)) . (Settings::bool('late_show_free') ? ' · ' . e(__('recorded as late')) : '') . '</span>' ?></td></tr>
       <?php endforeach; ?>
     </tbody></table>
     <?php else: ?><p class="card-body" style="margin:0"><?= e(__('No deduction until :time; after it every minute of lateness counts.', [':time' => time12(AttendanceEngine::clock($info['start'] + $info['grace']))])) ?></p><?php endif; ?>

@@ -87,7 +87,7 @@ final class SettingsController
 
     /** What changes a payslip: a draft payroll is worked out again when one of these changes. */
     private const PAY_RULES = ['overtime_mode', 'overtime_rate', 'overtime_hour_rate', 'overtime_min_minutes', 'overtime_after_minutes', 'overtime_half_day_hours',
-        'overtime_round_minutes', 'overtime_round_way', 'late_mode', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'early_leave_days', 'early_leave_grace',
+        'overtime_round_minutes', 'overtime_round_way', 'late_mode', 'late_show_free', 'late_after_grace', 'late_deduction_rate', 'early_deduction_rate', 'early_leave_days', 'early_leave_grace',
         'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from', 'absence_repeat_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'default_shift_id'];
 
     public const OVERTIME_MODES = ['days', 'hours', 'both', 'off'];
@@ -131,7 +131,7 @@ final class SettingsController
         if (in_array(input_int('overtime_round_minutes'), self::OVERTIME_ROUNDS, true)) {
             Settings::set('overtime_round_minutes', (string) input_int('overtime_round_minutes'));
         }
-        foreach (['late_after_grace', 'day_rate_allowances', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
+        foreach (['late_show_free', 'late_after_grace', 'day_rate_allowances', 'payroll_finance_approval', 'mission_requires_attachment'] as $key) {
             Settings::set($key, input($key) ? '1' : '0');
         }
         $shift = input_int('default_shift_id');

@@ -39,6 +39,8 @@ $modes = [
             <div><span><?= e(__('Tampering with the attendance')) ?>
               <small class="hint"><?= e(__('HR records it on the employee\'s attendance page.')) ?></small></span><?= $days('tampering_days', 'Tampering with the attendance') ?></div>
           </div>
+          <label class="check"><input type="checkbox" name="late_show_free" value="1"<?= $chk('late_show_free') ?>> <span><?= e(__('Record lateness also in the time without a deduction')) ?>
+            <small class="hint"><?= e(__('With no deduction until 9:30, whoever comes at 9:20 is 20 minutes late and nothing is taken off. Off: they are on time.')) ?></small></span></label>
           <p class="hint" style="margin:0"><?= e(__('An approved permission, mission or leave has no deduction. HR can also change the deduction of any single day on the employee\'s attendance page.')) ?></p>
           <details><summary><?= e(__('More options')) ?></summary>
             <div class="stack" style="gap:12px;margin-top:12px">

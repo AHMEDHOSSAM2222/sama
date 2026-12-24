@@ -11,9 +11,9 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 37;
+    public const SCHEMA_VERSION = 38;
     /** The rules of the company's attendance policy: an upgrade to it puts these at their values in Settings::DEFAULTS. */
-    public const POLICY_SETTINGS = ['late_mode', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
+    public const POLICY_SETTINGS = ['late_mode', 'late_show_free', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
         'absence_repeat_days', 'tampering_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'overtime_mode', 'overtime_rate', 'overtime_hour_rate',
         'overtime_round_minutes', 'overtime_round_way', 'permission_max_per_month', 'permission_max_hours_each', 'permission_max_hours_month'];
     /** The policy's second shift, 8:00 – 4:00. */
@@ -393,6 +393,8 @@ final class Installer
             if (DB::val('SELECT 1 FROM shifts LIMIT 1')) { // else seedDefaults() makes both
                 self::internationalShift();
             }
+        }
+        if ($version < 38) { // the policy above, and lateness inside the grace period is counted (without a deduction)
             PayrollService::recalculateDrafts();
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

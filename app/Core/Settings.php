@@ -26,6 +26,7 @@ final class Settings
         'overtime_round_way'     => 'near', // … near (2:30 = 3 hours) | down (2:30 = 2 hours)
         // Attendance policy: deductions in days of pay (AttendancePolicy); the table of lateness is on each shift
         'late_mode'              => 'table', // table (each shift's table, in days) | minutes (every late minute, with the rates below)
+        'late_show_free'         => '1',    // whoever comes after the start is late, also while it costs nothing (the grace period)
         'late_after_grace'       => '0',    // by the minute: lateness counted from the end of the grace period instead of the shift start
         'late_deduction_rate'    => '1',    // by the minute: late minute deduction multiplier
         'early_deduction_rate'   => '1',    // by the minute: early-leave minute deduction multiplier

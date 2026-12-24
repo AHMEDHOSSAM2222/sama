@@ -9,7 +9,8 @@ use App\Core\Settings;
  * The company's attendance policy (سياسة الحضور والانصراف): how many days of pay each thing costs. All of it is set
  * by HR in Settings → Attendance and pay rules:
  *   - lateness: each shift has its own table, after its grace period (up to 30 minutes a quarter of a day, up to an
- *     hour half a day, later a whole day), or the old way, by the minute;
+ *     hour half a day, later a whole day), or the old way, by the minute. Inside the grace period the lateness is
+ *     recorded without a deduction (Settings: late_show_free);
  *   - a missing punch, leaving early without permission: a part of a day each;
  *   - an absence without permission or leave: so many days, and more from the Nth absence of the same month.
  * An approved permission, mission or leave excuses its time. HR can set the deduction of a single day by hand
@@ -112,7 +113,7 @@ final class AttendancePolicy
             return $cut;
         }
         if ($rules['table'] && !$d['leave']) {
-            $cut['late'] = $d['late'] > 0 ? self::lateDays($d['late'], $table) : 0.0;
+            $cut['late'] = $d['late'] > 0 && empty($d['late_free']) ? self::lateDays($d['late'], $table) : 0.0;
             $cut['early'] = $d['early'] > $rules['early_grace'] ? $rules['early_days'] : 0.0;
         }
         if ($d['missing'] && !$d['leave']) {
@@ -124,7 +125,7 @@ final class AttendancePolicy
     /** Lateness by the minute: the minutes taken off the pay, with the rates of Settings. */
     public static function minutes(array $d, array $rules): float
     {
-        return $rules['table'] ? 0.0 : $d['late'] * $rules['late_rate'] + $d['early'] * $rules['early_rate'];
+        return $rules['table'] ? 0.0 : (empty($d['late_free']) ? $d['late'] : 0) * $rules['late_rate'] + $d['early'] * $rules['early_rate'];
     }
 
     /** What the Nth absence of a month costs (1 = the first). */

@@ -91,7 +91,7 @@ final class AttendanceMail
             $d = $row['days'][$date] ?? null;
             $kind = match (true) {
                 $d === null => null,
-                $d['status'] === 'late' && $d['late'] > 0 => 'late',
+                $d['status'] === 'late' && $d['late'] > 0 && !$d['late_free'] => 'late', // no email for the grace period
                 $d['status'] === 'absent' => 'absent',
                 default => null,
             };
