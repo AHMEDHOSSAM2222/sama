@@ -33,7 +33,7 @@ final class Settings
         'early_leave_days'       => '0.5',  // leaving before the end without permission
         'early_leave_grace'      => '15',   // leaving up to so many minutes early costs nothing
         'missing_punch_days'     => '0.5',  // one punch only that day
-        'absence_deduction_rate' => '1.25', // an absence without permission or leave: the day and a quarter
+        'absence_deduction_rate' => '1',    // an absence without permission or leave: the day itself
         'absence_repeat_from'    => '2',    // from which absence of the month it is repeated; 0 = never
         'absence_repeat_days'    => '3',    // a repeated absence: the day and two more
         'tampering_days'         => '1',    // tampering with the attendance: what the form starts with when HR records it

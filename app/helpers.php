@@ -523,12 +523,35 @@ function day_part(float|int|string $days): string
     };
 }
 
-/** A month's deductions as a number of days, "4.75"; with lateness by the minute the minutes follow, "1.25 + 0:55". */
-function cut_text(array $total): string
+/** What lateness and violations take off a month, in days, "0.75"; with lateness by the minute the minutes follow, "0.5 + 0:55". */
+function late_cut_text(array $total): string
 {
-    $days = rtrim(rtrim(number_format($total['cut_days'], 2, '.', ''), '0'), '.');
+    $cut = round($total['cut_days'] - $total['cut']['absent'], 3);
+    $days = rtrim(rtrim(number_format($cut, 2, '.', ''), '0'), '.');
     $minutes = (int) round($total['cut_minutes']);
-    return $minutes ? ($total['cut_days'] > 0 ? $days . ' + ' : '') . fmt_minutes($minutes) : $days;
+    return $minutes ? ($cut > 0 ? $days . ' + ' : '') . fmt_minutes($minutes) : $days;
+}
+
+/** Under a month's absent days: what they cost when that is another number (the second absence costs 3 days). */
+function absence_cost(array $total): string
+{
+    return abs($total['cut']['absent'] - $total['absent']) < 0.005 ? ''
+        : '<br><small class="muted nowrap">' . e(__('deducted: :days', [':days' => day_part($total['cut']['absent'])])) . '</small>';
+}
+
+/**
+ * How the absence of a payslip was worked out: "One day × 40.00", or "2 absent · 4 days × 40.00" when the days deducted
+ * are not the days absent; '' with no deduction. Without $money only the days: "2 absent · 4 days".
+ */
+function absence_text(array $slip, bool $money = true): string
+{
+    $days = ((array) json_decode((string) ($slip['cuts'] ?? ''), true))['absent'] ?? deduction_days($slip, 'absence_deduction');
+    if ((float) $slip['absence_deduction'] <= 0 || !$days) {
+        return '';
+    }
+    $absent = (float) $slip['absent_days'];
+    return (abs($days - $absent) < 0.005 ? '' : __(':n absent', [':n' => $absent]) . ' · ')
+        . day_part($days) . ($money ? ' × ' . money($slip['daily_rate'], false) : '');
 }
 
 /** What is behind the lateness and violations of a payslip: "Lateness 0.75 · Missing punch 0.5" in days; '' on older ones. */

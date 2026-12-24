@@ -321,7 +321,7 @@ Times of day are shown on the 12-hour clock everywhere (`5:05 PM`, `5:05 م` in 
 * Each employee day starts **4 hours before that day's start** and ends where the next day's begins, so days with different hours never lose a punch. A night shift such as 10:00 PM – 6:00 AM therefore stays on one day.
 * **First punch = check-in, last punch = check-out**, whatever key was pressed on the terminal. Single punches are flagged as *missing check-out*.
 * **Late**: arriving after the start of the shift, in whole minutes (9:15:40 is still 9:15). What it costs is the shift's **lateness table**: with the company's policy a quarter of a day until 9:30, half a day until 10:00 and a day after that. Arriving after the start but inside the free time (9:20 when nothing is taken off until 9:30) is recorded as 20 minutes late **without a deduction**: it shows on the day, the reports and the month's late days, and no lateness email is sent for it; Settings can turn this off. Settings can also count every late minute instead (from the shift start, or only the minutes after the grace period). **Early leave**: leaving before the shift ends; more than 15 minutes early without permission is half a day.
-* **One punch only** (the check-in or the check-out is missing when the day is over) is half a day. **An absence** without permission or leave is a day and a quarter, and 3 days from the second one of the same month. All of these are set in Settings.
+* **One punch only** (the check-in or the check-out is missing when the day is over) is half a day. **An absence** without permission or leave is a day, and 3 days from the second one of the same month. Absence is shown on its own everywhere, with its days and the day rate (*2 absent · 4 days × 40.00*); lateness and violations have their own column, and only the payslip adds everything up. All of these are set in Settings.
 * **Overtime** is counted the way HR chooses in **Settings → Attendance and pay rules**:
   * **in days**: a day worked on a day off (weekend, or a day the team doesn't work) or a public holiday is **one overtime day**. Staying after the shift on a working day is not overtime. A day off worked for less than a chosen number of hours can count half a day.
   * **in hours** (the default): the time after the end of the shift, and all the hours worked on a day off or a holiday. 8 hours are a day, so 2 hours are a quarter of a day and 4 are half a day.
@@ -472,7 +472,7 @@ minute rate  = daily rate ÷ the hours in a day's pay (8; 0 = the hours of the s
 gross        = base (pro-rated for new hires) + allowances + overtime + bonus
 overtime     = minutes on days off × minute rate × rate (1) + minutes after the shift × minute rate × rate (1)
                or, counted in days: overtime days × daily rate × rate (1)
-deductions   = days of pay for absence (1.25 for the first of the month, 3 for the next ones) × daily rate
+deductions   = days of pay for absence (1 for the first of the month, 3 for the next ones) × daily rate
              + days of pay for lateness, early leave, missing punches and violations × daily rate
                (or, lateness by the minute: late and early-leave minutes × minute rate × their rates)
              + unpaid-leave days × daily rate

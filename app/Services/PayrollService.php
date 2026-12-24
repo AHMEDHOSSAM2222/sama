@@ -12,7 +12,7 @@ use App\Core\Settings;
  *   minute rate  = daily rate / shift length in minutes (or a fixed number of hours, Settings)
  *   + overtime   = overtime days (days off or holidays worked) × daily rate × overtime rate, or in hours:
  *                  minutes on days off × minute rate × overtime rate + minutes after the shift × minute rate × hour rate
- *   − absence    = the days of pay the absences cost (AttendancePolicy: 1.25 for the first, 3 for the next ones) × daily rate
+ *   − absence    = the days of pay the absences cost (AttendancePolicy: the day for the first of the month, 3 for the next ones) × daily rate
  *   − lateness   = the days of pay of the shift's lateness table, early leave, missing punches and violations × daily rate;
  *                  or, by the minute: late minutes × minute rate × late rate + early-leave minutes × minute rate × early-leave rate
  *   − unpaid     = unpaid leave days × daily rate

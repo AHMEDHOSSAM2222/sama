@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 40;
+    public const SCHEMA_VERSION = 41;
     /** The rules of the company's attendance policy: an upgrade to it puts these at their values in Settings::DEFAULTS. */
     public const POLICY_SETTINGS = ['late_mode', 'late_show_free', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
         'absence_repeat_days', 'tampering_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'overtime_mode', 'overtime_rate', 'overtime_hour_rate',
@@ -430,6 +430,12 @@ final class Installer
             self::addColumn('employees', 'birth_date', 'DATE NULL AFTER national_id');
             if (self::addColumn('leave_types', 'senior_days', 'DECIMAL(5,1) NULL AFTER first_year_days')) {
                 self::specialDays('senior_days');
+            }
+        }
+        if ($version < 41) { // the first absence of a month costs the day itself, not a day and a quarter
+            if (Settings::float('absence_deduction_rate') === 1.25) {
+                Settings::set('absence_deduction_rate', '1');
+                PayrollService::recalculateDrafts();
             }
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);

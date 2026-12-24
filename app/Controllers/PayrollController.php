@@ -56,7 +56,7 @@ final class PayrollController
         $filter = org_filter();
         $slips = $this->slips((int) $run['id'], $filter);
         $totals = [];
-        foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'gross_pay', 'total_deductions', 'net_pay'] as $k) {
+        foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions', 'net_pay'] as $k) {
             $totals[$k] = array_sum(array_map('floatval', array_column($slips, $k)));
         }
         $count = count($slips);
@@ -190,13 +190,13 @@ final class PayrollController
         $run = $this->run((int) $id);
         excel_download('payroll-' . $run['period'] . '.xlsx',
             ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
-             'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Overtime pay', 'Bonus', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
-             'Other deductions', 'Gross', 'Total deductions', 'Net pay', 'Note'],
+             'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Overtime pay', 'Bonus', 'Day rate', 'Absence (days deducted)', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
+             'Other deductions', 'Gross', 'Net pay', 'Note'],
             array_map(static fn ($s) => [
                 $s['code'], full_name($s), $s['department'], $s['company'], $s['team'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
                 (float) $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'], round((int) $s['overtime_minutes'] / 60, 2),
-                $s['overtime_pay'], $s['bonus'], $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
-                $s['gross_pay'], $s['total_deductions'], $s['net_pay'], $s['note'],
+                $s['overtime_pay'], $s['bonus'], round((float) $s['daily_rate'], 2), deduction_days($s, 'absence_deduction') ?? 0, $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
+                $s['gross_pay'], $s['net_pay'], $s['note'],
             ], $this->slips((int) $run['id'], org_filter())));
     }
 

@@ -28,7 +28,7 @@
       <thead><tr><th><?= e(__('Deductions')) ?></th><th class="right"><?= e(__('Days')) ?></th><?php if ($seesPay): ?><th class="right"><?= e(Settings::get('currency')) ?></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness and violations', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions'] as $f => $label): ?>
-        <tr><td><?= e(__($label)) ?><?php if ($f === 'late_deduction' && ($why = cuts_text($slip['cuts']))): ?><br><small><?= e($why) ?></small><?php endif; ?></td><td class="right num"><?= days_html(deduction_days($slip, $f)) ?></td><?php if ($seesPay): ?><td class="right num"><?= $m($slip[$f]) ?></td><?php endif; ?></tr>
+        <tr><td><?= e(__($label)) ?><?php if ($why = match ($f) { 'absence_deduction' => absence_text($slip, $seesPay), 'late_deduction' => cuts_text($slip['cuts']), default => '' }): ?><br><small><?= e($why) ?></small><?php endif; ?></td><td class="right num"><?= days_html(deduction_days($slip, $f)) ?></td><?php if ($seesPay): ?><td class="right num"><?= $m($slip[$f]) ?></td><?php endif; ?></tr>
       <?php endforeach; ?>
         <tr><td><b><?= e(__('Total deductions')) ?></b></td><td class="right num"><?= days_html(deduction_days($slip, 'total_deductions'), true) ?></td><?php if ($seesPay): ?><td class="right num"><b><?= $m($slip['total_deductions']) ?></b></td><?php endif; ?></tr>
       </tbody>

@@ -67,7 +67,9 @@ $base = '/payroll/' . $run['id'];
   <div class="stat"><div class="stat-label"><?= e(__('Employees')) ?></div><div class="stat-value"><?= (int) $count ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Base + allowances')) ?></div><div class="stat-value" style="font-size:20px"><?= e(money($totals['earned_base'] + $totals['allowances'], false)) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Overtime & bonus')) ?></div><div class="stat-value" style="font-size:20px;color:var(--ok)">+<?= e(money($totals['overtime_pay'] + $totals['bonus'], false)) ?></div></div>
-  <div class="stat"><div class="stat-label"><?= e(__('Deductions')) ?></div><div class="stat-value" style="font-size:20px;color:var(--danger)">−<?= e(money($totals['total_deductions'], false)) ?></div></div>
+  <?php foreach (['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness and violations', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions'] as $f => $label): if ($totals[$f] > 0): // each on its own, no total of them ?>
+  <div class="stat"><div class="stat-label"><?= e(__($label)) ?></div><div class="stat-value" style="font-size:20px;color:var(--danger)"><span dir="ltr">−<?= e(money($totals[$f], false)) ?></span></div></div>
+  <?php endif; endforeach; ?>
   <div class="stat"><div class="stat-label"><?= e(__('Net pay')) ?></div><div class="stat-value" style="font-size:20px"><?= e(money($totals['net_pay'])) ?></div></div>
 </div>
 
@@ -88,7 +90,7 @@ $base = '/payroll/' . $run['id'];
       <td class="right num nowrap" title="<?= e(__('Present')) ?> / <?= e(__('Working days')) ?> · <?= e(__('Absent')) ?>"><?= (int) $s['present_days'] ?>/<?= (int) $s['working_days'] ?><?= (float) $s['absent_days'] ? ' <small style="color:var(--danger)">−' . (float) $s['absent_days'] . '</small>' : '' ?></td>
       <td class="right num"><?= e(money($s['overtime_pay'], false)) ?><?php if (($ot = fmt_ot($s['overtime_days'], $s['overtime_minutes'], true)) !== '—'): ?><br><small class="muted"><?= e($ot) ?></small><?php endif; ?></td>
       <td class="right num"><?= e(money($s['bonus'], false)) ?></td>
-      <td class="right num"><?= e(money($s['absence_deduction'], false)) ?></td>
+      <td class="right num"><?= e(money($s['absence_deduction'], false)) ?><?php if ($why = absence_text($s)): ?><br><small class="muted nowrap"><?= str_replace(' · ', '<br>', e($why)) /* narrow: the net pay stays on the screen */ ?></small><?php endif; ?></td>
       <td class="right num"><?= e(money($s['late_deduction'], false)) ?><br><small class="muted"><?= e(cuts_text($s['cuts']) ?: fmt_minutes((int) $s['late_minutes'] + (int) $s['early_leave_minutes'])) ?></small></td>
       <td class="right num"><?= e(money($s['unpaid_leave_deduction'], false)) ?></td>
       <td class="right num"><?= e(money($s['other_deductions'], false)) ?></td>
@@ -103,7 +105,7 @@ $base = '/payroll/' . $run['id'];
   <?php endforeach; ?>
   </tbody>
   <tfoot><tr><td><?= e(__('Total')) ?></td><td class="right num"><?= e(money($totals['earned_base'], false)) ?></td><td class="right num"><?= e(money($totals['allowances'], false)) ?></td><td></td>
-    <td class="right num"><?= e(money($totals['overtime_pay'], false)) ?></td><td class="right num"><?= e(money($totals['bonus'], false)) ?></td><td colspan="4" class="right num">−<?= e(money($totals['total_deductions'], false)) ?></td>
+    <td class="right num"><?= e(money($totals['overtime_pay'], false)) ?></td><td class="right num"><?= e(money($totals['bonus'], false)) ?></td><?php foreach (['absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions'] as $f): ?><td class="right num"><?= e(money($totals[$f], false)) ?></td><?php endforeach; ?>
     <td class="right num"><?= e(money($totals['net_pay'], false)) ?></td><td></td></tr></tfoot>
 </table></div><?= pager($pager) ?></div>
 

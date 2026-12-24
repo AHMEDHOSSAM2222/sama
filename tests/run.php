@@ -640,15 +640,16 @@ test('attendance policy: the lateness table, missing punches, leaving early, rep
     assert_eq([false, 'present'], [$row['days']['2025-02-03']['late_free'], $row['days']['2025-02-10']['status']], 'on time at 9:00');
     $t = AttendanceEngine::totals($row);
     assert_eq(['2025-02-03' => 0.25, '2025-02-04' => 0.25, '2025-02-05' => 0.5, '2025-02-06' => 0.5, '2025-02-09' => 1.0, '2025-02-11' => 0.5, '2025-02-12' => 0.5, '2025-02-13' => 0.5,
-        '2025-02-25' => 1.25, '2025-02-26' => 3.0, '2025-02-27' => 3.0], $t['day_cuts']);
-    assert_eq(['absent' => 7.25, 'late' => 2.5, 'early' => 0.5, 'missing' => 1.0, 'penalty' => 0.0], $t['cut']);
+        '2025-02-25' => 1.0, '2025-02-26' => 3.0, '2025-02-27' => 3.0], $t['day_cuts']);
+    assert_eq(['absent' => 7.0, 'late' => 2.5, 'early' => 0.5, 'missing' => 1.0, 'penalty' => 0.0], $t['cut']);
     assert_eq([300, 180, 0.0], [$t['overtime_off'], $t['overtime_after'], $t['cut_minutes']], '5:29 is 5 hours, 2:30 is 3');
 
     $run = PayrollService::generate('2025-02', null);
     $slip = static fn () => DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
     $s = $slip();
-    assert_eq(['40.0000', '40.00', '290.00', '160.00', '790.00'], [$s['daily_rate'], $s['overtime_pay'], $s['absence_deduction'], $s['late_deduction'], $s['net_pay']], '8 hours of overtime are a day');
-    assert_eq(['absent' => 7.25, 'late' => 2.5, 'early' => 0.5, 'missing' => 1], json_decode($s['cuts'], true));
+    assert_eq(['40.0000', '40.00', '280.00', '160.00', '800.00'], [$s['daily_rate'], $s['overtime_pay'], $s['absence_deduction'], $s['late_deduction'], $s['net_pay']], '8 hours of overtime are a day');
+    assert_eq(['absent' => 7, 'late' => 2.5, 'early' => 0.5, 'missing' => 1], json_decode($s['cuts'], true));
+    assert_eq(['3 absent · 7 days × 40.00', '3 absent · 7 days'], [absence_text($s), absence_text($s, false)], 'why the absence costs 280');
 
     // nothing taken off until 9:30: 9:16 and 9:30 are late all the same, and cost nothing
     $shiftId = DB::insert('shifts', ['name' => 'Free until 9:30', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 30, 'weekend_days' => '5,6', 'late_rules' => '[[60,0.5],[null,1]]']);
@@ -672,13 +673,13 @@ test('attendance policy: the lateness table, missing punches, leaving early, rep
     $change = static fn (array $c) => MonthAdjustment::add($id, '2025-02', $c, 'they called', $hr);
     $change(['date' => '2025-02-26', 'cut_days' => '1']);
     $t = AttendanceEngine::totals($month());
-    assert_eq([1.25, 1.0, 3.0, 3], [$t['day_cuts']['2025-02-25'], $t['day_cuts']['2025-02-26'], $t['day_cuts']['2025-02-27'], $t['absent']], 'an agreed absence is a day and does not count as repeated');
+    assert_eq([1.0, 1.0, 3.0, 3], [$t['day_cuts']['2025-02-25'], $t['day_cuts']['2025-02-26'], $t['day_cuts']['2025-02-27'], $t['absent']], 'an agreed absence is a day and does not count as repeated');
     $change(['date' => '2025-02-27', 'cut_days' => '0']);
     $none = $change(['date' => '2025-02-05', 'cut_days' => '0']);
     $tamper = $change(['date' => '2025-02-18', 'penalty_days' => '1', 'penalty_kind' => 'tampering']);
     $t = AttendanceEngine::totals($month());
-    assert_eq([2, 2.25, 2.0, 1.0], [$t['absent'], $t['cut']['absent'], $t['cut']['late'], $t['cut']['penalty']], 'an absence with no deduction is no absence');
-    assert_eq(['90.00', '180.00'], [$slip()['absence_deduction'], $slip()['late_deduction']], 'the draft follows');
+    assert_eq([2, 2.0, 2.0, 1.0], [$t['absent'], $t['cut']['absent'], $t['cut']['late'], $t['cut']['penalty']], 'an absence with no deduction is no absence');
+    assert_eq(['80.00', '180.00'], [$slip()['absence_deduction'], $slip()['late_deduction']], 'the draft follows');
     assert_eq('Tampering with the attendance on 18 Feb 2025: One day deducted', MonthAdjustment::text(DB::one('SELECT * FROM attendance_adjustments WHERE id = ?', [$tamper])));
     assert_throws(static fn () => $change(['date' => '2025-02-05', 'cut_days' => '0']), DomainException::class, 'already the deduction');
     assert_throws(static fn () => $change(['date' => '2025-02-19', 'cut_days' => '1']), DomainException::class, 'Nothing is deducted');
@@ -694,7 +695,7 @@ test('attendance policy: the lateness table, missing punches, leaving early, rep
     DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$id]);
     MonthAdjustment::add($id, '2025-02', ['absent_days' => '1.5'], 'half of it was leave', $hr);
     $t = AttendanceEngine::totals($month());
-    assert_eq([1.5, 2.75], [$t['absent'], $t['cut']['absent']], 'one at 1.25 and half of a repeated one');
+    assert_eq([1.5, 2.5], [$t['absent'], $t['cut']['absent']], 'one day and half of a repeated one');
     DB::run('DELETE FROM attendance_adjustments WHERE employee_id = ?', [$id]);
 
     // approved requests excuse: a permission until 11:00, a mission to the end of the day, a whole-day mission, leave
@@ -793,6 +794,27 @@ test('upgrade: version 37 brings the attendance policy, the 8:00 shift and the d
     assert_eq(['120.0000', '100.0000'], [$rate('draft'), $rate('finalized')], 'the allowances count in the draft only');
     minute_rules();
     DB::run('DELETE FROM payroll_runs WHERE id IN (?, ?)', array_values($runs));
+    DB::run('DELETE FROM payslips WHERE employee_id = ?', [$id]); // the drafts of other tests were worked out with them
+    DB::run('DELETE FROM employees WHERE id = ?', [$id]);
+});
+
+test('upgrade: version 41 makes the first absence a day instead of a day and a quarter, unless HR set another number', function () {
+    $id = DB::insert('employees', ['code' => 'ABS-0', 'first_name' => 'Ab', 'last_name' => 'Sent', 'hire_date' => '2023-02-01', 'base_salary' => 1200]);
+    Settings::set('absence_deduction_rate', '1.25');
+    $run = PayrollService::generate('2023-02', null);
+    $cost = static fn () => (float) DB::val('SELECT absence_deduction FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+    $days = (float) DB::val('SELECT absent_days FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]);
+    assert_eq($days * 50, $cost(), 'a day and a quarter each');
+    $upgrade = static function (): string {
+        Settings::set('schema_version', '40');
+        Installer::migrate();
+        return (string) Settings::get('absence_deduction_rate');
+    };
+    assert_eq(['1', $days * 40], [$upgrade(), $cost()], 'the draft is worked out again');
+    Settings::set('absence_deduction_rate', '2');
+    assert_eq('2', $upgrade());
+    minute_rules();
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
     DB::run('DELETE FROM payslips WHERE employee_id = ?', [$id]); // the drafts of other tests were worked out with them
     DB::run('DELETE FROM employees WHERE id = ?', [$id]);
 });
@@ -3970,6 +3992,66 @@ test('web: HR changes the attendance policy: lateness tables in times of arrival
     PayrollService::recalculateDrafts();
 });
 
+test('web: absence is on its own with its days, on the month sheets, the payroll, the payslip and the Excel files; no total of deductions', function () use ($base, $policy) {
+    $before = array_map(static fn ($k) => Settings::get($k), array_combine(array_keys($policy), array_keys($policy)));
+    foreach ($policy as $k => $v) {
+        Settings::set($k, $v);
+    }
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $get = static fn (string $path) => http('GET', $base . $path, '', 'text/plain', [$hr]);
+    $sheet = static function (string $path) use ($get): array {
+        $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+        file_put_contents($file, $get($path)[1]);
+        $rows = Xlsx::read($file, 'x.xlsx');
+        unlink($file);
+        return $rows;
+    };
+    // 1200 a month, a day is 40: one absent once, one absent twice and late once (half a day)
+    $dept = DB::insert('departments', ['name' => 'Absence sheet']);
+    $ids = [];
+    foreach (['ABS-1' => ['2023-05-02'], 'ABS-2' => ['2023-05-02', '2023-05-03']] as $code => $absent) {
+        $ids[$code] = $id = DB::insert('employees', ['code' => $code, 'first_name' => $code, 'last_name' => 'Sheet', 'hire_date' => '2023-01-01', 'base_salary' => 1200, 'department_id' => $dept]);
+        for ($d = 1; $d <= 31; $d++) {
+            $date = sprintf('2023-05-%02d', $d);
+            if (!in_array($date, $absent, true) && !in_array((int) gmdate('w', wall_ts("$date 00:00:00")), [5, 6], true)) {
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date " . ($code === 'ABS-2' && $d === 8 ? '09:45:00' : '09:00:00'), 'source' => 'manual']);
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date 17:00:00", 'source' => 'manual']);
+            }
+        }
+    }
+    $run = PayrollService::generate('2023-05', null);
+    $slip = array_map(static fn ($id) => DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $id]), $ids);
+    assert_eq([['40.00', '0.00', '1160.00'], ['160.00', '20.00', '1020.00']], array_map(static fn ($s) => [$s['absence_deduction'], $s['late_deduction'], $s['net_pay']], array_values($slip)));
+
+    [, $page] = $get("/payroll/$run");
+    assert_true(str_contains($page, '40.00<br><small class="muted nowrap">One day × 40.00</small>') && str_contains($page, '160.00<br><small class="muted nowrap">2 absent<br>4 days × 40.00</small>'), 'the payroll says how');
+    assert_true(!str_contains($page, 'colspan="4"') && !str_contains($page, '<div class="stat-label">Deductions</div>'), 'no total of deductions');
+    $rows = $sheet("/payroll/$run/export");
+    $row = array_values(array_filter($rows, static fn ($r) => $r[0] === 'ABS-2'))[0];
+    $col = static fn (string $title, array $rows, array $row) => ($i = array_search($title, $rows[0], true)) === false ? null : (float) $row[$i];
+    assert_eq([2.0, 40.0, 4.0, 160.0, 20.0, null], array_map(static fn ($t) => $col($t, $rows, $row), ['Absent', 'Day rate', 'Absence (days deducted)', 'Absence deduction', 'Late deduction', 'Total deductions']));
+
+    [, $page] = $get('/payslips/' . $slip['ABS-2']['id']);
+    assert_true(str_contains($page, '2 absent · 4 days × 40.00') && str_contains($page, 'Total deductions'), 'the payslip adds everything up at its end');
+    [, $page] = $get("/employees/{$ids['ABS-2']}?tab=payroll");
+    assert_true(str_contains($page, '2 absent · 4 days × 40.00'), 'the employee page');
+    assert_eq(200, $get("/employees/{$ids['ABS-2']}/export?year=2023")[0]);
+
+    [, $page] = $get("/attendance/monthly?month=2023-05&department_id=$dept");
+    assert_true(!str_contains($page, 'Deductions (days)') && str_contains($page, 'Lateness and violations (days)'));
+    assert_eq(1, substr_count($page, 'deducted: 4 days'), 'only where the days deducted are not the days absent');
+    assert_true(str_contains($page, 'dir="ltr">0.5</b>') && !str_contains($page, 'dir="ltr">4.5</b>'), 'lateness without the absence');
+    [, $page] = $get("/attendance/employee/{$ids['ABS-2']}?month=2023-05");
+    assert_true(str_contains($page, 'deducted: 4 days') && !str_contains($page, 'Deductions (days)'));
+
+    DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+    DB::run('DELETE FROM employees WHERE id IN (?, ?)', array_values($ids));
+    DB::run('DELETE FROM departments WHERE id = ?', [$dept]);
+    foreach ($before as $k => $v) {
+        Settings::set($k, (string) $v);
+    }
+});
+
 test('web: HR sends payroll to Finance; Finance returns it with a note, then approves; payslips appear only after', function () use ($base, $member) {
     Settings::set('payroll_finance_approval', '1');
     $finUser = DB::insert('users', ['username' => 'fin.web', 'password_hash' => password_hash('finance123', PASSWORD_DEFAULT), 'role' => 'finance']);
@@ -4034,9 +4116,10 @@ test('web: HR sends payroll to Finance; Finance returns it with a note, then app
     foreach (['/me/payslips', "/payslips/$slip"] as $path) {
         [$code, $page] = http('GET', $base . $path, '', 'text/plain', [$emp]);
         assert_true($code === 200 && str_contains($page, 'Absence') && str_contains($page, 'Other deductions'), "$path shows the deductions");
-        foreach (['>−2<', '>−0.5<', '>−2.5<'] as $days) {
+        foreach (['>−2<', '>−0.5<'] as $days) {
             assert_true(str_contains($page, $days), "$path shows $days days");
         }
+        assert_eq($path !== '/me/payslips', str_contains($page, '>−2.5<'), 'everything together only on the payslip');
         foreach (['Net pay', 'Gross', 'Earnings', 'Base salary', '800.00', '200.00'] as $hidden) {
             assert_true(!str_contains($page, $hidden), "$path hides $hidden from the employee");
         }

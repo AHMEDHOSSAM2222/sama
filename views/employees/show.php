@@ -243,7 +243,7 @@ if ($tab === 'access') {
     <?php foreach ($slips as $p): ?>
       <tr><td class="nowrap"><b><?= e($p['period']) ?></b></td><td><?= status_badge($p['run_status']) ?></td>
         <?php if ($seesPay): ?><td class="right num nowrap"><b><?= e(money($p['net_pay'])) ?></b></td><?php endif; ?>
-        <td class="right num"><?= $deduction($p, 'absence_deduction') ?></td><td class="right num"><?= $deduction($p, 'late_deduction') ?></td>
+        <td class="right num"><?= $deduction($p, 'absence_deduction') ?><?php if ($seesPay && ($why = absence_text($p))): ?><br><small class="muted nowrap"><?= e($why) ?></small><?php endif; ?></td><td class="right num"><?= $deduction($p, 'late_deduction') ?></td>
         <td class="right num"><?= $deduction($p, 'unpaid_leave_deduction') ?></td><td class="right num"><?= $deduction($p, 'other_deductions') ?></td>
         <?php if ($seesPay): ?><td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $p['id'])) ?>" title="<?= e(__('Payslip')) ?>" aria-label="<?= e(__('Payslip')) ?>"><?= icon('print') ?></a></td><?php endif; ?></tr>
     <?php endforeach; ?>

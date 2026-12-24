@@ -23,12 +23,12 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <div class="stat"><div class="stat-label"><?= e(__('Working days')) ?></div><div class="stat-value"><?= $total['scheduled'] ?></div></div>
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--ok)"></span><?= e(__('Present')) ?></div><div class="stat-value"><?= $total['present'] ?></div></div>
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--warn)"></span><?= e(__('Late days')) ?></div><div class="stat-value"><?= $total['late_days'] ?><?= taken_off($total['late_days'], $off['late_days']) ?></div></div>
-  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Absent')) ?></div><div class="stat-value"><?= e($total['absent']) ?><?= taken_off($total['absent'], $off['absent']) ?></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Absent')) ?></div><div class="stat-value"><?= e($total['absent']) ?><?= taken_off($total['absent'], $off['absent']) ?><?= absence_cost($total) ?></div></div>
   <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--info)"></span><?= e(__('Leave')) ?></div><div class="stat-value"><?= $total['paid_leave'] + $total['unpaid_leave'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Missions')) ?></div><div class="stat-value"><?= $total['mission'] ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Worked hours')) ?></div><div class="stat-value"><?= e(fmt_minutes($total['worked'])) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(overtime_label()) ?></div><div class="stat-value"><?= e(overtime_text($total)) ?><?= overtime_taken_off($total) ?></div></div>
-  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Deductions (days)')) ?></div><div class="stat-value"><span dir="ltr"><?= e(cut_text($total)) ?></span></div></div>
+  <div class="stat"><div class="stat-label"><span class="stat-dot" style="background:var(--danger)"></span><?= e(__('Lateness and violations (days)')) ?></div><div class="stat-value"><span dir="ltr"><?= e(late_cut_text($total)) ?></span></div></div>
 </div>
 
 <?= render('attendance/_adjustments', ['adjust' => $adjust, 'emp' => $emp, 'month' => $month, 'total' => $total]) ?>

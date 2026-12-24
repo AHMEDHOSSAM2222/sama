@@ -326,8 +326,9 @@ final class EmployeeController
                 'rows' => array_map(static fn ($m) => [$m['start_date'], $m['end_date'], excel_time($m['from_time']), excel_time($m['to_time']),
                     $m['destination'], $m['purpose'], __(ucfirst($m['status'])), $stepText($m, $missionSteps[(int) $m['id']] ?? [])], $missions)],
             self::seesPay()
-                ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Deductions', 'Net pay'],
-                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], $p['total_deductions'], $p['net_pay']], $this->payslips($eid))]
+                ? ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Base', 'Allowances', 'Overtime', 'Bonus', 'Day rate', 'Absence (days deducted)', 'Absence deduction', 'Lateness and violations', 'Unpaid leave', 'Other deductions', 'Net pay'],
+                    'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), $p['earned_base'], $p['allowances'], $p['overtime_pay'], $p['bonus'], round((float) $p['daily_rate'], 2),
+                        deduction_days($p, 'absence_deduction') ?? 0, $p['absence_deduction'], $p['late_deduction'], $p['unpaid_leave_deduction'], $p['other_deductions'], $p['net_pay']], $this->payslips($eid))]
                 : ['name' => 'Payroll', 'headers' => ['Month', 'Status', 'Absence (days)', 'Lateness and violations (days)', 'Unpaid leave (days)', 'Other deductions (days)'],
                     'rows' => array_map(static fn ($p) => [$p['period'], __(ucfirst($p['run_status'])), ...array_map(
                         static fn ($f) => ($d = deduction_days($p, $f)) ? -$d : 0,

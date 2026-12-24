@@ -1,29 +1,22 @@
 <div class="card">
   <?php if (!$slips): ?><div class="empty-state"><?= e(__('No payslips yet.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
-  <?php if ($seesPay): ?>
-    <thead><tr><th><?= e(__('Month')) ?></th><th class="right"><?= e(__('Gross')) ?></th><th class="right"><?= e(__('Deductions')) ?></th><th class="right"><?= e(__('Net pay')) ?></th><th></th></tr></thead>
-    <tbody>
-    <?php foreach ($slips as $s): ?>
-      <tr><td><b><?= e($s['period']) ?></b></td><td class="right num"><?= e(money($s['gross_pay'])) ?></td><td class="right num"><?= e(money($s['total_deductions'])) ?></td>
-        <td class="right num"><b><?= e(money($s['net_pay'])) ?></b></td><td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $s['id'])) ?>"><?= icon('print') ?> <?= e(__('View')) ?></a></td></tr>
-    <?php endforeach; ?>
-  <?php else: /* employees see how many days of pay were taken off and why, not their pay */ ?>
+  <?php /* HR and Finance see the money; employees see how many days of pay were taken off and why, not their pay */
+        $kinds = ['absence_deduction' => 'Absence', 'late_deduction' => 'Lateness and violations', 'unpaid_leave_deduction' => 'Unpaid leave', 'other_deductions' => 'Other deductions']; ?>
     <thead>
-      <tr><th rowspan="2"><?= e(__('Month')) ?></th><th colspan="5" class="th-group"><?= e(__('Deductions (days)')) ?></th><th rowspan="2"></th></tr>
-      <tr><th class="right"><?= e(__('Absence')) ?></th><th class="right"><?= e(__('Lateness and violations')) ?></th><th class="right"><?= e(__('Unpaid leave')) ?></th>
-        <th class="right"><?= e(__('Other deductions')) ?></th><th class="right"><?= e(__('Total deductions')) ?></th></tr>
+      <tr><th rowspan="2"><?= e(__('Month')) ?></th><?php if ($seesPay): ?><th rowspan="2" class="right"><?= e(__('Gross')) ?></th><?php endif; ?>
+        <th colspan="4" class="th-group"><?= $seesPay ? e(__('Deductions')) . ' (' . e(\App\Core\Settings::get('currency')) . ')' : e(__('Deductions (days)')) ?></th><?php if ($seesPay): ?><th rowspan="2" class="right"><?= e(__('Net pay')) ?></th><?php endif; ?><th rowspan="2"></th></tr>
+      <tr><?php foreach ($kinds as $label): ?><th class="right"><?= e(__($label)) ?></th><?php endforeach; ?></tr>
     </thead>
     <tbody>
     <?php foreach ($slips as $s): ?>
-      <tr><td class="nowrap"><b><?= e($s['period']) ?></b></td>
-        <?php foreach (['absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions'] as $f): ?>
-        <td class="right num"><?= days_html(deduction_days($s, $f)) ?></td>
+      <tr><td class="nowrap"><b><?= e($s['period']) ?></b></td><?php if ($seesPay): ?><td class="right num"><?= e(money($s['gross_pay'])) ?></td><?php endif; ?>
+        <?php foreach ($kinds as $f => $label): ?>
+        <td class="right num"><?= $seesPay ? e(money($s[$f], false)) : days_html(deduction_days($s, $f)) ?><?php if ($f === 'absence_deduction' && $seesPay && ($why = absence_text($s))): ?><br><small class="muted nowrap"><?= e($why) ?></small><?php endif; ?></td>
         <?php endforeach; ?>
-        <td class="right num"><?= days_html(deduction_days($s, 'total_deductions'), true) ?></td>
+        <?php if ($seesPay): ?><td class="right num"><b><?= e(money($s['net_pay'])) ?></b></td><?php endif; ?>
         <td class="actions"><a class="btn btn-sm" href="<?= e(url('/payslips/' . $s['id'])) ?>"><?= icon('print') ?> <?= e(__('View')) ?></a></td></tr>
     <?php endforeach; ?>
-  <?php endif; ?>
     </tbody>
   </table></div>
   <?php endif; ?>
