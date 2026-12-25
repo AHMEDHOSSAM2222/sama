@@ -68,6 +68,58 @@ final class Team
         return array_map('intval', array_column($rows, 'id'));
     }
 
+    /**
+     * The teams someone is head of collection for or leads, each with the people of it they see (memberIds() split by
+     * team). A team inside another of their teams is under it, and its people count in both; the rest of their people
+     * (a department they manage, someone they lead directly) are 'others'.
+     * @return array{teams:array<int,array{id:int,name:string,parent:?string,company:?string,kind:?string,leader_id:?int,leader:?string,members:list<int>,inside:array<int,array>}>, others:list<int>}
+     */
+    public static function teamsOf(int $employeeId): array
+    {
+        $all = [];
+        foreach ($employeeId > 0 ? DB::all(
+            "SELECT t.id, t.name, t.parent_id, p.name AS parent, c.name AS company, c.kind, l.id AS leader_id, CONCAT(l.first_name, ' ', l.last_name) AS leader
+               FROM teams t LEFT JOIN teams p ON p.id = t.parent_id LEFT JOIN companies c ON c.id = t.company_id
+               LEFT JOIN employees l ON l.id = COALESCE(t.team_leader_id, p.team_leader_id)
+              WHERE COALESCE(t.head_id, p.head_id) = ? OR t.team_leader_id = ? OR p.team_leader_id = ?
+              ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name",
+            [$employeeId, $employeeId, $employeeId]
+        ) : [] as $t) {
+            $all[(int) $t['id']] = ['id' => (int) $t['id'], 'leader_id' => $t['leader_id'] !== null ? (int) $t['leader_id'] : null, 'members' => [], 'inside' => []] + $t;
+        }
+        $others = [];
+        $ids = self::memberIds($employeeId);
+        $teamOf = $ids ? array_column(DB::all( // a team leader not added to the team they lead is in it here
+            'SELECT e.id, COALESCE(e.team_id, (SELECT lt.id FROM teams lt WHERE lt.team_leader_id = e.id ORDER BY lt.head_id <=> ? DESC, lt.id LIMIT 1)) AS team
+               FROM employees e WHERE e.id IN (' . DB::in($ids) . ')', [$employeeId, ...$ids]
+        ), 'team', 'id') : [];
+        foreach ($ids as $id) {
+            $team = (int) ($teamOf[$id] ?? 0);
+            if (!isset($all[$team])) {
+                $others[] = $id;
+                continue;
+            }
+            $all[$team]['members'][] = $id;
+            $outer = (int) $all[$team]['parent_id'];
+            if (isset($all[$outer])) {
+                $all[$outer]['members'][] = $id;
+            }
+        }
+        foreach ($all as $id => $t) {
+            if (isset($all[(int) $t['parent_id']])) {
+                $all[(int) $t['parent_id']]['inside'][$id] = $t;
+                unset($all[$id]);
+            }
+        }
+        return ['teams' => $all, 'others' => $others];
+    }
+
+    /** "CIB · Active / PIL Active" for a team with its 'company' and 'parent'. */
+    public static function label(array $team): string
+    {
+        return ($team['company'] ? $team['company'] . ' · ' : '') . ($team['parent'] ? $team['parent'] . ' / ' : '') . $team['name'];
+    }
+
     public static function size(int $employeeId): int
     {
         return count(self::memberIds($employeeId));

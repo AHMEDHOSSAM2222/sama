@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
+use App\Services\Collection;
 use App\Services\DeviceService;
 use App\Services\DocumentService;
 use App\Services\LeaveService;
@@ -146,6 +147,7 @@ final class EmployeeController
             'group' => $group,
             'path' => $path,
             'groups' => array_values($groups),
+            'teamless' => $group === 'collectors' ? Collection::withoutTeam() : [],
             'chosen' => $chosen,
             'total' => $total,
             'employees' => $employees,
@@ -200,6 +202,7 @@ final class EmployeeController
         if ($login && $fromDept) {
             $this->loginFollows($id, null); // a login takes the role and pages of their department
         }
+        $this->warnWithoutTeam($emp);
         redirect('/employees/' . $id);
     }
 
@@ -396,7 +399,16 @@ final class EmployeeController
             $this->loginFollows((int) $emp['id'], $old['department_id']); // their login moves with them
         }
         $this->statusChanged($old, $emp);
+        $this->warnWithoutTeam($emp);
         redirect('/employees/' . $id);
+    }
+
+    /** A collector saved without a team: say so now, because their requests would go straight to HR. */
+    private function warnWithoutTeam(array $emp): void
+    {
+        if (Collection::needsTeam((int) $emp['id'])) {
+            flash('warn', __(':name is in the Collection department without a team, so their requests go straight to HR. Choose their team on the Edit page.', [':name' => full_name($emp)]));
+        }
     }
 
     /** From the employee's page: they left the company (last working day, reason, note). */

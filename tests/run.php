@@ -62,6 +62,7 @@ use App\Services\HrMessage;
 use App\Services\DeviceService;
 use App\Services\ZkClient;
 use App\Services\Username;
+use App\Services\Collection;
 use App\Services\Complaint;
 
 // ---------------------------------------------------------------- fresh database
@@ -4608,6 +4609,139 @@ test('web: HR chooses a team\'s head of collection; the Teams page shows it, and
     [, $page] = http('GET', "$base/teams?company_id=$bank", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, '>Head of collection</th>') && str_contains($page, '>Hala Head</a>'), 'the head shows on the team');
     assert_true(str_contains($page, 'None — Hala Head (head of collection of Active Head) approves'), 'the inner team says who approves');
+});
+
+test('two heads of collection side by side: each has only their own teams; the approval chain follows the team', function () {
+    $bank = DB::insert('companies', ['name' => 'Two Bank', 'kind' => 'bank']);
+    $d = DB::insert('departments', ['name' => 'Collections', 'is_collection' => 1]);
+    $mk = static fn (string $code, array $more = []) => DB::insert('employees', ['code' => $code, 'first_name' => 'Two', 'last_name' => $code, 'hire_date' => '2024-01-01', 'department_id' => $d] + $more);
+    [$h1, $h2, $lead1, $lead2] = [$mk('TW-H1'), $mk('TW-H2'), $mk('TW-L1'), $mk('TW-L2')];
+    $active = DB::insert('teams', ['company_id' => $bank, 'name' => 'Active', 'team_leader_id' => $lead1, 'head_id' => $h1]);
+    $pil = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $active, 'name' => 'PIL']);
+    $cards = DB::insert('teams', ['company_id' => $bank, 'parent_id' => $active, 'name' => 'Cards', 'head_id' => $h2]); // inside Active, with the other head
+    $late = DB::insert('teams', ['company_id' => $bank, 'name' => 'Late', 'team_leader_id' => $lead2, 'head_id' => $h2]);
+    $in = static fn (string $code, int $team) => $mk($code, ['company_id' => $bank, 'team_id' => $team]);
+    [$a, $p, $c, $l] = [$in('TW-A', $active), $in('TW-P', $pil), $in('TW-C', $cards), $in('TW-L', $late)];
+    $loose = $mk('TW-X', ['team_leader_id' => $h1]); // led by the first head directly, in no team
+    $set = static function (array $ids): array { sort($ids); return $ids; };
+
+    $one = Team::teamsOf($h1);
+    assert_eq([$active], array_keys($one['teams']), 'the first head: Active, and not the other head\'s teams');
+    assert_eq($set([$lead1, $a, $p]), $set($one['teams'][$active]['members']), 'its people, its leader (not added to it) and the team inside');
+    assert_eq([[$pil], [$p]], [array_keys($one['teams'][$active]['inside']), $one['teams'][$active]['inside'][$pil]['members']]);
+    assert_eq([$loose], $one['others']);
+    $two = Team::teamsOf($h2);
+    assert_eq($set([$cards, $late]), $set(array_keys($two['teams'])), 'the second head: Late, and Cards inside a team of the first');
+    assert_eq([[$c], $set([$lead2, $l]), []], [$two['teams'][$cards]['members'], $set($two['teams'][$late]['members']), $two['others']]);
+    assert_eq('Two Bank · Active / Cards', Team::label($two['teams'][$cards]));
+    foreach ([$h1 => $one, $h2 => $two] as $id => $split) { // the split leaves nobody out and adds nobody
+        assert_eq($set(Team::memberIds($id)), $set([...$split['others'], ...array_merge(...array_column($split['teams'], 'members'))]));
+    }
+    $chain = static fn (int $id): array => array_map(static fn ($s) => $s[0] . ':' . ($s[1] ?? ''), Workflow::chain($id));
+    assert_eq(["team_leader:$lead1", "head:$h1", 'hr:'], $chain($a));
+    assert_eq(["team_leader:$lead2", "head:$h2", 'hr:'], $chain($l));
+    assert_eq(['hr:'], $chain($h1), 'neither head approves for the other');
+    $without = array_map('intval', array_column(Collection::withoutTeam(), 'id'));
+    assert_eq([$loose], array_values(array_intersect($without, [$h1, $h2, $lead1, $lead2, $a, $p, $c, $l, $loose])), 'heads and team leaders are not missing a team');
+    DB::update('employees', ['status' => 'inactive'], 'id = ?', [$loose]);
+    assert_true(!Collection::needsTeam($loose), 'nor is someone who left');
+    DB::update('employees', ['status' => 'active'], 'id = ?', [$loose]);
+});
+
+test('web: a head of collection opens My teams: a card per team, then its people by day and month; not the other head\'s teams', function () use ($base) {
+    $id = static fn (string $code) => (int) DB::val('SELECT id FROM employees WHERE code = ?', [$code]);
+    $team = static fn (string $name) => (int) DB::val("SELECT t.id FROM teams t JOIN companies c ON c.id = t.company_id WHERE c.name = 'Two Bank' AND t.name = ?", [$name]);
+    foreach (['TW-H1' => 'two.h1', 'TW-H2' => 'two.h2', 'TW-L1' => 'two.l1'] as $code => $name) {
+        DB::insert('users', ['username' => $name, 'password_hash' => password_hash('twopass123', PASSWORD_DEFAULT), 'role' => 'employee', 'employee_id' => $id($code)]);
+    }
+    $h1 = web_login($base, 'two.h1', 'twopass123');
+    $get = static fn (string $path, string $who) => http('GET', $base . $path, '', 'text/plain', [$who]);
+    [$code, $page] = $get('/team?date=2025-03-05', $h1);
+    assert_eq(200, $code);
+    assert_eq(2, substr_count($page, 'class="card team-card"'), 'Active, and the person led directly');
+    assert_true(str_contains($page, '>Active</a></h2>') && str_contains($page, 'Two Bank') && str_contains($page, '>Two TW-L1</a>'), 'the team, its client and its leader');
+    assert_true(str_contains($page, '<b>PIL</b></a>') && !str_contains($page, '>Late</a></h2>') && !str_contains($page, 'Cards'), 'the team inside, and nothing of the other head');
+    assert_true(str_contains($page, 'team_id=' . $team('Active') . '&amp;date=2025-03-05&amp;status=absent"><b style="color:var(--danger)">3</b>'), 'who was absent, team by team');
+    assert_true(str_contains($page, '<span>My teams</span>'), 'in the menu');
+
+    [$code, $page] = $get('/team?team_id=' . $team('PIL') . '&date=2025-03-05', $h1);
+    assert_true($code === 200 && str_contains($page, 'Two TW-P') && !str_contains($page, 'Two TW-A'), 'one team\'s day');
+    assert_true(str_contains($page, 'team_id=' . $team('PIL') . '&amp;date=2025-03-04'), 'the day before, of the same team');
+    [, $page] = $get('/team?team_id=all&date=2025-03-05', $h1);
+    assert_true(str_contains($page, 'Two TW-P') && str_contains($page, 'Two TW-A') && str_contains($page, 'Two TW-X') && str_contains($page, 'Two Bank · Active / PIL'), 'everyone together, with their team');
+    [, $page] = $get('/team?date=2025-03-05&status=absent', $h1);
+    assert_true(str_contains($page, 'Two TW-A') && !str_contains($page, 'team-card'), 'a status lists the people');
+    [, $page] = $get('/team?team_id=others&date=2025-03-05', $h1);
+    assert_true(str_contains($page, 'Two TW-X') && !str_contains($page, 'Two TW-A'));
+    [$code, $page] = $get('/team/monthly?month=2025-03&team_id=' . $team('PIL'), $h1);
+    assert_true($code === 200 && str_contains($page, 'Two TW-P') && !str_contains($page, 'Two TW-A'), 'one team\'s month');
+    [, $file] = $get('/team/monthly?month=2025-03&export=xlsx&team_id=' . $team('PIL'), $h1);
+    $path = sys_get_temp_dir() . '/sama-two.xlsx';
+    file_put_contents($path, $file);
+    $rows = Xlsx::read($path, 'sama-two.xlsx');
+    unlink($path);
+    assert_eq([2, 'TW-P', 'Two Bank · Active / PIL'], [count($rows), $rows[1][0], $rows[1][array_search('Team', $rows[0], true)]], 'the Excel file is of the team');
+    foreach (['/team?team_id=', '/team/monthly?team_id='] as $page) {
+        assert_eq([403, 403, 403], [$get($page . $team('Late'), $h1)[0], $get($page . $team('Cards'), $h1)[0], $get($page . '999999', $h1)[0]], 'not the other head\'s teams');
+    }
+    assert_eq(403, $get('/team/' . $id('TW-L') . '?month=2025-03', $h1)[0], 'nor their people');
+    [, $page] = $get('/team?date=2025-03-05', web_login($base, 'two.h2', 'twopass123'));
+    assert_true(str_contains($page, '>Late</a></h2>') && str_contains($page, '>Active / Cards</a></h2>') && !str_contains($page, 'PIL'), 'the other head has the rest');
+    [, $page] = $get('/team?date=2025-03-05', web_login($base, 'two.l1', 'twopass123'));
+    assert_true(str_contains($page, 'Two TW-A') && !str_contains($page, 'team-card') && str_contains($page, '<span>My team</span>'), 'the leader of one team goes straight to its people, as before');
+});
+
+test('web: the Departments page shows who holds which teams in Collection, and HR is told who is in no team', function () use ($base) {
+    $hr = web_login($base, 'hr.full', 'hrfull123');
+    $get = static fn (string $path) => http('GET', $base . $path, '', 'text/plain', [$hr]);
+    [$code, $page] = $get('/departments');
+    assert_eq(200, $code);
+    $section = substr($page, (int) strpos($page, 'id="collection"'), (int) strpos($page, '<dialog id="dept-dialog"') - (int) strpos($page, 'id="collection"'));
+    $card = static function (string $name) use ($section): string {
+        $part = substr($section, (int) strpos($section, '<b>' . $name . '</b>'));
+        return substr($part, 0, strpos($part, 'head-card') ?: null);
+    };
+    assert_true(str_contains($card('Two TW-H1'), '<b>Active</b>') && str_contains($card('Two TW-H1'), 'Teams: 2 · 3 employees') && !str_contains($card('Two TW-H1'), '<b>Late</b>'), 'the first head');
+    assert_true(str_contains($card('Two TW-H2'), '<b>Late</b>') && str_contains($card('Two TW-H2'), '<b>Active / Cards</b>') && str_contains($card('Two TW-H2'), 'Teams: 2 · 3 employees'), 'the second head');
+    $x = (int) DB::val("SELECT id FROM employees WHERE code = 'TW-X'");
+    assert_true(str_contains($section, 'href="/employees/' . $x . '/edit">Two TW-X (TW-X)</a>') && !str_contains($section, 'Two TW-A'), 'the one without a team');
+    $bank = (int) DB::val("SELECT id FROM companies WHERE name = 'Two Bank'");
+    $none = DB::insert('teams', ['company_id' => $bank, 'name' => 'Headless']);
+    assert_true(str_contains($get('/departments')[1], 'Two Bank · Headless'), 'a team without a head');
+    DB::run('DELETE FROM teams WHERE id = ?', [$none]);
+    assert_true(str_contains($get('/employees/collectors')[1], 'Two TW-X (TW-X)</a>'), 'also on the Collectors page');
+
+    preg_match('/name="_csrf" value="([^"]+)"/', $page, $m);
+    $post = static fn (string $path, array $data) => http('POST', $base . $path, http_build_query(['_csrf' => $m[1]] + $data), 'application/x-www-form-urlencoded', [$hr])[0];
+    $flag = static fn (string $name) => (int) DB::val('SELECT is_collection FROM departments WHERE name = ?', [$name]);
+    $post('/departments', ['name' => 'قسم التحصيل']);
+    $post('/departments', ['name' => 'Head Collection TW']);
+    assert_eq([1, 0], [$flag('قسم التحصيل'), $flag('Head Collection TW')], 'known by its name when new');
+    $new = (int) DB::val("SELECT id FROM departments WHERE name = 'قسم التحصيل'");
+    $post("/departments/$new", ['name' => 'قسم التحصيل']);
+    assert_eq(0, $flag('قسم التحصيل'), 'HR unticks it');
+    $post("/departments/$new", ['name' => 'قسم التحصيل', 'is_collection' => '1']);
+    assert_eq(1, $flag('قسم التحصيل'));
+
+    [, $form] = $get("/employees/$x/edit"); // saving someone without a team says so; with one it does not
+    $fields = form_fields($form, "/employees/$x");
+    $post("/employees/$x", $fields);
+    assert_true(str_contains($get("/employees/$x")[1], 'is in the Collection department without a team'));
+    $team = (int) DB::val('SELECT id FROM teams WHERE company_id = ? AND name = ?', [$bank, 'Late']);
+    $post("/employees/$x", ['company_id' => $bank, 'team_id' => $team] + $fields);
+    assert_eq($team, (int) DB::val('SELECT team_id FROM employees WHERE id = ?', [$x]));
+    assert_true(!str_contains($get("/employees/$x")[1], 'without a team'));
+});
+
+test('upgrade: version 42 knows the Collection department by its name', function () {
+    DB::pdo()->exec('ALTER TABLE departments DROP COLUMN is_collection');
+    $head = DB::insert('departments', ['name' => 'Head Collection']);
+    Settings::set('schema_version', '41');
+    Installer::migrate();
+    $flags = array_column(DB::all('SELECT name, is_collection FROM departments'), 'is_collection', 'name');
+    assert_eq([1, 1, 0], [(int) $flags['Collections'], (int) $flags['قسم التحصيل'], (int) $flags['Head Collection']]);
+    assert_eq((string) Installer::SCHEMA_VERSION, (string) Settings::get('schema_version'));
+    DB::run('DELETE FROM departments WHERE id = ? OR name = ?', [$head, 'قسم التحصيل']);
 });
 
 test('web: HR picks the teams that work normally on a holiday; the list says who is not off', function () use ($base) {

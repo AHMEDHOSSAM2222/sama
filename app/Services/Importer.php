@@ -126,7 +126,7 @@ final class Importer
                 }
                 if ($get('department') !== '') {
                     $dept = mb_substr($get('department'), 0, 120);
-                    $departments[self::norm($dept)] ??= self::findOrInsert('departments', ['name' => $dept]);
+                    $departments[self::norm($dept)] ??= self::findOrInsert('departments', ['name' => $dept], ['is_collection' => (int) Collection::isName($dept)]);
                     $data['department_id'] = $departments[self::norm($dept)];
                 }
                 $companyId = null;

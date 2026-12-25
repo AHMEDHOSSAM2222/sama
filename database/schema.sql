@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS departments (
   name       VARCHAR(120) NOT NULL UNIQUE,
   team_leader_id INT UNSIGNED NULL,                 -- team leader of everyone in the department (unless set on the employee)
   manager_id INT UNSIGNED NULL,                     -- administrative manager (approves requests)
+  is_collection TINYINT(1) NOT NULL DEFAULT 0,      -- the Collection department: its staff work in teams (HR is told who has none)
   login_role VARCHAR(10) NULL,                      -- the role its staff's logins get: employee | finance | hr (empty = chosen per user)
   login_permissions VARCHAR(255) NULL,              -- and the pages they open (comma list, as users.permissions)
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

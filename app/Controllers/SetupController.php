@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
+use App\Services\Collection;
 use App\Services\AttendanceEngine;
 use App\Services\AttendancePolicy;
 use App\Services\LoginRole;
@@ -28,6 +29,9 @@ final class SetupController
                    LEFT JOIN employees t ON t.id = d.team_leader_id
                   GROUP BY d.id ORDER BY d.name"
             ),
+            'heads' => Collection::heads(),
+            'headless' => Collection::teamsWithoutHead(),
+            'teamless' => Collection::withoutTeam(),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
         ]);
     }
@@ -43,7 +47,8 @@ final class SetupController
         $manager = input_int('manager_id');
         $leader = input_int('team_leader_id');
         $exists = static fn (?int $id) => $id && DB::val('SELECT id FROM employees WHERE id = ?', [$id]) ? $id : null;
-        $data = ['name' => $name, 'manager_id' => $exists($manager), 'team_leader_id' => $exists($leader)];
+        $data = ['name' => $name, 'manager_id' => $exists($manager), 'team_leader_id' => $exists($leader),
+            'is_collection' => (int) (input('is_collection') || (!$id && Collection::isName($name)))]; // a new department called Collection is one without ticking it
         if (Auth::isAdmin()) { // the role and pages its staff's logins get: only the admin gives pages
             $role = (string) input('login_role', '');
             $chosen = array_map('strval', (array) ($_POST['permissions'] ?? []));

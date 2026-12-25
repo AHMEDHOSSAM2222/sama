@@ -16,6 +16,7 @@ $approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
 $payrollWaiting = $u && Auth::can('payroll_approve')
     ? (int) \App\Core\DB::val("SELECT COUNT(*) FROM payroll_runs WHERE status = 'submitted'") : 0; // waiting for Finance
 $teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
+$isHead = $u && $u['employee_id'] && \App\Services\Team::isHead((int) $u['employee_id']);
 $isApprover = $u && $u['employee_id'] && (
     (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
     || (string) $u['employee_id'] === (string) Settings::get('ceo_id')
@@ -89,7 +90,7 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php if ($u && $u['employee_id']): ?>
         <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
         <?= $nav('/me', 'My day', 'fingerprint', true) ?>
-        <?php if ($teamSize): ?><?= $nav('/team', 'My team', 'users') ?><?php endif; ?>
+        <?php if ($teamSize || $isHead): ?><?= $nav('/team', $isHead ? 'My teams' : 'My team', 'users') ?><?php endif; ?>
         <?php if (!$staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
         <?php if ($isCeo && !$handlesComplaints): ?><?= $nav('/complaints', 'Complaints and requests', 'chat', false, $complaintsNew) ?><?php endif; ?>
         <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>

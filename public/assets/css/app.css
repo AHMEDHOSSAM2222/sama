@@ -648,3 +648,27 @@ input.in-line { display: inline-block; width: 58px; padding: 2px 6px; text-align
   .late-step { grid-template-columns: 44px 116px minmax(0, 1fr) 28px; gap: 6px; }
   .late-step input, .late-step select { padding-inline: 6px; }
 }
+
+/* Teams of a head of collection (My teams, and Collection on the Departments page) */
+.team-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; align-items: start; }
+.team-card .card-header > div { flex: 1; min-width: 0; }
+.team-card .card-header h2 { margin: 0; }
+.team-size { text-align: center; line-height: 1.2; color: inherit; }
+.team-size b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+.team-size small { color: var(--muted); }
+.team-leader { margin: 0 0 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.team-leader svg { width: 15px; height: 15px; color: var(--muted); }
+.team-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 8px; }
+.team-numbers a { display: block; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: inherit; background: var(--surface-2); }
+.team-numbers a:hover { text-decoration: none; border-color: var(--primary); }
+.team-numbers b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.team-numbers span { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.team-numbers.small { margin-top: 8px; }
+.team-numbers.small a { padding: 4px 8px; }
+.team-numbers.small b { font-size: 15px; }
+.team-inside { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.team-card .card-footer { display: flex; gap: 8px; }
+.head-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.head-card ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.head-card li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.head-card li.inside { padding-inline-start: 18px; }

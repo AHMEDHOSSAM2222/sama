@@ -1,21 +1,23 @@
-<?= render('team/_tabs', ['active' => 'today', 'pending' => $pendingApprovals]) ?>
+<?= render('team/_tabs', ['active' => 'today', 'scope' => $scope]) ?>
 <?php
-$stat = static fn (string $key, string $label, string $color) => '<a class="stat" href="' . e(url('/team', ['date' => $date, 'status' => $key])) . '"><div class="stat-label"><span class="stat-dot" style="background:' . $color . '"></span>'
+$team = $scope['split'] ? ($scope['team'] ?? 'all') : $scope['team'];
+$stat = static fn (string $key, string $label, string $color) => '<a class="stat" href="' . e(url('/team', ['team_id' => $team, 'date' => $date, 'status' => $key])) . '"><div class="stat-label"><span class="stat-dot" style="background:' . $color . '"></span>'
     . e(__($label)) . '</div><div class="stat-value">' . (int) ($counts[$key] ?? 0) . '</div></a>';
 $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
 ?>
 <form class="toolbar" method="get" action="<?= e(url('/team')) ?>">
-  <a class="btn btn-sm" href="<?= e(url('/team', ['date' => add_days($date, -1)])) ?>">‹</a>
+  <a class="btn btn-sm" href="<?= e(url('/team', ['team_id' => $team, 'date' => add_days($date, -1)])) ?>">‹</a>
   <input type="date" name="date" value="<?= e($date) ?>" data-autosubmit>
-  <a class="btn btn-sm" href="<?= e(url('/team', ['date' => add_days($date, 1)])) ?>">›</a>
-  <?php if ($date !== today()): ?><a class="btn btn-sm btn-ghost" href="<?= e(url('/team')) ?>"><?= e(__('Today')) ?></a><?php endif; ?>
-  <span class="muted"><?= e(__(':n people in your team', [':n' => $size])) ?></span>
+  <a class="btn btn-sm" href="<?= e(url('/team', ['team_id' => $team, 'date' => add_days($date, 1)])) ?>">›</a>
+  <?php if ($date !== today()): ?><a class="btn btn-sm btn-ghost" href="<?= e(url('/team', ['team_id' => $team])) ?>"><?= e(__('Today')) ?></a><?php endif; ?>
+  <?= render('team/_picker', ['scope' => $scope, 'team' => $team]) ?>
+  <span class="muted"><?= e($scope['title'] ? __(':n employees', [':n' => $size]) : __(':n people in your team', [':n' => $size])) ?></span>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/team', ['date' => $date, 'status' => $status, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <a class="btn" href="<?= e(url('/team', ['team_id' => $team, 'date' => $date, 'status' => $status, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
 <div class="stats">
-  <a class="stat" href="<?= e(url('/team', ['date' => $date])) ?>"><div class="stat-label"><?= e(__('Team')) ?></div><div class="stat-value"><?= $size ?></div></a>
+  <a class="stat" href="<?= e(url('/team', ['team_id' => $team, 'date' => $date])) ?>"><div class="stat-label"><?= e(__('Team')) ?></div><div class="stat-value"><?= $size ?></div></a>
   <?= $stat('present', 'Present', 'var(--ok)') ?>
   <?= $stat('late', 'Late', 'var(--warn)') ?>
   <?= $stat('absent', 'Absent', 'var(--danger)') ?>
@@ -25,7 +27,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
 </div>
 
 <?php if ($status !== ''): ?>
-  <p><a class="chip active" href="<?= e(url('/team', ['date' => $date])) ?>"><?= e(__('Showing')) ?>: <?= e(strip_tags(status_badge($status))) ?> ✕</a></p>
+  <p><a class="chip active" href="<?= e(url('/team', ['team_id' => $team, 'date' => $date])) ?>"><?= e(__('Showing')) ?>: <?= e(strip_tags(status_badge($status))) ?> ✕</a></p>
 <?php endif; ?>
 
 <div class="card">
@@ -40,7 +42,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
     <tbody>
     <?php foreach ($rows as $r): $d = $r['day']; $emp = $r['employee']; ?>
       <tr>
-        <td><a href="<?= e(url('/team/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a><br><small class="muted"><?= e($emp['code']) ?><?= $emp['department'] ? ' · ' . e($emp['department']) : '' ?></small></td>
+        <td><a href="<?= e(url('/team/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a><br><small class="muted"><?= e($emp['code']) ?><?= ($of = $scope['split'] ? ($scope['names'][(int) $emp['id']] ?? $emp['department']) : $emp['department']) ? ' · ' . e($of) : '' ?></small></td>
         <td class="nowrap num" title="<?= e($emp['shift']['name']) ?>"><?= e(day_hours($d)) ?><?= $d['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '' ?></td>
         <td class="num"><?= e(fmt_time($d['in'])) ?></td>
         <td class="num"><?= $d['open'] ? '<span class="badge badge-info">' . e(__('At work')) . '</span>' : ($d['incomplete'] ? '<span class="badge badge-late">' . e(__('Missing')) . '</span>' : e(fmt_time($d['out']))) ?></td>

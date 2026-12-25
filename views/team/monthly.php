@@ -1,9 +1,11 @@
-<?= render('team/_tabs', ['active' => 'monthly']) ?>
+<?= render('team/_tabs', ['active' => 'monthly', 'scope' => $scope]) ?>
+<?php $team = $scope['split'] ? ($scope['team'] ?? 'all') : $scope['team']; ?>
 <?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'mission' => 'M']; ?>
 <form class="toolbar" method="get" action="<?= e(url('/team/monthly')) ?>">
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>
+  <?= render('team/_picker', ['scope' => $scope, 'team' => $team]) ?>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/team/monthly', ['month' => $month, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <a class="btn" href="<?= e(url('/team/monthly', ['team_id' => $team, 'month' => $month, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
 </form>
 
 <div class="card" style="margin-bottom:16px">
@@ -17,7 +19,7 @@
     <tbody>
     <?php foreach ($rows as $r): $t = $r['total']; ?>
       <tr>
-        <td><a href="<?= e(url('/team/' . $r['employee']['id'], ['month' => $month])) ?>"><?= e(full_name($r['employee'])) ?></a> <small class="muted"><?= e($r['employee']['code']) ?></small></td>
+        <td><a href="<?= e(url('/team/' . $r['employee']['id'], ['month' => $month])) ?>"><?= e(full_name($r['employee'])) ?></a> <small class="muted"><?= e($r['employee']['code']) ?><?= $scope['split'] && isset($scope['names'][(int) $r['employee']['id']]) ? '<br>' . e($scope['names'][(int) $r['employee']['id']]) : '' ?></small></td>
         <td class="right num"><?= $t['scheduled'] ?></td><td class="right num"><?= $t['present'] ?></td><td class="right num"><?= $t['late_days'] ?></td>
         <td class="right num"><?= $t['absent'] ? '<b style="color:var(--danger)">' . $t['absent'] . '</b>' : 0 ?><?= taken_off($t['absent'], $t['removed']['absent']) ?><?= absence_cost($t) ?></td>
         <td class="right num"><?= $t['paid_leave'] + $t['unpaid_leave'] ?></td><td class="right num"><?= $t['mission'] ?></td>

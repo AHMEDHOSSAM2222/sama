@@ -70,6 +70,7 @@ $header = static function (array $e) use ($group, $counts): string {
 <?php endif; ?>
 <?php endif; ?>
 
+<?= $group === 'collectors' ? render('employees/_teamless', ['teamless' => $teamless]) : '' ?>
 <div class="card">
   <?php if (!$employees): ?>
     <div class="empty-state"><?= e(match ($group) {
