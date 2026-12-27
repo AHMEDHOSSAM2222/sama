@@ -21,11 +21,15 @@ final class DeviceLive
     private const CHECK = 10;
     /** Seconds before the stored punches are tried again after that failed: first soon, then rarely. Live punches do not need them. */
     private const AGAIN = [60, 600];
+    /** Seconds before a refused Comm Key is tried again, unless somebody changes the settings or connects from the page. */
+    private const REFUSED = 300;
 
     private ?ZkClient $zk = null;
     private array $device = [];
     private float $retryAt = 0;
     private float $checkAt = 0;
+    private float $refusedAt = 0;
+    private array $refused = [];        // the settings that the terminal refused
     private int $fullAt = 0;            // the clock, the people on it and queued changes are looked at again then
     private int $downloadAfter = 0;
     private ?int $records = null;       // punches stored on the terminal when it was last looked at
@@ -63,6 +67,12 @@ final class DeviceLive
             return;
         }
         $new = $this->zk === null;
+        $settings = [$device['ip_address'], $device['port'], $device['comm_key'], $device['transport']];
+        if ($new && $this->refused === $settings && microtime(true) < $this->refusedAt + self::REFUSED
+            && str_contains((string) $device['last_error'], 'wrong Comm Key')) {
+            return;
+        }
+        $this->refused = [];
         try {
             if ($new) {
                 $this->zk = DevicePull::open($device, true);
@@ -89,6 +99,9 @@ final class DeviceLive
         } catch (\PDOException $e) {
             throw $e;
         } catch (\RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'wrong Comm Key')) {
+                [$this->refused, $this->refusedAt] = [$settings, microtime(true)];
+            }
             $this->lost($e, $new ? 30 : 3);
         }
     }

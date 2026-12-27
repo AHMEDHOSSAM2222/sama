@@ -691,6 +691,9 @@ final class DevicePull
         $only = ($device['transport'] ?? 'auto') !== 'auto' && !str_contains($error, ' / TCP:')
             ? ' ' . __('Protocol on this page is set to :p only: set it to "Automatic (TCP, then UDP)", save and try again.', [':p' => strtoupper((string) $device['transport'])])
             : '';
+        if (str_contains($error, 'then went silent when it got one')) {
+            return __('The terminal at :ip answered and asked for its Comm Key, then went silent when the system sent :key. Wait a minute and click "Test connection" again. If it happens again, restart the terminal, and make sure that no other device in the branch has the address :ip: two devices with one address cut each other off. Technical detail: :e', $where + [':key' => (int) ($device['comm_key'] ?? 0)]);
+        }
         if (str_contains($error, 'closed it without answering') || str_contains($error, 'connected, but the terminal did not answer')) {
             return __('The terminal at :ip accepted the connection but did not answer. That usually means another program is connected to it right now: ZKTeco software on a PC (ZKTime, ZKBio Time, Attendance Management…) or another attendance system. ZKTeco terminals talk to one program at a time, so close that program or turn off its automatic download / real-time monitoring, then try again. It also happens for a minute after the terminal restarts. Technical detail: :e', $where) . $only;
         }
@@ -810,7 +813,7 @@ final class DevicePull
     private static function saved(array $device, ?array $info, ?string $error): void
     {
         $set = ['last_pull_at' => now(), 'last_error' => $error === null ? null : mb_substr($error, 0, 250)];
-        if ($error !== null && str_contains($error, 'wrong Comm Key')) {
+        if ($error !== null && (str_contains($error, 'wrong Comm Key') || str_contains($error, 'answered and asked for its key'))) {
             $set['last_contact_at'] = now();
         }
         if ($info !== null) {

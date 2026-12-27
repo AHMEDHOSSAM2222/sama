@@ -1769,6 +1769,40 @@ test('ZK client: a terminal without a Comm Key that says "unauthorised" and work
         assert_eq([ZkClient::CMD_CONNECT, ZkClient::CMD_AUTH, ZkClient::CMD_GET_VERSION, ZkClient::CMD_EXIT], $sent, 'one question, then goodbye');
         $zk = (new ZkClient('127.0.0.1', $t['port'], 4321, 'tcp', 2))->connect();
         $zk->disconnect();
+
+        // it asks for the key and says nothing more: not "did not answer"
+        fake_zk_state($t, static fn ($s) => ['mute' => [ZkClient::CMD_AUTH]] + $s);
+        $dev = ['ip_address' => '10.10.10.29', 'port' => 4370, 'comm_key' => 1234];
+        try {
+            (new ZkClient('127.0.0.1', $t['port'], 1234, 'auto', 1))->connect();
+            throw new LogicException('connected');
+        } catch (RuntimeException $e) {
+            $text = DevicePull::explain($e->getMessage(), $dev);
+            assert_true(str_contains($text, 'answered and asked for its Comm Key, then went silent when the system sent 1234'), $text);
+        }
+        fake_zk_state($t, static fn ($s) => ['mute' => []] + $s);
+
+        // the background task does not knock with a refused key every half minute, but tries a changed one at once
+        $id = DB::insert('devices', ['serial_number' => 'IP-refused', 'name' => 'Refused', 'mode' => 'pull', 'ip_address' => '127.0.0.1',
+            'port' => $t['port'], 'comm_key' => 0, 'transport' => 'tcp', 'approved' => 1, 'attendance_only' => 1]);
+        $row = static fn () => DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
+        $live = new DeviceLive($id);
+        $again = static fn () => (new ReflectionProperty($live, 'retryAt'))->setValue($live, 0.0);   // the half minute is over
+        try {
+            $live->tick($row());
+            assert_true(str_contains((string) $live->error, 'wrong Comm Key'), (string) $live->error);
+            $asked = fake_zk_state($t)['commands'];
+            assert_true($asked > 0);
+            $again();
+            $live->tick($row());
+            assert_eq($asked, fake_zk_state($t)['commands'], 'left alone');
+            DB::update('devices', ['comm_key' => 4321], 'id = ?', [$id]);
+            $live->tick($row());
+            assert_eq(null, $live->error, 'the changed key at once');
+        } finally {
+            $live->close();
+            DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        }
     } finally {
         stop_server($t);
     }

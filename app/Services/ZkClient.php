@@ -265,7 +265,11 @@ final class ZkClient
         }
         $this->session = $session;
         if ($code === self::ACK_UNAUTH) {
-            [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
+            try {
+                [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
+            } catch (\RuntimeException $e) {
+                throw new \RuntimeException('the terminal answered and asked for its key, then went silent when it got one: ' . $e->getMessage());
+            }
             if ($code === self::ACK_UNAUTH && $this->commKey === 0 && $this->answersAnyway()) {
                 $code = self::ACK_OK;
             }
