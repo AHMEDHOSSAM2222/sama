@@ -43,7 +43,7 @@ function packet(string $mode, int $cmd, int $session, int $previous): string {
     $check = 65534 - $sum;
     if ($check < 0) $check += 65535;
     $body = pack('v4', $cmd, $check, $session, ($previous + 1) % 65535);
-    return ($mode === 'tcp' ? pack('vvV', 0x5050, 0x7282, 8) : '') . $body;
+    return ($mode === 'tcp' ? pack('vvV', 0x5050, 0x7D82, 8) : '') . $body;
 }
 function readBytes($socket, int $size, float $deadline): string {
     $data = '';
@@ -70,7 +70,7 @@ function checkTerminal(string $mode): string {
         $deadline = microtime(true) + 5;
         if ($mode === 'tcp') {
             $frame = unpack('va/vb/Vlength', readBytes($socket, 8, $deadline));
-            if ($frame['a'] !== 0x5050 || $frame['b'] !== 0x7282 || $frame['length'] < 8 || $frame['length'] > 65535) return 'Unexpected TCP frame';
+            if ($frame['a'] !== 0x5050 || $frame['b'] !== 0x7D82 || $frame['length'] < 8 || $frame['length'] > 65535) return 'Unexpected TCP frame';
             $data = readBytes($socket, $frame['length'], $deadline);
         } else {
             $read = [$socket]; $write = $except = null;

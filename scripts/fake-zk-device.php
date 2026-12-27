@@ -119,6 +119,9 @@ function parse_user(string $p): array
     return $u;
 }
 
+/** How a real terminal's TCP messages start (from recorded traffic; written here again so that it checks ZkClient). */
+const TCP_START = "\x50\x50\x82\x7d";
+
 final class Conn
 {
     public string $buf = '';
@@ -325,7 +328,7 @@ while (true) {
         foreach (array_slice($s['attendance'], $known) as $punch) {
             foreach ($listening as $conn) {
                 $out = live_event($s, $punch);
-                $conn->peer !== null ? stream_socket_sendto($udp, $out, 0, $conn->peer) : @fwrite($conn->sock, pack('vvV', 0x5050, 0x7282, strlen($out)) . $out);
+                $conn->peer !== null ? stream_socket_sendto($udp, $out, 0, $conn->peer) : @fwrite($conn->sock, TCP_START . pack('V', strlen($out)) . $out);
             }
         }
         $known = count($s['attendance']);
@@ -372,11 +375,12 @@ while (true) {
             }
             $conn->buf .= $chunk;
             while (strlen($conn->buf) >= 8) {
-                $top = unpack('vm1/vm2/Vlen', $conn->buf);
-                if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282) {
-                    $conn->buf = '';
+                if (!str_starts_with($conn->buf, TCP_START)) {   // a real terminal hangs up
+                    fclose($sock);
+                    unset($tcpConns[(int) $sock]);
                     break;
                 }
+                $top = unpack('Vlen', $conn->buf, 4);
                 if (strlen($conn->buf) < 8 + $top['len']) {
                     break;
                 }
@@ -388,7 +392,7 @@ while (true) {
                     $known = count(locked($stateFile, static fn () => load_state($stateFile))['attendance']);
                 }
                 foreach ($answers as $out) {
-                    fwrite($sock, pack('vvV', 0x5050, 0x7282, strlen($out)) . $out);
+                    fwrite($sock, TCP_START . pack('V', strlen($out)) . $out);
                 }
             }
         }

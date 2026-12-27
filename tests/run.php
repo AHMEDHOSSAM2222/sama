@@ -1695,6 +1695,10 @@ test('terminal: enrolled fingerprint is stored and copied to the other terminals
 test('ZK protocol: checksum, Comm Key scrambling and clock encoding match the reference implementation', function () {
     $sum = ZkClient::checksum(pack('v4', ZkClient::CMD_CONNECT, 0, 0, 65534));
     assert_eq('e80317fc00000000', bin2hex(pack('v4', ZkClient::CMD_CONNECT, $sum, 0, 0)));
+    // over TCP: byte for byte as in recorded traffic of real terminals (0x7d, not 0x72: they hang up on that)
+    assert_eq('5050827d08000000e80317fc00000000', bin2hex(ZkClient::frame(pack('v4', ZkClient::CMD_CONNECT, $sum, 0, 0))));
+    assert_eq('5050827d0c0000000b0058efc5c005007e4f5300', bin2hex(ZkClient::frame((string) hex2bin('0b0058efc5c005007e4f5300'))));
+    assert_eq(0xef58, ZkClient::checksum((string) hex2bin('0b000000c5c004007e4f5300')), 'its checksum');
     assert_eq('297f3265', bin2hex(ZkClient::commKey(123456, 40000)));
     assert_eq('617d327d', bin2hex(ZkClient::commKey(0, 1234)));
     assert_eq(865155310, ZkClient::encodeTime('2026-12-01 08:55:10'));

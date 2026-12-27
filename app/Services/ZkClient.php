@@ -44,6 +44,9 @@ final class ZkClient
 
     public const EF_ATTLOG = 1;         // live event: somebody punched
     public const FCT_USER = 5;
+    /** Every message over TCP starts with these four bytes, then its length. The terminal hangs up on anything else. */
+    private const TCP_START = "\x50\x50\x82\x7d";
+
     public const REFUSED = 1;   // exception code: the terminal answered "no" (the connection itself is fine)
     public const BUSY = 2;      // exception code: TCP connection accepted, then closed unanswered (another program is connected)
     public const USHRT_MAX = 65535;
@@ -340,7 +343,7 @@ final class ZkClient
         $data = substr($packet, 8);
         $this->log('  < event  ' . bin2hex(substr($packet, 0, 64)));
         $ack = pack('v4', self::ACK_OK, self::checksum(pack('v4', self::ACK_OK, 0, $this->session, self::USHRT_MAX - 1)), $this->session, 0);
-        @fwrite($this->sock, $this->transport === 'tcp' ? pack('vvV', 0x5050, 0x7282, strlen($ack)) . $ack : $ack);
+        @fwrite($this->sock, $this->transport === 'tcp' ? self::frame($ack) : $ack);
         $punch = self::eventPunch($data);
         if ($punch !== null && $this->onPunch) {
             ($this->onPunch)($punch, bin2hex($data));
@@ -935,7 +938,7 @@ final class ZkClient
         $this->asked = $this->reply;
         $packet = pack('v4', $cmd, $checksum, $this->session, $this->reply) . $data;
         if ($this->transport === 'tcp') {
-            $packet = pack('vvV', 0x5050, 0x7282, strlen($packet)) . $packet;
+            $packet = self::frame($packet);
         }
         $this->log(sprintf('  > cmd %d  %s', $cmd, bin2hex(substr($packet, 0, 64))));
         if (@fwrite($this->sock, $packet) !== strlen($packet)) {
@@ -984,11 +987,13 @@ final class ZkClient
     {
         $wait ??= $left;
         if ($this->transport === 'tcp') {
-            $top = unpack('vm1/vm2/Vlen', $this->readExact(8, $left, $wait));
-            if ($top['m1'] !== 0x5050 || $top['m2'] !== 0x7282 || $top['len'] < 8 || $top['len'] > 0x200000) {
+            $top = $this->readExact(8, $left, $wait);
+            $length = unpack('V', $top, 4)[1];
+            if (!str_starts_with($top, self::TCP_START) || $length < 8 || $length > 0x200000) {
+                $this->log('  < not a ZKTeco message: ' . bin2hex($top));
                 throw new \RuntimeException('not a ZKTeco terminal (bad reply)');
             }
-            return $this->readExact($top['len'], max($this->timeout, $left), $wait);
+            return $this->readExact($length, max($this->timeout, $left), $wait);
         }
         if (!$this->ready($left)) {
             $this->log('  < nothing within ' . round($wait, 1) . ' s');
@@ -1217,6 +1222,12 @@ final class ZkClient
     }
 
     // ------------------------------------------------------------------ helpers (public for tests / fake device)
+
+    /** A message as it goes over TCP. */
+    public static function frame(string $packet): string
+    {
+        return self::TCP_START . pack('V', strlen($packet)) . $packet;
+    }
 
     public static function checksum(string $buf): int
     {
