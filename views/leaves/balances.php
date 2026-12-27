@@ -1,4 +1,3 @@
-<?= render('leaves/_tabs', ['active' => 'balances']) ?>
 <form class="toolbar" method="get" action="<?= e(url('/leaves/balances')) ?>">
   <select name="year" data-autosubmit aria-label="<?= e(__('Leave balances')) ?>"><?php for ($y = (int) date('Y') + 1; $y >= (int) date('Y') - 4; $y--): ?><option value="<?= $y ?>"<?= selected($year, $y) ?>><?= e($y === (int) date('Y') ? __('Today') : __('End of :year', [':year' => $y])) ?></option><?php endfor; ?></select>
   <span class="hint"><?= e(__('Each employee\'s balance starts again on the date they were hired.')) ?></span>

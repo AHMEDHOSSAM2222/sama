@@ -11,6 +11,13 @@
     el.addEventListener('click', () => document.body.classList.toggle('sidebar-open'))
   );
 
+  // On phones the tabs of a section scroll sideways: start with the open one in view
+  const tab = $('.section-nav .active');
+  if (tab && tab.parentElement.scrollWidth > tab.parentElement.clientWidth) {
+    const bar = tab.parentElement.getBoundingClientRect(), box = tab.getBoundingClientRect();
+    tab.parentElement.scrollLeft += box.left + box.width / 2 - bar.left - bar.width / 2;
+  }
+
   // Light/dark button: switch at once and remember it on this browser (without JavaScript the link reloads the page)
   $$('[data-theme-set]').forEach((link) =>
     link.addEventListener('click', (e) => {

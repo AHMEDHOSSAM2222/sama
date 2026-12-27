@@ -1,4 +1,3 @@
-<?= render('requests/_tabs', ['active' => 'missions']) ?>
 <?= render('requests/_filters', ['base' => '/missions', 'filters' => $filters, 'dialog' => 'mission-dialog', 'newLabel' => __('New mission')]) ?>
 <div class="card">
   <?php if (!$rows): ?><div class="empty-state"><?= e(__('No missions.')) ?></div><?php else: ?>

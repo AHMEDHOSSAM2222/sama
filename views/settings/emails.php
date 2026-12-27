@@ -9,7 +9,6 @@ $hint = static function (string $type, array $t): string {
     return $t[3] ? __('every day, about the day before') : __('empty = as soon as it happens');
 };
 ?>
-<?= render('settings/_tabs', ['active' => 'emails']) ?>
 
 <?php if (!$enabled): ?>
   <div class="alert alert-warn"><?= e(__('Email is off or not set up yet: switch it on and fill in the mail server on the Email notifications tab. What you choose here applies once it works.')) ?></div>

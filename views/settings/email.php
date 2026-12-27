@@ -1,5 +1,4 @@
 <?php $chk = static fn (string $k) => checked(($s[$k] ?? '0') === '1'); ?>
-<?= render('settings/_tabs', ['active' => 'email']) ?>
 
 <?php if ($s['mail_enabled'] === '1' && !$enabled): ?>
   <div class="alert alert-warn"><?= e(__('Email is switched on but not set up yet: fill in the mail server and the sender address.')) ?></div>

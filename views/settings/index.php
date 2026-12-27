@@ -1,5 +1,4 @@
 <?php $chk = static fn (string $k) => checked(($s[$k] ?? '0') === '1'); ?>
-<?= render('settings/_tabs', ['active' => 'general']) ?>
 <p class="hint"><?= e(__('Overtime, hours, lateness, pay, permissions and missions are on')) ?> <a href="<?= e(url('/settings/rules')) ?>"><b><?= e(__('Attendance and pay rules')) ?></b></a>.</p>
 <form method="post" action="<?= e(url('/settings')) ?>">
   <?= csrf_field() ?>

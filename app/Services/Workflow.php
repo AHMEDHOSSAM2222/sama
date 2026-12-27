@@ -328,9 +328,16 @@ final class Workflow
     {
         $staff = Auth::can('requests', $user);
         $emp = (int) ($user['employee_id'] ?? 0);
-        $mine = self::pendingRequests(self::mineWhere($staff, $emp), [$emp, $emp]);
+        $mine = self::mine($user);
         $others = $staff ? self::pendingRequests("s.role <> 'hr' AND NOT (" . self::mineWhere(false, $emp) . ')', [$emp, $emp]) : [];
         return ['mine' => $mine, 'others' => $others];
+    }
+
+    /** The requests waiting for this person's decision, oldest first. */
+    public static function mine(array $user): array
+    {
+        $emp = (int) ($user['employee_id'] ?? 0);
+        return self::pendingRequests(self::mineWhere(Auth::can('requests', $user), $emp), [$emp, $emp]);
     }
 
     public static function inboxCount(array $user): int

@@ -23,6 +23,7 @@ final class AttendanceController
             $rows[] = ['employee' => $row['employee'], 'day' => $row['days'][$date]];
         }
         $counts = array_count_values(array_map(static fn ($r) => $r['day']['status'], $rows));
+        $groups = self::groups($rows); // whole teams, also when only one status is listed
         if ($status !== '') {
             $rows = array_values(array_filter($rows, static fn ($r) => $r['day']['status'] === $status));
         }
@@ -35,9 +36,10 @@ final class AttendanceController
                     $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), $r['day']['status'],
                 ], $rows));
         }
-        [$rows, $pager] = paginate($rows);
+        [$rows, $pager] = paginate(self::byTeam($rows));
         view('attendance/daily', [
-            'title' => __('Attendance'),
+            'title' => __('Attendance of :date', [':date' => day_name((int) gmdate('w', wall_ts($date . ' 00:00:00')), false) . ' ' . fmt_day($date)]),
+            'groups' => $groups,
             'liveDevices' => $date === today() && Auth::can('devices')
                 ? DB::all("SELECT id, name FROM devices WHERE mode = 'pull' AND approved = 1 ORDER BY name") : [],
             'date' => $date,
@@ -50,6 +52,50 @@ final class AttendanceController
             'branches' => branch_list(),
             'employees' => DB::all("SELECT id, code, first_name, last_name FROM employees WHERE status = 'active' ORDER BY first_name"),
         ]);
+    }
+
+    /** The team an employee is listed under on the day, or the department of someone without a team. */
+    public static function groupOf(array $emp): string
+    {
+        return $emp['team_id'] ? 't' . $emp['team_id'] : 'd' . $emp['department_id'];
+    }
+
+    /** Teams first (by client, then name), then the departments of core staff; the people inside keep their order. */
+    private static function byTeam(array $rows): array
+    {
+        $key = static fn (array $e): array => $e['team_id']
+            ? [0, $e['company'] === null, (string) $e['company'], (string) ($e['parent_team'] ?? $e['team']), $e['parent_team'] !== null, (string) $e['team'], (int) $e['team_id']]
+            : [1, $e['department'] === null, (string) $e['department'], '', false, '', (int) $e['department_id']];
+        usort($rows, static fn ($a, $b) => $key($a['employee']) <=> $key($b['employee']));
+        return $rows;
+    }
+
+    /**
+     * What the header line of each team says about its day.
+     * @return array<string, array{label:string, leader:?string, total:int, came:int, present:int, late:int, absent:int, leave:int, pending:int, off:int}>
+     */
+    private static function groups(array $rows): array
+    {
+        $leaders = team_leader_names();
+        $out = [];
+        foreach ($rows as $r) {
+            if ($r['day']['status'] === 'not_hired') {
+                continue;
+            }
+            $e = $r['employee'];
+            $g = &$out[self::groupOf($e)];
+            $g ??= [
+                'label' => $e['team_id'] ? implode(' ', array_filter([($e['parent_team'] ? $e['parent_team'] . ' / ' : '') . $e['team'], $e['company']])) : ($e['department'] ?? __('No department')),
+                'leader' => $e['team_id'] ? $leaders[(int) $e['team_id']] ?? null : null,
+                'total' => 0, 'came' => 0, 'present' => 0, 'late' => 0, 'absent' => 0, 'leave' => 0, 'pending' => 0, 'off' => 0,
+            ];
+            $bucket = DashboardController::bucket($r['day']['status']);
+            $g['total']++;
+            $g[$bucket]++;
+            $g['came'] += in_array($bucket, ['present', 'late'], true) ? 1 : 0;
+            unset($g);
+        }
+        return $out;
     }
 
     public function logs(): void
@@ -192,7 +238,7 @@ final class AttendanceController
             'total' => AttendanceEngine::totals($row),
             'punches' => $this->punchesByDay((int) $id, $from, $to),
             'adjust' => MonthAdjustment::page((int) $id, $month),
-            'backUrl' => url('/employees/' . (int) $id),
+            'backUrl' => Auth::can('employees') ? url('/employees/' . (int) $id) : null, // the CEO sees attendance without the employee files
             'monthUrl' => '/attendance/employee/' . (int) $id,
         ]);
     }

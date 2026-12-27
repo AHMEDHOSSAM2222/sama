@@ -48,6 +48,8 @@ final class MeController
             'month' => AttendanceEngine::totals($monthData[$id]),
             'balances' => LeaveService::balances($id, today()),
             'absent' => LeaveService::absences([$id], (int) date('Y'))[$id],
+            'usage' => RequestService::monthUsage($id, $month),
+            'pending' => $this->pending($id),
             'team' => $this->teamToday($id),
             'org' => $this->org($id),
         ]);
@@ -72,6 +74,29 @@ final class MeController
                       LEFT JOIN companies c ON c.id = t.company_id WHERE t.$column = ? ORDER BY c.name, pt.name, t.name", [$employeeId])
         );
         return $org + ['leads' => $teams('team_leader_id'), 'heads' => $teams('head_id'), 'route' => Workflow::route($employeeId)];
+    }
+
+    /** Their requests nobody has decided yet, and whose turn it is. */
+    private function pending(int $employeeId): array
+    {
+        $steps = DB::all(
+            "SELECT s.*, CONCAT(a.first_name, ' ', a.last_name) AS approver_name FROM approval_steps s
+               LEFT JOIN employees a ON a.id = s.approver_id WHERE s.employee_id = ? AND s.status = 'pending' ORDER BY s.id",
+            [$employeeId]
+        );
+        $out = [];
+        foreach ($steps as $s) {
+            $r = Workflow::details($s['request_type'], [(int) $s['request_id']])[(int) $s['request_id']] ?? null;
+            if ($r) {
+                $out[] = [
+                    'label' => match ($s['request_type']) { 'leave' => $r['type_name'], 'permission' => permission_kind($r['kind']), default => __('Mission') },
+                    'date' => $r['permission_date'] ?? $r['start_date'],
+                    'href' => ['leave' => '/me/leaves', 'permission' => '/me/permissions', 'mission' => '/me/missions'][$s['request_type']],
+                    'at' => Workflow::stepLabel($s),
+                ];
+            }
+        }
+        return $out;
     }
 
     /** Today's status counts for a team leader's team (null when they lead nobody). */

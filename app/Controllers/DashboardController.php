@@ -7,8 +7,9 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
+use App\Services\Workflow;
 
-/** Two things only: the employees of each branch (and who came in today) and who has stopped coming (انقطاع). */
+/** Home: who came in today (the company, each branch, each team), the requests waiting for this user, and who has stopped coming (انقطاع). */
 final class DashboardController
 {
     public function index(): void
@@ -38,17 +39,24 @@ final class DashboardController
         }
         $teams = [];
         $teamsOff = 0;
+        $leaders = team_leader_names();
         foreach (team_list() as $t) {
             $day = ScheduleController::dayOf($byTeam[(int) $t['id']] ?? [], $today);
             if ($day['working'] > 0) {
-                $teams[] = $t + ['day' => $day];
+                $teams[] = $t + ['day' => $day, 'leader' => $leaders[(int) $t['id']] ?? null];
             } elseif ($day['members'] > 0) {
                 $teamsOff++;
             }
         }
 
+        $waiting = Workflow::mine($user);
+        $shown = array_slice($waiting, 0, 4);
+
         view('dashboard/index', [
-            'title'     => __('Dashboard'),
+            'title'     => day_name((int) date('w'), false) . ' ' . fmt_day($today),
+            'waiting'   => $shown,
+            'waitingCount' => count($waiting),
+            'balances'  => ApprovalController::balances($shown),
             'teams'     => $teams,
             'teamsOff'  => $teamsOff,
             'branches'  => self::branches($data, $today),

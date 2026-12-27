@@ -1,4 +1,3 @@
-<?= render('attendance/_tabs', ['active' => 'monthly']) ?>
 <?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'mission' => 'M', 'weekend' => '', 'pending' => '', 'upcoming' => '', 'not_hired' => '']; ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance/monthly')) ?>">
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>

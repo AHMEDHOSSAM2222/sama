@@ -63,6 +63,7 @@ use App\Services\DeviceService;
 use App\Services\ZkClient;
 use App\Services\Username;
 use App\Services\Collection;
+use App\Services\Nav;
 use App\Services\Complaint;
 
 // ---------------------------------------------------------------- fresh database
@@ -4900,8 +4901,9 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     DB::run("UPDATE employees SET branch_id = ? WHERE code IN ('ST-4', 'ST-1')", [$branch]);
     [$code, $page] = http('GET', "$base/", '', 'text/plain', [$hr]);
     assert_eq(200, $code);
-    assert_true((bool) preg_match('/Streak Branch<\/b>\s*<small>0 of 2 came in/', $page), 'the branch with its head count (neither came in today)');
-    assert_true(str_contains($page, 'Total employees') && (bool) preg_match('#<a class="stat" href="/employees\?branch_id=' . $branch . '">\s*<div class="stat-label">.*?Streak Branch</div>\s*<div class="stat-value">2</div>#s', $page), 'a number tile per branch that opens its employees');
+    assert_true((bool) preg_match('#<a class="branch-ring" href="/employees\?branch_id=' . $branch . '">(?:(?!</a>).)*<b>Streak Branch</b>\s*<small>0 of 2 came in</small>#s', $page), 'the branch with its head count (neither came in today); it opens its employees');
+    $everyone = DashboardController::branches(AttendanceEngine::compute(today(), today()), today())['all']['total'];
+    assert_true((bool) preg_match('#<li class="total"><a href="/employees">.*?Total employees</span><b>' . number_format($everyone) . '</b>#s', $page), 'the total of employees');
     foreach (['Employees in each branch', 'id="streaks"', 'absent 3 working days in a row or more'] as $part) {
         assert_true(str_contains($page, $part), $part);
     }
@@ -4911,7 +4913,7 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     $card = static fn (string $page) => substr($page, (int) strpos($page, 'id="streaks"'));
     [, $page] = http('GET', "$base/?streaks=all", '', 'text/plain', [$hr]);
     $list = $card($page);
-    assert_true(str_contains($list, 'ST-4<') && str_contains($list, '<td>Streak Branch</td>') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
+    assert_true(str_contains($list, 'ST-4<') && str_contains($list, '<small>Streak Branch</small>') && str_contains($list, '4 working days') && str_contains($list, 'ST-GONE<') && !str_contains($list, 'ST-1<') && !str_contains($list, 'ST-LV<'), 'streak list');
 
     // Settings: send the form back as it is, with 5 days
     [, $form] = http('GET', "$base/settings/rules", '', 'text/plain', [$hr]);
@@ -4950,6 +4952,56 @@ test('web: the dashboard shows only the employees of each branch and who is on a
     Settings::flush();
     assert_eq('5', Settings::get('absence_streak_days'), 'below 2 is refused');
     Settings::set('absence_streak_days', '3');
+});
+
+test('web: home shows the requests waiting for the user and decides them; attendance is listed by team; My day shows what is still waiting', function () use ($base) {
+    $client = DB::insert('companies', ['name' => 'Ring Client']);
+    $lead = DB::insert('employees', ['code' => 'RG-L', 'first_name' => 'Ring', 'last_name' => 'Leader', 'hire_date' => '2024-01-01']);
+    $team = DB::insert('teams', ['name' => 'Ring Team', 'company_id' => $client, 'team_leader_id' => $lead]);
+    $mk = static fn (string $code) => DB::insert('employees', ['code' => $code, 'first_name' => 'Ring', 'last_name' => $code, 'hire_date' => '2024-01-01', 'company_id' => $client, 'team_id' => $team]);
+    [$a, $b] = [$mk('RG-A'), $mk('RG-B')];
+    foreach (['rg.lead' => ['hr', $lead, 'attendance'], 'rg.a' => ['employee', $a, null]] as $name => [$role, $id, $permissions]) { // the leader sees attendance, and decides only as team leader
+        DB::insert('users', ['username' => $name, 'password_hash' => password_hash('rgpass123', PASSWORD_DEFAULT), 'role' => $role, 'employee_id' => $id, 'permissions' => $permissions]);
+    }
+    $get = static fn (string $jar, string $path) => http('GET', "$base$path", '', 'text/plain', [$jar]);
+    $day = add_days(today(), 3);
+    $ask = static function (string $reason) use ($a, $day): int {
+        $id = DB::insert('missions', ['employee_id' => $a, 'destination' => $reason, 'start_date' => $day, 'end_date' => $day, 'purpose' => 'x', 'status' => 'pending']);
+        Workflow::start('mission', $id, $a);
+        return $id;
+    };
+    [$yes, $no] = [$ask('Ring place one'), $ask('Ring place two')];
+
+    // the employee: both requests, and who has them
+    $me = web_login($base, 'rg.a', 'rgpass123');
+    [$code, $page] = $get($me, '/me');
+    assert_true($code === 200 && str_contains($page, '<svg') && str_contains($page, 'No punch yet'), 'the ring of the day');
+    assert_eq(2, preg_match_all('#<li><a href="/me/missions">[^<]*</a><b class="text-warn">Waiting for#', $page), 'the requests still waiting');
+
+    // the leader decides from the home page
+    $jar = web_login($base, 'rg.lead', 'rgpass123');
+    [$code, $page] = $get($jar, '/');
+    assert_eq(200, $code);
+    assert_true(str_contains($page, 'id="waiting"'), 'waiting for this user');
+    $decide = static function (int $id, string $what) use ($page, $base, $jar): void {
+        assert_true(str_contains($page, "/approvals/mission/$id/$what\""), "$what is beside the request");
+        assert_eq(302, http('POST', "$base/approvals/mission/$id/$what", http_build_query(form_fields($page, "/approvals/mission/$id/approve")), 'application/x-www-form-urlencoded', [$jar])[0]);
+    };
+    $decide($yes, 'approve');
+    $decide($no, 'reject');
+    $step = static fn (int $id) => Workflow::steps('mission', [$id])[$id][0]['status'];
+    assert_eq(['approved', 'rejected'], [$step($yes), $step($no)]);
+    assert_true(!str_contains($get($jar, '/')[1], 'id="waiting"'), 'nothing left to decide');
+
+    // attendance by team: the header counts the whole team, also when only one status is listed
+    DB::insert('attendance_logs', ['employee_id' => $a, 'device_pin' => 'RG-A', 'punch_time' => '2025-10-06 08:55:00', 'source' => 'manual']);
+    [$code, $page] = $get($jar, "/attendance?date=2025-10-06&team_id=$team&company_id=$client");
+    assert_eq(200, $code);
+    $head = '#<tr class="team-row">.*?<b>Ring Team Ring Client</b><small>Team leader Ring Leader</small>\s*<small class="came">1 of 2 came in</small>#s';
+    assert_eq(1, preg_match_all('/class="team-row"/', $page), 'one header line per team');
+    assert_true((bool) preg_match($head, $page) && str_contains($page, 'RG-A<') && str_contains($page, 'RG-B<'), 'the team, its leader and who came in');
+    [, $page] = $get($jar, "/attendance?date=2025-10-06&team_id=$team&company_id=$client&status=absent");
+    assert_true((bool) preg_match($head, $page) && str_contains($page, 'RG-B</small>') && !str_contains($page, 'RG-A</small>'), 'only the absent, under the counts of the whole team');
 });
 
 test('web: a department gives its staff\'s logins their role and pages (Finance approves payroll, HR opens the HR pages)', function () use ($base) {
@@ -5924,6 +5976,57 @@ test('recalculation refuses a submitted or finalized payroll even after a stale 
         DB::update('payroll_runs', ['status' => $status], 'id = ?', [$id]);
         assert_throws(fn () => PayrollService::calculate($id, '2042-03'), DomainException::class);
         assert_throws(fn () => PayrollService::generate('2042-03', null), DomainException::class);
+    }
+});
+
+test('menu: a few sections, each with the pages the user may open; the open page is the longest address that matches', function () {
+    $emp = DB::insert('employees', ['code' => 'NAV-1', 'first_name' => 'Nav', 'last_name' => 'One', 'hire_date' => '2024-01-01']);
+    $lead = DB::insert('employees', ['code' => 'NAV-2', 'first_name' => 'Nav', 'last_name' => 'Lead', 'hire_date' => '2024-01-01']);
+    $clerk = DB::insert('employees', ['code' => 'NAV-3', 'first_name' => 'Nav', 'last_name' => 'Clerk', 'hire_date' => '2024-01-01']);
+    try {
+        $user = static fn (string $name, string $role, ?int $employee = null) => DB::one('SELECT * FROM users WHERE id = ?', [DB::insert('users', ['username' => $name, 'password_hash' => 'x', 'role' => $role, 'employee_id' => $employee])]);
+        $keys = static fn (array $u, string $path = '/') => array_column(Nav::sections($u, $path), 'key');
+        $open = static function (array $u, string $path): array {
+            $out = [];
+            foreach (Nav::sections($u, $path) as $s) {
+                foreach ($s['items'] as $i) {
+                    if ($i['active']) {
+                        $out[] = $s['key'] . ' ' . $i['href'];
+                    }
+                }
+                assert_eq($s['active'], in_array(true, array_column($s['items'], 'active'), true), "$path: a section is open when one of its pages is");
+            }
+            return $out;
+        };
+        $admin = $user('nav.admin', 'admin');
+        $hr = $user('nav.hr', 'hr', $clerk);
+        $worker = $user('nav.emp', 'employee', $emp);
+        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'complaints', 'company', 'settings'], $keys($admin), 'eight sections for the admin');
+        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'complaints', 'company', 'settings', 'me'], $keys($hr), 'HR has their own page too');
+        assert_eq(['day', 'month', 'asks', 'payslips', 'mail', 'complain'], $keys($worker, '/me'), 'an employee sees only their own pages');
+        $pages = static fn (array $u) => array_merge(...array_map(static fn ($s) => array_column($s['items'], 'href'), Nav::sections($u, '/')));
+        assert_true(in_array('/users', $pages($admin), true) && !in_array('/users', $pages($hr), true), 'only the admin has the users page');
+        assert_eq(count($pages($hr)), count(array_unique($pages($hr))), 'no page twice');
+
+        assert_eq(['home /'], $open($admin, '/'));
+        assert_eq(['employees /employees'], $open($admin, '/employees/12'), 'an employee belongs to All employees');
+        assert_eq(['employees /employees/core'], $open($admin, '/employees/core'));
+        assert_eq(['attendance /attendance/monthly'], $open($admin, '/attendance/monthly'));
+        assert_eq(['requests /leaves/balances'], $open($admin, '/leaves/balances'));
+        assert_eq(['settings /settings/emails'], $open($admin, '/settings/emails'), 'not /settings/email');
+        assert_eq(['payroll /payroll'], $open($admin, '/payroll/7'));
+        assert_eq(['asks /me/leaves'], $open($worker, '/me/leaves'));
+        assert_eq([], $open($admin, '/account'), 'the account page is not in the menu');
+
+        // someone who gets requests to approve, with a team
+        DB::update('employees', ['team_leader_id' => $lead], 'id = ?', [$emp]);
+        $leader = $user('nav.lead', 'employee', $lead);
+        assert_eq(['day', 'team', 'approvals', 'month', 'asks', 'payslips', 'mail', 'complain'], $keys($leader, '/team'), 'a team leader has My team and Approvals');
+        assert_eq(['team /team'], $open($leader, '/team/' . $emp));
+    } finally {
+        DB::run("DELETE FROM users WHERE username LIKE 'nav.%'");
+        DB::update('employees', ['team_leader_id' => null], 'id = ?', [$emp]);
+        DB::run('DELETE FROM employees WHERE id IN (?, ?, ?)', [$emp, $lead, $clerk]);
     }
 });
 

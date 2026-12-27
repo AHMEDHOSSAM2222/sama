@@ -154,11 +154,11 @@ function theme_script(): string
 }
 
 /** Two links, one shown at a time by the CSS: go dark (moon) or go light (sun). app.js switches without a reload. */
-function theme_toggle(string $class = 'icon-btn'): string
+function theme_toggle(string $class = 'icon-btn', bool $text = false): string
 {
     $link = static fn (string $mode, string $icon, string $label): string => '<a class="' . e($class) . ' theme-to-' . $mode
         . '" href="' . e(url('/theme/' . $mode)) . '" data-theme-set="' . $mode . '" title="' . e(__($label)) . '" aria-label="'
-        . e(__($label)) . '">' . icon($icon) . '</a>';
+        . e(__($label)) . '">' . icon($icon) . ($text ? ' ' . e(__($label)) : '') . '</a>';
     return $link('dark', 'moon', 'Dark mode') . $link('light', 'sun', 'Light mode');
 }
 
@@ -485,6 +485,12 @@ function excel_time(?string $value, bool $date = false): string
     return ($date ? $day : '') . $time;
 }
 
+/** A date as people say it: without the year when it is this year. */
+function fmt_day(?string $date): string
+{
+    return $date && substr($date, 0, 4) === date('Y') ? preg_replace('/,? \d{4}$/', '', fmt_date($date)) : fmt_date($date);
+}
+
 function fmt_date(?string $date): string
 {
     if (!$date) {
@@ -796,6 +802,15 @@ function status_badge(string $status): string
     return '<span class="badge badge-' . e($status) . '">' . e(__($label)) . '</span>';
 }
 
+/** The status of a day as a coloured dot and its name: quieter than a badge in a long table. */
+function day_state(array $day): string
+{
+    $colour = ['present' => 'present', 'late' => 'late', 'absent' => 'absent', 'leave' => 'leave', 'mission' => 'leave', 'pending' => 'pending'][$day['status']] ?? 'off';
+    $label = ['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'mission' => 'Mission', 'pending' => 'Not yet',
+        'weekend' => 'Weekend', 'holiday' => 'Holiday'][$day['status']] ?? '—';
+    return '<span class="state"><i style="background:var(--c-' . $colour . ')"></i>' . e(__($label)) . '</span>';
+}
+
 function source_label(string $source): string
 {
     return __([
@@ -894,6 +909,7 @@ function icon(string $name): string
         'check'       => '<path d="M5 12l5 5 9-10"/>',
         'x'           => '<path d="M6 6l12 12M18 6L6 18"/>',
         'leave'       => '<path d="M4 20c4-1 7-4 8-9 1 5 4 8 8 9"/><path d="M12 11V3"/><path d="M8 7l4-4 4 4"/>',
+        'search'      => '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
         'menu'        => '<path d="M4 6h16M4 12h16M4 18h16"/>',
         'sync'        => '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/>',
         'globe'       => '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -909,6 +925,27 @@ function icon(string $name): string
     ];
     return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
         . ($paths[$name] ?? '') . '</svg>';
+}
+
+/**
+ * The logo's ring as a chart: the parts of a day follow each other around it, with the headline number inside.
+ * @param list<array{0:int|float, 1:string, 2?:string}> $parts how many, the colour's CSS variable, and what they are (the tooltip)
+ */
+function ring(array $parts, string $inner, string $class = '', string $label = ''): string
+{
+    $total = array_sum(array_column($parts, 0));
+    $shown = array_values(array_filter($parts, static fn ($p) => $p[0] > 0));
+    $gap = count($shown) > 1 ? 1.1 : 0; // of 100, the way around
+    $at = 0.0;
+    $arcs = $shown ? '' : '<circle class="ring-track" cx="100" cy="100" r="88"/>';
+    foreach ($shown as $p) {
+        $len = $p[0] / $total * 100;
+        $arcs .= '<circle cx="100" cy="100" r="88" pathLength="100" stroke="var(' . e($p[1]) . ')" stroke-dasharray="' . round(max(0.5, $len - $gap), 3) . ' 100" stroke-dashoffset="' . round(-$at - $gap / 2, 3) . '"'
+            . (isset($p[2]) ? ' data-tip="' . e((string) $p[0]) . '" data-tip-label="' . e($p[2]) . '"' : '') . '/>';
+        $at += $len;
+    }
+    return '<div class="ring ' . e($class) . '"' . ($label !== '' ? ' role="img" aria-label="' . e($label) . '"' : '') . '><svg viewBox="0 0 200 200" aria-hidden="true">' . $arcs
+        . '<circle class="ring-hair" cx="100" cy="100" r="77"/></svg><div class="ring-inner">' . $inner . '</div></div>';
 }
 
 /** Strings used by the JavaScript files, translated for the current language. */
@@ -1088,6 +1125,15 @@ function team_list(?int $companyId = null): array
         . ($companyId ? ' WHERE t.company_id = ' . $companyId : '')
         . ' ORDER BY c.name IS NULL, c.name, COALESCE(p.name, t.name), t.parent_id IS NOT NULL, t.name' // a team, then the teams inside it
     );
+}
+
+/** @return array<int,string> team id => its leader's name (a team inside a team without its own: the outer team's) */
+function team_leader_names(): array
+{
+    return array_column(\App\Core\DB::all(
+        "SELECT t.id, CONCAT(e.first_name, ' ', e.last_name) AS name FROM teams t LEFT JOIN teams p ON p.id = t.parent_id
+           JOIN employees e ON e.id = COALESCE(t.team_leader_id, p.team_leader_id)"
+    ), 'name', 'id');
 }
 
 /** <option>s for a team select, grouped by company; each option carries its company (0 = our own staff). */

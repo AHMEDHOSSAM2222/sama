@@ -1,4 +1,3 @@
-<?= render('leaves/_tabs', ['active' => 'requests']) ?>
 <div class="toolbar">
   <div class="chips">
     <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $label): ?>

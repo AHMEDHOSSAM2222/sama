@@ -23,15 +23,6 @@ final class ApprovalController
             $ids = array_values(array_unique(array_map(static fn ($r) => (int) $r['request_id'], array_filter($all, static fn ($r) => $r['request_type'] === $type))));
             $steps[$type] = Workflow::steps($type, $ids);
         }
-        // leave balance of each requester, for the leave year of their (first listed) leave
-        $on = [];
-        foreach ($all as $r) {
-            if ($r['request_type'] === 'leave') {
-                $on[(int) $r['employee_id']] ??= (string) $r['request']['start_date'];
-            }
-        }
-        $hire = $on ? array_column(DB::all('SELECT id, hire_date FROM employees WHERE id IN (' . DB::in(array_keys($on)) . ')', array_keys($on)), 'hire_date', 'id') : [];
-        $balances = LeaveService::balancesFor($hire, $on);
         view('approvals/index', [
             'title' => __('Approvals'),
             'mine' => $inbox['mine'],
@@ -39,8 +30,21 @@ final class ApprovalController
             'fyi' => $fyi,
             'isCeo' => $ceo && $ceo === (int) ($user['employee_id'] ?? 0),
             'steps' => $steps,
-            'balances' => $balances,
+            'balances' => self::balances($all),
         ]);
+    }
+
+    /** Leave balances of the people asking for leave, for the leave year of their (first listed) leave. */
+    public static function balances(array $items): array
+    {
+        $on = [];
+        foreach ($items as $r) {
+            if ($r['request_type'] === 'leave') {
+                $on[(int) $r['employee_id']] ??= (string) $r['request']['start_date'];
+            }
+        }
+        $hire = $on ? array_column(DB::all('SELECT id, hire_date FROM employees WHERE id IN (' . DB::in(array_keys($on)) . ')', array_keys($on)), 'hire_date', 'id') : [];
+        return LeaveService::balancesFor($hire, $on);
     }
 
     public function approve(string $type, string $id): void

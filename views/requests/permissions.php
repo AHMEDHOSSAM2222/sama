@@ -1,4 +1,3 @@
-<?= render('requests/_tabs', ['active' => 'permissions']) ?>
 <?= render('requests/_filters', ['base' => '/permissions', 'filters' => $filters, 'dialog' => 'perm-dialog', 'newLabel' => __('New permission')]) ?>
 <div class="card">
   <?php if (!$rows): ?><div class="empty-state"><?= e(__('No permissions.')) ?></div><?php else: ?>

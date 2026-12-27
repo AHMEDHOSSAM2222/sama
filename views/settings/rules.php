@@ -16,7 +16,6 @@ $modes = [
     'off'   => ['No overtime', 'Nothing is added to the pay.'],
 ];
 ?>
-<?= render('settings/_tabs', ['active' => 'rules']) ?>
 <p class="hint"><?= e(__('HR and the admin change these. Attendance reports use the rules as they are now; a payroll that was sent to Finance or approved keeps its numbers.')) ?>
   <?php if ($drafts): ?><b><?= e(__('The draft payroll of :months is worked out again when you save.', [':months' => implode(', ', $drafts)])) ?></b><?php endif; ?></p>
 

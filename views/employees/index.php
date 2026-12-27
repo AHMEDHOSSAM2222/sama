@@ -26,12 +26,6 @@ $header = static function (array $e) use ($group, $counts): string {
         . ($people ? ' <small class="muted">— ' . e(implode(' · ', $people)) . '</small>' : '');
 };
 ?>
-<nav class="tabs">
-  <a href="<?= e(url('/employees')) ?>" class="<?= $group === null ? 'active' : '' ?>"><?= e(__('All employees')) ?></a>
-  <a href="<?= e(url('/employees/core')) ?>" class="<?= $group === 'core' ? 'active' : '' ?>"><?= e(__('Core staff')) ?></a>
-  <a href="<?= e(url('/employees/collectors')) ?>" class="<?= $group === 'collectors' ? 'active' : '' ?>"><?= e(__('Collectors')) ?></a>
-</nav>
-
 <form class="toolbar" method="get" action="<?= e(url($path)) ?>">
   <input type="search" name="q" value="<?= e($filters['q']) ?>" placeholder="<?= e(__('Search name, code, phone…')) ?>">
   <?php if ($group === 'core'): ?>

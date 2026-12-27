@@ -4,30 +4,12 @@ use App\Core\Lang;
 use App\Core\Settings;
 
 $u = Auth::user();
-$staff = Auth::isStaff(); // opens at least one office page
-$can = static fn (string ...$p): bool => Auth::can($p);
 $current = '/' . trim(substr(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), strlen(App\Core\App::basePath())), '/');
-$nav = static function (string $href, string $label, string $icon, bool $exact = false, int $badge = 0) use ($current): string {
-    $active = $exact ? $current === $href : ($current === $href || str_starts_with($current, rtrim($href, '/') . '/'));
-    return '<a href="' . e(url($href)) . '" class="nav-link' . ($active ? ' active' : '') . '">' . icon($icon) . '<span>' . e(__($label)) . '</span>'
-        . ($badge > 0 ? '<span class="nav-badge">' . $badge . '</span>' : '') . '</a>';
-};
-$approvalCount = $u ? \App\Services\Workflow::inboxCount($u) : 0;
-$payrollWaiting = $u && Auth::can('payroll_approve')
-    ? (int) \App\Core\DB::val("SELECT COUNT(*) FROM payroll_runs WHERE status = 'submitted'") : 0; // waiting for Finance
-$teamSize = $u && $u['employee_id'] ? \App\Services\Team::size((int) $u['employee_id']) : 0;
-$isHead = $u && $u['employee_id'] && \App\Services\Team::isHead((int) $u['employee_id']);
-$isApprover = $u && $u['employee_id'] && (
-    (string) $u['employee_id'] === (string) Settings::get('admin_manager_id')
-    || (string) $u['employee_id'] === (string) Settings::get('ceo_id')
-    ||\App\Core\DB::val('SELECT 1 FROM employees WHERE team_leader_id = ? LIMIT 1', [$u['employee_id']])
-    || \App\Core\DB::val('SELECT 1 FROM departments WHERE manager_id = ? OR team_leader_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
-    || \App\Core\DB::val('SELECT 1 FROM teams WHERE team_leader_id = ? OR head_id = ? LIMIT 1', [$u['employee_id'], $u['employee_id']])
-);
-$showApprovals = $can('requests') || ($u && $u['employee_id'] && ($isApprover || $approvalCount));
-$handlesComplaints = \App\Services\Complaint::handles($u);
-$isCeo = \App\Services\Complaint::isCeo($u);
-$complaintsNew = $handlesComplaints || $isCeo ? \App\Services\Complaint::unreadForHr() : 0;
+$sections = $u ? \App\Services\Nav::sections($u, $current) : [];
+$open = array_values(array_filter($sections, static fn ($s) => $s['active']))[0] ?? null; // its pages are the tabs above the page
+$onPhone = array_slice($sections, 0, 4); // the bottom bar; "More" opens the rest
+$hidden = array_sum(array_column(array_slice($sections, 4), 'badge'));
+$badge = static fn (int $n): string => $n > 0 ? '<em class="nav-badge">' . $n . '</em>' : '';
 $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 1) . mb_substr($u['last_name'] ?? '', 0, 1)) : '';
 ?>
 <!doctype html>
@@ -45,77 +27,29 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
 <body>
 <div class="app">
   <aside class="sidebar" id="sidebar">
-    <a class="brand" href="<?= e(url('/')) ?>"><?= logo_img('brand-logo', 'dark') ?></a>
-    <nav class="nav">
-      <?php /* Each office page shows only for users who were given it (Users page); the admin sees everything. */ ?>
-      <?php if ($can(...Auth::SEE_ATTENDANCE)): ?><?= $nav('/', 'Dashboard', 'dashboard', true) ?><?php endif; ?>
-      <?php if ($can('employees')): $onGroup = in_array($current, ['/employees/core', '/employees/collectors'], true); ?>
-        <?= $nav('/employees', 'Employees', 'users', $onGroup) ?>
-        <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/core', 'Core staff', 'building')) ?>
-        <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/employees/collectors', 'Collectors', 'user')) ?>
-      <?php endif; ?>
-      <?php if ($can(...Auth::SEE_ATTENDANCE)): ?><?= $nav('/attendance', 'Attendance', 'clock') ?><?php endif; ?>
-      <?php if ($can('attendance', 'attendance_view', 'organization')): ?><?= $nav('/schedules', 'Team hours', 'calendar') ?><?php endif; ?>
-      <?php if ($staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
-      <?php if ($can(...Auth::SEE_PAYROLL)): ?><?= $nav('/payroll', 'Payroll', 'money', false, $payrollWaiting) ?><?php endif; ?>
-      <?php if ($can('messages')): ?><?= $nav('/messages', 'Messages to employees', 'mail') ?><?php endif; ?>
-      <?php if ($can('devices')): ?><?= $nav('/devices', 'Fingerprint terminals', 'device') ?><?php endif; ?>
-      <?php if ($can('import')): ?><?= $nav('/import', 'Import from Excel', 'download') ?><?php endif; ?>
-      <?php if ($can(...Auth::SEE_REQUESTS) || $handlesComplaints): ?>
-        <div class="nav-section"><?= e(__('Requests')) ?></div>
-        <?php if ($can(...Auth::SEE_REQUESTS)): ?>
-          <?= $nav('/leaves', 'Leaves', 'leave') ?>
-          <?= $nav('/permissions', 'Permissions', 'clock') ?>
-          <?= $nav('/missions', 'Missions', 'globe') ?>
+    <a class="brand" href="<?= e(url('/')) ?>"><img src="<?= asset('img/mark-light.png') ?>" alt="<?= e(Settings::get('company_name')) ?>" width="190" height="180"></a>
+    <nav class="nav" aria-label="<?= e(__('Menu')) ?>">
+      <?php foreach ($sections as $s): $many = count($s['items']) > 1; ?>
+      <div class="nav-group<?= $s['active'] ? ' active' : '' ?>">
+        <a class="nav-link" href="<?= e(url($s['href'])) ?>"<?= $s['active'] ? ' aria-current="true"' : '' ?>><?= icon($s['icon']) ?><span><?= e(__($s['label'])) ?></span><?= $badge($s['badge']) ?></a>
+        <?php if ($many): ?>
+        <div class="nav-pages">
+          <?php foreach ($s['items'] as $i): ?><a href="<?= e(url($i['href'])) ?>"<?= $i['active'] ? ' class="active"' : '' ?>><?= e(__($i['label'])) ?><?= $badge($i['badge']) ?></a><?php endforeach; ?>
+        </div>
         <?php endif; ?>
-        <?php if ($handlesComplaints): ?><?= $nav('/complaints', 'Complaints and requests', 'chat', false, $complaintsNew) ?><?php endif; ?>
-      <?php endif; ?>
-      <?php if ($can('organization', 'settings') || Auth::isAdmin()): ?>
-        <div class="nav-section"><?= e(__('Organization')) ?></div>
-        <?php if ($can('organization')): ?>
-          <?= $nav('/companies', 'Clients', 'bank') ?>
-          <?= $nav('/teams', 'Teams', 'users') ?>
-          <?= $nav('/branches', 'Branches', 'pin') ?>
-          <?= $nav('/departments', 'Departments', 'building') ?>
-          <?= $nav('/shifts', 'Shifts', 'clock') ?>
-          <?= $nav('/holidays', 'Public holidays', 'calendar') ?>
-          <?= $nav('/leave-types', 'Leave types', 'leave') ?>
-        <?php endif; ?>
-        <?php if (Auth::isAdmin()): ?><?= $nav('/users', 'Users and permissions', 'user') ?><?php endif; ?>
-        <?php if ($can('settings')): ?>
-          <?= $nav('/settings', 'Settings', 'settings', $current === '/settings/rules') ?>
-          <?= str_replace('class="nav-link', 'class="nav-link nav-sub', $nav('/settings/rules', 'Attendance and pay rules', 'money')) ?>
-        <?php endif; ?>
-      <?php endif; ?>
-      <?php if ($u && $u['employee_id']): ?>
-        <?php if ($staff): ?><div class="nav-section"><?= e(__('Me')) ?></div><?php endif; ?>
-        <?= $nav('/me', 'My day', 'fingerprint', true) ?>
-        <?php if ($teamSize || $isHead): ?><?= $nav('/team', $isHead ? 'My teams' : 'My team', 'users') ?><?php endif; ?>
-        <?php if (!$staff && $showApprovals): ?><?= $nav('/approvals', 'Approvals', 'check', false, $approvalCount) ?><?php endif; ?>
-        <?php if ($isCeo && !$handlesComplaints): ?><?= $nav('/complaints', 'Complaints and requests', 'chat', false, $complaintsNew) ?><?php endif; ?>
-        <?= $nav('/me/attendance', 'My attendance', 'calendar') ?>
-        <?= $nav('/me/leaves', 'My leaves', 'leave') ?>
-        <?= $nav('/me/permissions', 'My permissions', 'clock') ?>
-        <?= $nav('/me/missions', 'My missions', 'globe') ?>
-        <?= $nav('/me/payslips', 'My payslips', 'money') ?>
-        <?= $nav('/me/messages', 'My messages', 'mail', false, \App\Services\HrMessage::unread((int) $u['employee_id'])) ?>
-        <?php if (!$handlesComplaints && !$isCeo): // HR, the admin and the CEO receive complaints, they don't send them ?><?= $nav('/me/complaints', 'My complaints and requests', 'chat', false, \App\Services\Complaint::unreadForEmployee((int) $u['employee_id'])) ?><?php endif; ?>
-        <?php if (\App\Controllers\FingerprintController::enabled()): ?><?= $nav('/me/fingerprint', 'My fingerprint', 'fingerprint') ?><?php endif; ?>
-      <?php endif; ?>
+      </div>
+      <?php endforeach; ?>
     </nav>
   </aside>
   <div class="sidebar-backdrop" data-toggle-sidebar></div>
 
   <div class="main">
     <header class="topbar">
-      <button type="button" class="icon-btn menu-toggle" data-toggle-sidebar aria-label="Menu"><?= icon('menu') ?></button>
+      <a class="topbar-mark" href="<?= e(url('/')) ?>" tabindex="-1" aria-hidden="true"><img src="<?= asset('img/mark-light.png') ?>" alt="" width="190" height="180"></a>
       <h1 class="page-title"><?= e($title ?? '') ?></h1>
       <div class="topbar-actions">
-        <?= theme_toggle() ?>
-        <?php if (Lang::current() === 'ar'): ?>
-          <a class="lang-switch" href="<?= e(url('/lang/en')) ?>"><?= icon('globe') ?> English</a>
-        <?php else: ?>
-          <a class="lang-switch" href="<?= e(url('/lang/ar')) ?>" lang="ar"><?= icon('globe') ?> العربية</a>
+        <?php if ($u && Auth::can('employees')): ?>
+        <form class="top-search" action="<?= e(url('/employees')) ?>" role="search"><?= icon('search') ?><input type="search" name="q" placeholder="<?= e(__('Employee name or code')) ?>" aria-label="<?= e(__('Employee name or code')) ?>"></form>
         <?php endif; ?>
         <?php if ($u): $unread = \App\Services\Notifier::unreadCount((int) $u['id']); $latestNotifications = \App\Services\Notifier::latest((int) $u['id'], 8); ?>
         <details class="notif-menu" data-notifications="<?= e(url('/notifications/poll')) ?>" data-last="<?= (int) ($latestNotifications[0]['id'] ?? 0) ?>">
@@ -134,10 +68,16 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
           </div>
         </details>
         <details class="user-menu">
-          <summary><span class="avatar"><?= e($initials) ?></span><span class="user-name"><?= e($u['username']) ?></span></summary>
+          <summary aria-label="<?= e(__('My account')) ?>" title="<?= e($u['username']) ?>"><span class="avatar"><?= e($initials) ?></span></summary>
           <div class="menu">
             <div class="menu-head"><?= e(full_name($u) ?: $u['username']) ?><small><?= e(role_label($u['role'])) ?></small></div>
             <a href="<?= e(url('/account')) ?>"><?= icon('user') ?> <?= e(__('My account')) ?></a>
+            <?= theme_toggle('', true) ?>
+            <?php if (Lang::current() === 'ar'): ?>
+              <a href="<?= e(url('/lang/en')) ?>" lang="en"><?= icon('globe') ?> English</a>
+            <?php else: ?>
+              <a href="<?= e(url('/lang/ar')) ?>" lang="ar"><?= icon('globe') ?> العربية</a>
+            <?php endif; ?>
             <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?>
               <button type="submit"><?= icon('logout') ?> <?= e(__('Sign out')) ?></button>
             </form>
@@ -151,9 +91,18 @@ $initials = $u ? mb_strtoupper(mb_substr($u['first_name'] ?: $u['username'], 0, 
       <?php foreach (take_flashes() as $f): ?>
         <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
       <?php endforeach; ?>
+      <?php if ($open && count($open['items']) > 1): ?>
+      <nav class="section-nav" aria-label="<?= e(__($open['label'])) ?>">
+        <?php foreach ($open['items'] as $i): ?><a href="<?= e(url($i['href'])) ?>"<?= $i['active'] ? ' class="active" aria-current="page"' : '' ?>><?= e(__($i['label'])) ?><?= $badge($i['badge']) ?></a><?php endforeach; ?>
+      </nav>
+      <?php endif; ?>
       <?= $content ?>
     </main>
   </div>
+  <nav class="tabbar" aria-label="<?= e(__('Menu')) ?>">
+    <?php foreach ($onPhone as $s): ?><a href="<?= e(url($s['href'])) ?>"<?= $s['active'] ? ' class="active"' : '' ?>><?= icon($s['icon']) ?><span><?= e(__($s['label'])) ?></span><?= $badge($s['badge']) ?></a><?php endforeach; ?>
+    <button type="button" data-toggle-sidebar aria-controls="sidebar"<?= $open && !in_array($open, $onPhone, true) ? ' class="active"' : '' ?>><?= icon('menu') ?><span><?= e(__('More')) ?></span><?= $badge($hidden) ?></button>
+  </nav>
 </div>
 <?= js_i18n_tag() ?>
 <script src="<?= asset('js/app.js') ?>" defer></script>

@@ -4,30 +4,58 @@ if ($browserPunch) {
     push_script('js/fingerprint.js');
 }
 $next = count($punches) % 2 === 0 ? 'in' : 'out';
+$needed = max(1, intdiv(wall_ts($day['shift_end']) - wall_ts($day['shift_start']), 60));
+$done = $day['open'] && $day['in'] ? max(0, intdiv(wall_ts(now()) - wall_ts($day['in']), 60)) : $day['worked']; // still at work: since they came in
+$rest = $day['offday'] || in_array($day['status'], ['leave', 'mission'], true);
 $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'active';
 ?>
-<div class="grid grid-sidebar">
-  <div class="stack">
-    <div class="card punch-card">
+<div class="my-day">
+  <section class="day-hero">
+    <?= ring([[min($done, $needed), '--primary'], [max(0, $needed - $done), '--ring-track']], $day['in'] || !$rest
+        ? '<b>' . e(fmt_used($done)) . '</b><span>' . e(__('of :n hours', [':n' => fmt_used($needed)])) . '</span><small>' . e($day['in'] ? __('In at :t', [':t' => fmt_time($day['in'])]) : __('No punch yet')) . '</small>'
+        : '<span>' . e(['leave' => __('On leave'), 'mission' => __('Mission'), 'holiday' => __('Holiday')][$day['status']] ?? __('Day off')) . '</span>') ?>
+    <?php if ($browserPunch): ?>
       <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(time12(date('H:i:s'), true)) ?></div>
       <div class="clock-date" id="clock-date"><?= e(fmt_date(today())) ?></div>
-      <?php if ($browserPunch): ?>
       <button type="button" class="fp-button<?= $next === 'out' ? ' out' : '' ?>" data-fp-punch <?= $canPunch ? '' : 'disabled' ?> aria-label="<?= e(__('Punch with fingerprint')) ?>"><?= icon('fingerprint') ?></button>
       <div class="punch-label"><?= e($next === 'in' ? __('Touch to check in') : __('Touch to check out')) ?></div>
       <div class="punch-result" data-fp-result></div>
       <?php if (!$selfPunch): ?>
-        <p class="muted"><?= e(__('Punching from personal devices is disabled. Please use a fingerprint terminal.')) ?></p>
+        <p><?= e(__('Punching from personal devices is disabled. Please use a fingerprint terminal.')) ?></p>
       <?php elseif (!$ipAllowed): ?>
-        <p class="muted"><?= e(__('You can only punch from the office network.')) ?></p>
+        <p><?= e(__('You can only punch from the office network.')) ?></p>
       <?php elseif (!$passkeys): ?>
         <p><a class="btn btn-primary" href="<?= e(url('/me/fingerprint')) ?>"><?= icon('plus') ?> <?= e(__('Register your fingerprint first')) ?></a></p>
       <?php endif; ?>
       <div class="alert alert-warn hidden" data-fp-unsupported style="margin:12px 0 0"><?= e(__('Fingerprint needs HTTPS (or localhost).')) ?></div>
-      <?php else: ?>
-      <p class="muted" style="margin:16px 0 0" data-terminal-only><?= icon('device') ?> <?= e(__('Punch in and out at the fingerprint terminal. Your punches show here.')) ?></p>
+    <?php else: ?>
+      <p data-terminal-only><?= e(__('Punch in and out at the fingerprint terminal. Your punches show here.')) ?></p>
+    <?php endif; ?>
+  </section>
+  <section class="my-day-side">
+    <nav class="quick" aria-label="<?= e(__('New request')) ?>">
+      <a href="<?= e(url('/me/leaves')) ?>"><?= icon('leave') ?><?= e(__('Leave')) ?></a>
+      <a href="<?= e(url('/me/permissions')) ?>"><?= icon('clock') ?><?= e(__('Permission')) ?></a>
+      <a href="<?= e(url('/me/missions')) ?>"><?= icon('globe') ?><?= e(__('Mission')) ?></a>
+    </nav>
+    <ul class="lines">
+      <?php foreach ($pending as $p): ?>
+      <li><a href="<?= e(url($p['href'])) ?>"><?= e($p['label'] . __(', ') . fmt_day($p['date'])) ?></a><b class="text-warn"><?= e(__('Waiting for')) ?> <?= e($p['at']) ?></b></li>
+      <?php endforeach; ?>
+      <?php foreach ($balances as $b): if ($b['remaining'] === null || (float) $b['entitled'] <= 0) continue; ?>
+      <li><span><?= e(__('Balance of :type', [':type' => $b['type']['name']])) ?></span><b><?= e(days_label($b['remaining'])) ?></b></li>
+      <?php endforeach; ?>
+      <?php if ($usage['max_minutes'] > 0): ?>
+      <li><span><?= e(__('Permissions left this month')) ?></span><b><?= e(__(':n hours', [':n' => fmt_used(max(0, $usage['max_minutes'] - $usage['minutes']))])) ?></b></li>
       <?php endif; ?>
-    </div>
+      <li><span><?= e(__('Late this month')) ?></span><b><?= $month['late_days'] ? e(days_label($month['late_days'])) : e(__('None')) ?></b></li>
+      <li><span><?= e(__('Absent this month')) ?></span><b<?= $month['absent'] > 0 ? ' class="text-danger"' : '' ?>><?= $month['absent'] > 0 ? e(days_label($month['absent'])) : e(__('None')) ?></b></li>
+    </ul>
+  </section>
+</div>
 
+<div class="grid grid-2">
+  <div class="stack">
     <div class="card">
       <div class="card-header"><h2><?= e(__('Today')) ?></h2><?= status_badge($day['status']) ?></div>
       <div class="card-body">

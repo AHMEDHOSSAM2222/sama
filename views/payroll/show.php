@@ -63,7 +63,7 @@ $base = '/payroll/' . $run['id'];
   <div class="alert alert-warn"><?= e(__('This month is not over yet — absences are only counted up to today.')) ?></div>
 <?php endif; ?>
 
-<div class="stats">
+<div class="stats stats-money">
   <div class="stat"><div class="stat-label"><?= e(__('Employees')) ?></div><div class="stat-value"><?= (int) $count ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Base + allowances')) ?></div><div class="stat-value" style="font-size:20px"><?= e(money($totals['earned_base'] + $totals['allowances'], false)) ?></div></div>
   <div class="stat"><div class="stat-label"><?= e(__('Overtime & bonus')) ?></div><div class="stat-value" style="font-size:20px;color:var(--ok)">+<?= e(money($totals['overtime_pay'] + $totals['bonus'], false)) ?></div></div>

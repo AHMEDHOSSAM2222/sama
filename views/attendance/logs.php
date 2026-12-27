@@ -1,4 +1,3 @@
-<?= render('attendance/_tabs', ['active' => 'logs']) ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance/logs')) ?>">
   <input type="date" name="from" value="<?= e($filters['from']) ?>">
   <input type="date" name="to" value="<?= e($filters['to']) ?>">
