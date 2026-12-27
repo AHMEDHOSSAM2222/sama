@@ -17,8 +17,8 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
   <div class="alert alert-warn"><?= e(__(':pins numbers on the terminals are not linked to an employee (:punches punches). Their punches are kept, but count for nobody until you link them.', [':pins' => (int) $unlinked['pins'], ':punches' => (int) $unlinked['punches']])) ?>
     <a href="<?= e(url('/devices/link', ['show' => 'unlinked'])) ?>"><b><?= e(__('Link them')) ?></b></a></div>
 <?php endif; ?>
-<?php foreach ($devices as $d): if ($d['mode'] === 'pull' && $d['last_error'] && ($wrong = App\Services\DevicePull::strangeAddress($d))): ?>
-  <div class="alert alert-error"><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a>: <?= e($wrong) ?></div>
+<?php foreach ($devices as $d): if ($d['mode'] === 'pull' && $d['last_error'] && $d['last_contact_at'] === null): // never connected: what really happened ?>
+  <div class="alert alert-error"><a href="<?= e(url('/devices/' . $d['id'])) ?>"><b><?= e($d['name']) ?></b></a>: <?= e(App\Services\DevicePull::explain($d['last_error'], $d)) ?></div>
 <?php endif; endforeach; ?>
 <?php if ($late): ?>
   <div class="alert alert-warn"><?= e(__('Nothing received from :names in the last 20 minutes. Open its page to see why.', [':names' => implode(', ', array_column($late, 'name'))])) ?></div>

@@ -2284,7 +2284,7 @@ test('pull terminal: only today: read back from the end of a full memory to the 
     }
 });
 
-test('IP terminals: a page on Windows starts the background task; an address on the internet is pointed out', function () {
+test('IP terminals: a page on Windows starts the background task; an address on the internet is pointed out; the list says why a terminal never connected', function () use ($base) {
     $id = DB::insert('devices', ['serial_number' => 'IP-130-30-30-14', 'name' => 'alex', 'mode' => 'pull', 'ip_address' => '130.30.30.14', 'port' => 4370, 'transport' => 'auto', 'approved' => 1]);
     try {
         $command = '';
@@ -2295,10 +2295,25 @@ test('IP terminals: a page on Windows starts the background task; an address on 
         assert_true(preg_match('~^start "" /B "[^"]+\\\\php\.exe" "[^"]+\\\\scripts\\\\pull-devices\.php" --loop=10 --respawn > NUL 2>&1$~', $command) === 1, $command);
         assert_true(!DevicePull::mayStart(), 'not again within a minute, and only on Windows');
         $d = DB::one('SELECT * FROM devices WHERE id = ?', [$id]);
-        assert_true(str_contains(DevicePull::explain('UDP: no answer (timeout) / TCP: cannot reach the address', $d), '130.30.30.14 is an address on the internet'));
+        assert_true(str_contains(DevicePull::explain('UDP: no answer (timeout) / TCP: cannot reach the address', $d), '130.30.30.14 is normally an address on the internet'));
         assert_eq([null, null], [DevicePull::strangeAddress(['ip_address' => '10.30.30.14'] + $d), DevicePull::strangeAddress(['last_contact_at' => now()] + $d)]);
+
+        // the list shows what happened, and does not blame the address when something answered there
+        DB::insert('users', ['username' => 'net.admin', 'password_hash' => password_hash('netadmin1', PASSWORD_DEFAULT), 'role' => 'admin']);
+        $jar = web_login($base, 'net.admin', 'netadmin1');
+        $list = static function (string $error) use ($id, $base, $jar): string {
+            DB::update('devices', ['last_error' => $error, 'last_pull_at' => now()], 'id = ?', [$id]);
+            return html_entity_decode(http('GET', "$base/devices", '', 'text/plain', [$jar])[1], ENT_QUOTES);
+        };
+        $page = $list('TCP: cannot reach the address (timed out) / UDP: no answer (timeout)');
+        assert_true(str_contains($page, 'normally an address on the internet') && str_contains($page, 'If "ping 130.30.30.14" on this computer gets a reply') && str_contains($page, 'blocks port 4370 (TCP and UDP)'), 'no answer');
+        $page = $list('TCP: the terminal accepted the connection but closed it without answering / UDP: no answer (timeout)');
+        assert_true(str_contains($page, 'accepted the connection but did not answer') && !str_contains($page, 'address on the internet'), 'another program is connected');
+        $page = $list('TCP: port closed (connection refused) / UDP: no answer (timeout)');
+        assert_true(str_contains($page, 'port 4370 is closed') && !str_contains($page, 'address on the internet'), 'port closed');
     } finally {
         DB::run('DELETE FROM devices WHERE id = ?', [$id]);
+        DB::run("DELETE FROM users WHERE username = 'net.admin'");
         Settings::set('terminal_worker_try', '0');
     }
 });

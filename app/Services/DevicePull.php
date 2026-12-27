@@ -698,17 +698,17 @@ final class DevicePull
         }
         if (preg_match('/cannot reach|no answer|timeout|timed out|port closed/', $error)) {
             $wrong = self::strangeAddress($device);
-            return ($wrong !== null ? $wrong . ' ' : '') . __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). Technical detail: :e', $where) . $only;
+            return ($wrong !== null ? $wrong . ' ' : '') . __('The terminal did not answer at :ip port :port. Check that it is switched on and connected, the IP address (Menu → Comm. → Ethernet) and that this server can reach that network (same office network, VPN or port forwarding). If "ping :ip" on this computer gets a reply, the address and the network are right: check the port on the terminal (Menu → Comm. → PC Connection) and that nothing between the branches blocks port :port (TCP and UDP). Technical detail: :e', $where) . $only;
         }
         return __('Cannot connect to the terminal: :e', [':e' => $error]);
     }
 
-    /** An address on the internet instead of the company's network is nearly always a typing mistake (130.… for 10.…). */
+    /** An address on the internet instead of the company's network is often a typing mistake, but some offices do number their network like that. */
     public static function strangeAddress(array $device): ?string
     {
         $ip = (string) $device['ip_address'];
         return $device['last_contact_at'] === null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
-            ? __(':ip is an address on the internet. Addresses inside a company start with 10, 172.16 to 172.31 or 192.168: compare it with the one on the terminal (Menu → Comm. → Ethernet).', [':ip' => $ip])
+            ? __(':ip is normally an address on the internet, not inside a company. If the terminal shows exactly this address (Menu → Comm. → Ethernet) and the computers of that branch have one like it, it is right; otherwise correct it.', [':ip' => $ip])
             : null;
     }
 
