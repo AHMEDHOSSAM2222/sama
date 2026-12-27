@@ -11,7 +11,9 @@ declare(strict_types=1);
  * which is re-read before every command, so you can edit it while the fake terminal runs.
  * Add a punch:  php scripts/fake-zk-device.php --state=fake-zk.json --punch=1001[,1002] [--time="Y-m-d H:i:s"]
  *
- * State keys: serial, name, firmware, timezone, comm_key (0 = none), att_size (8, 16 or 40), user_size (28 or 72),
+ * State keys: serial, name, firmware, timezone, comm_key (0 = none), says_unauthorised (true = answers "unauthorised"
+ * to the connection and to key 0 although it has no key, then works, like some newer firmware),
+ * att_size (8, 16 or 40), user_size (28 or 72),
  * legacy (true = no buffered reads, like very old firmware), tcp (false = UDP only),
  * busy (true = behaves like a terminal another program is connected to: TCP accepted then closed, UDP ignored),
  * mute (list of command numbers left unanswered, e.g. [1504] = stalls while sending a table),
@@ -182,12 +184,12 @@ function handle(Conn $c, string $packet, string $stateFile): array
         $c->session = random_int(1, 60000);
         $c->authed = (int) $s['comm_key'] === 0;
         save_state($stateFile, $s);
-        return [$reply($c->authed ? Zk::ACK_OK : Zk::ACK_UNAUTH)];
+        return [$reply($c->authed && empty($s['says_unauthorised']) ? Zk::ACK_OK : Zk::ACK_UNAUTH)];
     }
     if ($cmd === Zk::CMD_AUTH) {
         $c->authed = $data === Zk::commKey((int) $s['comm_key'], $c->session);
         save_state($stateFile, $s);
-        return [$reply($c->authed ? Zk::ACK_OK : Zk::ACK_UNAUTH)];
+        return [$reply($c->authed && empty($s['says_unauthorised']) ? Zk::ACK_OK : Zk::ACK_UNAUTH)];
     }
     if (!$c->authed) {
         return [$reply(Zk::ACK_UNAUTH)];

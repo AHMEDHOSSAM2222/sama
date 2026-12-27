@@ -671,7 +671,8 @@ final class DevicePull
             return __('This is not the terminal: the database (MySQL) closed its connection while the download was running. The system now opens it again by itself, so click "Download punches now" again: what was downloaded is kept. If it happens again, check that MySQL is running (on XAMPP: XAMPP Control Panel → MySQL) and look at its error log. Technical detail: :e', [':e' => $error]);
         }
         if (str_contains($error, 'Comm Key')) {
-            return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)]);
+            return __('The terminal has a Comm Key (communication password) and :key is not it. On the terminal open Menu → Comm. → PC Connection (older models: Menu → Options → Comm Opt) to see the Comm Key, type the same number in "Comm Key" on this page, click Save, then "Test connection". The address and port are right: the terminal answered.', [':key' => (int) ($device['comm_key'] ?? 0)])
+                . ((int) ($device['comm_key'] ?? 0) === 0 ? ' ' . __('If the terminal itself shows 0: switch it off and on and test again (a changed key may count only after that), and compare its whole address (Menu → Comm. → Ethernet) with :ip. If the test still gets this answer while its network cable is unplugged, another terminal has this address.', [':ip' => $device['ip_address']]) : '');
         }
         if (str_contains($error, 'another download from this terminal is still running')) {
             return __('A download from this terminal is still running (the automatic one or another user). The terminal talks to one program at a time; wait a minute and try again.');
@@ -707,7 +708,7 @@ final class DevicePull
     public static function strangeAddress(array $device): ?string
     {
         $ip = (string) $device['ip_address'];
-        return $device['last_contact_at'] === null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
+        return ($device['last_contact_at'] ?? null) === null && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
             ? __(':ip is normally an address on the internet, not inside a company. If the terminal shows exactly this address (Menu → Comm. → Ethernet) and the computers of that branch have one like it, it is right; otherwise correct it.', [':ip' => $ip])
             : null;
     }

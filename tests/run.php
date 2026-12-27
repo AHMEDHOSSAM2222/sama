@@ -1750,6 +1750,30 @@ test('ZK client: reads users and punches over TCP and UDP in every record format
     assert_eq(0, fake_zk_state($fake)['bad_checksums']);
 });
 
+test('ZK client: a terminal without a Comm Key that says "unauthorised" and works anyway is read; one with a key stays closed', function () use ($zkDir) {
+    $t = start_fake_zk("$zkDir/says-no.json", ['says_unauthorised' => true, 'users' => [],
+        'attendance' => [['pin' => '30', 'time' => '2026-12-27 09:01:00', 'state' => 0, 'verify' => 1]]]);
+    try {
+        foreach (['tcp', 'udp'] as $transport) {
+            $zk = (new ZkClient('127.0.0.1', $t['port'], 0, $transport, 2))->connect();
+            assert_eq(['30'], array_column($zk->attendance(), 'pin'), $transport);
+            $zk->disconnect();
+        }
+        fake_zk_state($t, static fn ($s) => ['comm_key' => 4321, 'says_unauthorised' => false] + $s);
+        $log = [];
+        $client = (new ZkClient('127.0.0.1', $t['port'], 0, 'tcp', 2))->onLog(static function (string $l) use (&$log) {
+            $log[] = $l;
+        });
+        assert_throws(fn () => $client->connect(), RuntimeException::class, 'wrong Comm Key');
+        $sent = array_values(array_filter(array_map(static fn ($l) => preg_match('/> cmd (\d+)/', $l, $m) ? (int) $m[1] : null, $log)));
+        assert_eq([ZkClient::CMD_CONNECT, ZkClient::CMD_AUTH, ZkClient::CMD_GET_VERSION, ZkClient::CMD_EXIT], $sent, 'one question, then goodbye');
+        $zk = (new ZkClient('127.0.0.1', $t['port'], 4321, 'tcp', 2))->connect();
+        $zk->disconnect();
+    } finally {
+        stop_server($t);
+    }
+});
+
 test('ZK client: Comm Key is checked; old UDP-only firmware without buffered reads still works', function () use ($zkDir) {
     $old = start_fake_zk("$zkDir/tx628.json", ['serial' => 'TX628CAI1', 'comm_key' => 4321, 'tcp' => false, 'legacy' => true,
         'att_size' => 8, 'user_size' => 28,
@@ -2575,6 +2599,7 @@ test('web: add a terminal by IP address, test the connection and download from t
     [, $show] = http('GET', "$base/devices/{$d['id']}", '', 'text/plain', [$hr]);
     assert_true(str_contains($show, 'Responding, Comm Key rejected'));
     assert_true(str_contains($show, 'has a Comm Key (communication password) and 0 is not it'), 'Comm Key advice');
+    assert_true(str_contains($show, 'If the terminal itself shows 0: switch it off and on'), 'advice when the terminal shows 0');
     $form = ['_csrf' => $m[1], 'mode' => 'pull', 'name' => 'Assiut TX628', 'ip_address' => '127.0.0.1', 'port' => $fake['port'], 'comm_key' => '777', 'transport' => 'udp'];
     http('POST', "$base/devices/{$d['id']}", http_build_query($form), 'application/x-www-form-urlencoded', [$hr]);
     http('POST', "$base/devices/{$d['id']}/command", http_build_query(['_csrf' => $m[1], 'action' => 'test']), 'application/x-www-form-urlencoded', [$hr]);

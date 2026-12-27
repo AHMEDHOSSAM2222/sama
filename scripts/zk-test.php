@@ -100,6 +100,10 @@ foreach ($transports as $t) {
             echo "  ... the last packets before it stopped:\n  " . implode("\n  ", $recent) . "\n";
         }
         echo "\n" . strtoupper($t) . ' FAILED: ' . $e->getMessage() . ($total ? " (punches read: $read of $total)" : '') . "\n";
+        if ($key === 0 && str_contains($e->getMessage(), 'wrong Comm Key')) {
+            echo "  What answered at {$o['ip']} has a Comm Key other than 0. If the terminal's screen shows 0, restart it and try\n"
+                . "  again; then unplug its network cable and try once more: the same answer means another terminal has this address.\n";
+        }
     }
     echo "\n";
 }

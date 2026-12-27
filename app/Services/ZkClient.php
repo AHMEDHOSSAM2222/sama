@@ -266,6 +266,9 @@ final class ZkClient
         $this->session = $session;
         if ($code === self::ACK_UNAUTH) {
             [$code] = $this->command(self::CMD_AUTH, self::commKey($this->commKey, $session));
+            if ($code === self::ACK_UNAUTH && $this->commKey === 0 && $this->answersAnyway()) {
+                $code = self::ACK_OK;
+            }
             if ($code === self::ACK_UNAUTH) {
                 try {
                     $this->command(self::CMD_EXIT);   // end the session at once so the terminal is free again
@@ -278,6 +281,21 @@ final class ZkClient
         if ($code !== self::ACK_OK) {
             throw new \RuntimeException('the terminal refused the connection (code ' . $code . ')');
         }
+    }
+
+    /**
+     * Some firmware says "unauthorised" to the connection and to key 0 although no Comm Key is set, and then works
+     * normally. One harmless question (its firmware version) tells: a terminal that has a key refuses that too.
+     */
+    private function answersAnyway(): bool
+    {
+        $this->log('  key 0 refused: asking for the firmware version to see whether the terminal really has a key');
+        try {
+            [$code] = $this->command(self::CMD_GET_VERSION);
+        } catch (\RuntimeException) {
+            return false;
+        }
+        return $code === self::ACK_OK;
     }
 
     /**
