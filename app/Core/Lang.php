@@ -10,6 +10,9 @@ final class Lang
     /** @var array<string,string>|null */
     private static ?array $strings = null;
 
+    /** @var array<string, array<string,string>>|null what the admin changed (Settings → Names and texts): language → original key → text */
+    private static ?array $custom = null;
+
     private static ?string $forced = null;
 
     public static function current(): string
@@ -30,10 +33,25 @@ final class Lang
     {
         if (self::$strings === null) {
             $file = BASE_PATH . '/lang/' . self::current() . '.php';
-            self::$strings = self::current() !== 'en' && is_file($file) ? require $file : [];
+            self::$strings = array_replace(self::current() !== 'en' && is_file($file) ? require $file : [], self::custom(self::current()));
         }
         $out = self::$strings[$text] ?? $text;
         return $replace ? strtr($out, array_map('strval', $replace)) : $out;
+    }
+
+    /** @return array<string,string> */
+    public static function custom(string $lang): array
+    {
+        if (self::$custom === null) {
+            self::$custom = [];
+            try {
+                foreach (DB::all('SELECT lang, source, value FROM custom_texts') as $t) {
+                    self::$custom[$t['lang']][$t['source']] = $t['value'];
+                }
+            } catch (\PDOException) { // not installed yet, or the database is down: the original texts
+            }
+        }
+        return self::$custom[$lang] ?? [];
     }
 
     /**
@@ -58,6 +76,6 @@ final class Lang
 
     public static function reset(): void
     {
-        self::$strings = null;
+        self::$strings = self::$custom = null;
     }
 }

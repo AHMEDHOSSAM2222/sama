@@ -5919,6 +5919,143 @@ test('upgrade: version 39 gives the first year 15 days, whatever HR called or se
     DB::update('leave_types', ['name' => 'Annual leave', 'first_year_days' => 8], 'id = ?', [$annual]);
 });
 
+test('names and texts: what the admin writes replaces the original everywhere, and the original comes back', function () {
+    $ct = App\Services\CustomTexts::class;
+    $id = static fn (string $key) => $ct::id($key);
+    $say = static fn (string $lang, string $key, array $with = []) => App\Core\Lang::using($lang, static fn () => __($key, $with));
+    $all = $ct::all();
+    assert_eq(count($ct::NAMES), count($ct::names($all)), 'every main name is a text of the system');
+    assert_eq(['ar' => 'بنك', 'en' => 'Bank'], $all[$id('kind:bank')]['original'], 'a key that is not English shows its English');
+
+    $r = $ct::save(['ar' => [$id('Permissions') => "  التصاريح\n "], 'en' => [$id('Permissions') => 'Passes', $id(':n employees') => ':n people', 'nothing' => 'x']]);
+    assert_eq([3, 0, []], [$r['saved'], $r['restored'], $r['wrong']]);
+    assert_eq(['التصاريح', 'Passes', '4 people', 'Missions'], [$say('ar', 'Permissions'), $say('en', 'Permissions'), $say('en', ':n employees', [':n' => 4]), $say('en', 'Missions')]);
+    assert_eq(':n موظف', $ct::all()[$id(':n employees')]['now']['ar'], 'the other language stays');
+    assert_eq([['Permissions', 'Passes']], array_values(array_filter(array_map(null, array_keys($r['names']), $r['names']), static fn ($p) => $p[1] === 'Passes')), 'a changed name, to look for it in other texts');
+
+    // what the system fills in must stay, and no tags
+    $r = $ct::save(['en' => [$id(':n employees') => 'people', $id('Missions') => '<b>Tasks</b>', $id('Leaves') => str_repeat('a', $ct::MAX + 1)]]);
+    assert_eq([0, 3], [$r['saved'], count($r['wrong'])]);
+    assert_true(str_contains($r['wrong'][$id(':n employees')]['en']['why'], ':n'), 'it says what to keep');
+    assert_eq('people', $r['wrong'][$id(':n employees')]['en']['value'], 'what was typed is not lost');
+    assert_eq(['4 people', 'Missions'], [$say('en', ':n employees', [':n' => 4]), $say('en', 'Missions')]);
+
+    // a page left open sends the old text with "was": it does not undo a newer change
+    $r = $ct::save(['en' => [$id('Permissions') => 'Permissions']], ['en' => [$id('Permissions') => 'Permissions']]);
+    assert_eq([0, 0, 'Passes'], [$r['saved'], $r['restored'], $say('en', 'Permissions')]);
+
+    // empty, or the original text, brings the original back
+    $r = $ct::save(['ar' => [$id('Permissions') => ''], 'en' => [$id('Permissions') => 'Permissions', $id(':n employees') => ' ']]);
+    assert_eq([0, 3], [$r['saved'], $r['restored']]);
+    assert_eq(['الأذونات', 'Permissions', '4 employees'], [$say('ar', 'Permissions'), $say('en', 'Permissions'), $say('en', ':n employees', [':n' => 4])]);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM custom_texts'));
+});
+
+test('names and texts: finding a text and changing a word everywhere', function () {
+    $ct = App\Services\CustomTexts::class;
+    $all = $ct::all();
+    $keys = static fn (array $rows) => array_column($rows, 'key');
+    assert_true(in_array('Permission', array_slice($keys($ct::search($all, 'اذن')), 0, 2), true), 'the spelling of the letters does not matter, the shortest text is first');
+    assert_true(in_array(':n employees', $keys($ct::search($all, '3 employees')), true), 'the number on the page is :n in the text');
+    assert_eq([], $ct::search($all, 'no such words here'));
+
+    $new = static function (string $from, string $to) use ($ct, $all): array {
+        $out = [];
+        foreach ($ct::replacing($all, $from, $to) as $t) {
+            $out[$t['key']] = $t['new'];
+        }
+        return $out;
+    };
+    $r = $new('mission', 'task');
+    assert_eq(['Task', 'task', 'My tasks'], [$r['Mission']['en'], $r['mission']['en'], $r['My missions']['en']], 'capital letters and the plural follow');
+    assert_true(!isset($r['Permission']), 'permission has another word inside');
+    assert_eq($all[$ct::id('Mission')]['now']['ar'], $r['Mission']['ar'], 'only the language of the word changes');
+    assert_eq('تم حفظ التصريح.', $new('اذن', 'تصريح')['Permission saved.']['ar'], 'after ال, in any spelling');
+    assert_eq('طلب إذن خروج', $new('إذن', 'إذن خروج')['Request permission']['ar']);
+    $people = $new('HR', 'People team');
+    assert_eq('by People team', $people['by HR']['en']);
+    assert_eq('HR', App\Core\Lang::using('en', static fn () => __('HR')), 'nothing is saved');
+    assert_eq([], $new('n', 'x'), ':n is never touched');
+
+    // done once, the same change finds nothing more
+    $first = $ct::replacing($all, 'إذن', 'إذن خروج');
+    $ct::save(['ar' => array_column(array_map(static fn ($t) => [$t['id'], $t['new']['ar']], $first), 1, 0)]);
+    assert_eq([], $ct::replacing($ct::all(), 'إذن', 'إذن خروج'));
+    DB::run('DELETE FROM custom_texts');
+    App\Core\Lang::reset();
+});
+
+test('names and texts: a file exported with new column names can be imported, and Excel times stay AM and PM', function () {
+    $ct = App\Services\CustomTexts::class;
+    $ct::save(['ar' => [$ct::id('Code') => 'رقم الملف'], 'en' => [$ct::id('Hire date') => 'Started on', $ct::id('AM') => 'morning']]);
+    $r = Importer::employees([['رقم الملف', 'Name', 'Started on'], ['TXT-1', 'Tarek Texts', '2024-03-01']]);
+    assert_eq(1, $r['created'], json_encode($r['errors'], JSON_UNESCAPED_UNICODE));
+    assert_eq('2024-03-01', DB::val("SELECT hire_date FROM employees WHERE code = 'TXT-1'"));
+    assert_eq(['9:05 morning', '9:05 AM'], [App\Core\Lang::using('en', static fn () => time12('09:05')), excel_time('09:05:00')]);
+    DB::run('DELETE FROM custom_texts');
+    App\Core\Lang::reset();
+    DB::run("DELETE FROM employees WHERE code = 'TXT-1'");
+});
+
+test('web: only the admin changes the names and texts of the system, from Settings', function () use ($base) {
+    $ct = App\Services\CustomTexts::class;
+    DB::insert('users', ['username' => 'txt.admin', 'password_hash' => password_hash('txtadmin1', PASSWORD_DEFAULT), 'role' => 'admin']);
+    DB::insert('users', ['username' => 'txt.hr', 'password_hash' => password_hash('txthr1234', PASSWORD_DEFAULT), 'role' => 'hr']);
+    [$admin, $hr] = [web_login($base, 'txt.admin', 'txtadmin1'), web_login($base, 'txt.hr', 'txthr1234')];
+    $get = static fn (string $cookie, string $path) => http('GET', "$base$path", '', 'text/plain', [$cookie]);
+    $post = static function (string $cookie, string $page, array $change) use ($get, $base): array {
+        $fields = array_merge(form_fields($get($cookie, $page)[1], '/settings/texts'), $change);
+        return http('POST', "$base/settings/texts", http_build_query($fields), 'application/x-www-form-urlencoded', [$cookie]);
+    };
+
+    // HR has the Settings pages, but not this one
+    assert_true(!str_contains($get($hr, '/settings')[1], '/settings/texts'), 'not in the menu of HR');
+    assert_eq(403, $get($hr, '/settings/texts')[0]);
+    preg_match('/name="csrf-token" content="([^"]+)"/', $get($hr, '/')[1], $m);
+    assert_eq(403, http('POST', "$base/settings/texts", http_build_query(['_csrf' => $m[1], 'en' => [$ct::id('Missions') => 'Hacked']]), 'application/x-www-form-urlencoded', [$hr])[0]);
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM custom_texts'));
+
+    [$code, $page] = $get($admin, '/settings/texts');
+    assert_eq(200, $code);
+    assert_true(str_contains($get($admin, '/settings')[1], 'href="/settings/texts"'), 'in the menu of the admin');
+    $name = static fn (string $lang, string $key) => $lang . '[' . $ct::id($key) . ']';
+    assert_true(str_contains($page, 'name="' . $name('ar', 'Missions') . '"') && str_contains($page, 'name="' . $name('en', 'Missions') . '"'), 'the main names are there to change');
+
+    // a new name, seen by everyone, and escaped
+    [$code, , $headers] = $post($admin, '/settings/texts', [$name('en', 'Missions') => 'Field "work" & visits', $name('ar', 'Missions') => 'المهام']);
+    assert_eq(302, $code);
+    assert_eq(2, (int) DB::val('SELECT COUNT(*) FROM custom_texts'), 'only what changed is kept');
+    assert_true(str_contains($get($hr, '/missions')[1], 'Field &quot;work&quot; &amp; visits'), 'HR sees the new name');
+    assert_true(str_contains($get($hr, '/missions')[1], '<html lang="en"'));
+    $get($hr, '/lang/ar');
+    assert_true(str_contains($get($hr, '/missions')[1], 'المهام'), 'in Arabic too');
+    $get($hr, '/lang/en');
+
+    // the name is a part of other texts: the page offers to change it there, shows them first, and saves what is confirmed
+    [, $page] = $get($admin, '/settings/texts');
+    assert_true(str_contains($page, 'texts-more') && str_contains($page, 'with='), 'the offer');
+    [, $page] = $get($admin, '/settings/texts?q=mission&with=task');
+    assert_true(str_contains($page, 'My tasks') && !str_contains($get($admin, '/settings/texts')[1], 'My tasks'), 'shown, not saved');
+    $post($admin, '/settings/texts?q=mission&with=task', []);
+    assert_true(str_contains($get($hr, '/missions')[1], 'task'), 'saved');
+    assert_true(str_contains($get($admin, '/settings/texts?q=mission&with=task')[1], 'empty-state'), 'nothing left to change');
+
+    // a lost :n is refused, and what was typed is shown again with the reason
+    $post($admin, '/settings/texts?q=' . rawurlencode(':n employees'), [$name('en', ':n employees') => 'some people']);
+    [, $page] = $get($admin, '/settings/texts');
+    assert_true(str_contains($page, 'some people') && str_contains($page, 'Keep :n as it is'), 'the reason under the text');
+    assert_true(!str_contains($get($admin, '/settings/texts')[1], 'some people'), 'once');
+
+    // back to the originals
+    foreach ([1, 2] as $_) {
+        $fields = form_fields($get($admin, '/settings/texts?show=changed')[1], '/settings/texts');
+        $post($admin, '/settings/texts?show=changed', array_map(static fn () => '', array_filter($fields, static fn ($k) => (bool) preg_match('/^(ar|en)\[/', $k), ARRAY_FILTER_USE_KEY)));
+    }
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM custom_texts'));
+    assert_true(str_contains($get($admin, '/settings/texts?show=changed')[1], 'empty-state'));
+    App\Core\Lang::reset();
+});
+
 test('web: phone and laptop fingerprint is an extra that only the admin turns on; normally attendance comes from the terminals', function () use ($base) {
     DB::run("DELETE FROM settings WHERE `key` = 'browser_fingerprint'");
     Settings::flush();

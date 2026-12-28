@@ -481,8 +481,11 @@ function excel_time(?string $value, bool $date = false): string
         return '';
     }
     $day = strlen($value) > 10 ? substr($value, 0, 10) . ' ' : '';
-    $time = Lang::using('en', static fn () => time12($day === '' ? $value : substr($value, 11), $date));
-    return ($date ? $day : '') . $time;
+    if (!preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?/', $day === '' ? $value : substr($value, 11), $m)) {
+        return ($date ? $day : '') . ($day === '' ? $value : substr($value, 11));
+    }
+    // AM and PM as Excel knows them, whatever the pages say
+    return ($date ? $day : '') . ((int) $m[1] % 12 ?: 12) . ':' . $m[2] . ($date && isset($m[3]) ? ':' . $m[3] : '') . ((int) $m[1] % 24 < 12 ? ' AM' : ' PM');
 }
 
 /** A date as people say it: without the year when it is this year. */

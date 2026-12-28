@@ -388,6 +388,14 @@ final class Importer
                 $aliases[self::norm($n)] = $field;
             }
         }
+        // A file exported from here has the names that the admin gave the columns
+        foreach (['ar', 'en'] as $lang) {
+            foreach (\App\Core\Lang::custom($lang) as $key => $name) {
+                if (isset($aliases[self::norm((string) $key)])) {
+                    $aliases[self::norm($name)] ??= $aliases[self::norm((string) $key)];
+                }
+            }
+        }
         foreach (array_slice($rows, 0, 10, true) as $i => $row) {
             $map = [];
             foreach ($row as $col => $title) {

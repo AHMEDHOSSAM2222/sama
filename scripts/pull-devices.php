@@ -101,6 +101,7 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
                 throw new RuntimeException('another background task has taken over');
             }
             Settings::flush();
+            App\Core\Lang::reset();
             Settings::applyTimezone();
             if (Installer::needsMigration()) {
                 Installer::migrate();

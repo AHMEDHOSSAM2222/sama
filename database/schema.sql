@@ -597,3 +597,13 @@ CREATE TABLE IF NOT EXISTS attendance_adjustments (
   CONSTRAINT fk_adjust_created   FOREIGN KEY (created_by)   REFERENCES users(id)     ON DELETE SET NULL,
   CONSTRAINT fk_adjust_cancelled FOREIGN KEY (cancelled_by) REFERENCES users(id)     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Names and sentences of the system that the admin changed (Settings → Names and texts). source is the text's key in lang/ar.php.
+CREATE TABLE IF NOT EXISTS custom_texts (
+  lang       CHAR(2)  NOT NULL,
+  id         CHAR(16) NOT NULL,                        -- of the source (CustomTexts::id)
+  source     TEXT     NOT NULL,
+  value      TEXT     NOT NULL,
+  updated_at DATETIME NOT NULL,
+  PRIMARY KEY (lang, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

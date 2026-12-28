@@ -727,6 +727,22 @@ tr.row-current td { background: var(--primary-soft); }
 .hours-table tr:has(input[type="checkbox"]:not(:checked)) input[type="time"] { opacity: .4; }
 select[multiple] { min-height: 180px; }
 
+/* ---------- Names and texts ---------- */
+.texts-more { justify-content: space-between; gap: 8px 12px; }
+.toolbar .texts-search { flex: 1 1 260px; max-width: 460px; }
+.texts-everywhere { margin-bottom: 14px; }
+.texts-everywhere .card-body { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.texts-everywhere input[type="text"] { width: auto; flex: 0 1 240px; }
+.texts-everywhere .hint { flex-basis: 100%; }
+.texts-table { table-layout: fixed; }
+.texts-table td { vertical-align: top; }
+.texts-table textarea { display: block; width: 100%; min-height: 0; resize: none; overflow: hidden; line-height: 1.5; }
+.texts-table textarea[aria-invalid] { border-color: var(--danger); }
+.texts-table .text-changed textarea { background: var(--warn-soft); }
+.texts-table small { display: block; margin-top: 4px; }
+.texts-table small[hidden] { display: none; }
+.text-lang { display: none; }
+
 /* ---------- Link terminal numbers ---------- */
 .link-table td { vertical-align: top; }
 .link-table .pick-cell { min-width: 230px; }
@@ -735,8 +751,15 @@ select[multiple] { min-height: 180px; }
 .link-table .suggest-btn { margin-top: 6px; max-width: 100%; white-space: normal; text-align: start; }
 .link-table .suggest-btn .icon { width: 14px; height: 14px; }
 .link-table tr.row-changed td { background: var(--warn-soft); }
-.link-save { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; z-index: 2; }
+.link-save { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; z-index: 2; background: var(--surface); }
+@media (max-width: 860px) { .link-save { bottom: calc(66px + env(safe-area-inset-bottom)); } } /* above the tabs */
 @media (max-width: 640px) {
+  .texts-table, .texts-table tbody, .texts-table tr, .texts-table td { display: block; }
+  .texts-table thead { display: none; }
+  .texts-table tr { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .texts-table td { padding: 0; border: 0; }
+  .texts-table td + td { margin-top: 10px; }
+  .text-lang { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
   .link-table, .link-table tbody { display: block; }
   .link-table thead { display: none; }
   .link-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
