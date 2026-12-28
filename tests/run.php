@@ -2594,6 +2594,28 @@ test('scripts/pull-devices.php downloads from every IP terminal', function () us
     $saved = (string) file_get_contents($file);
     unlink($file);
     assert_true($rc === 0 && str_contains($saved, 'UDP WORKS') && trim($saved) === trim(implode("\n", $out)), $saved);
+
+    // It says what the system knows, and does not fight with the system's own connection to the terminal
+    $check = static function (string $more = '') use ($fake): string {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/scripts/zk-test.php') . " --ip=127.0.0.1 --port={$fake['port']} --timeout=1 --transport=tcp $more 2>&1", $out);
+        return implode("\n", $out);
+    };
+    $text = $check();
+    assert_true(str_contains($text, 'In the system: Alexandria K14') && str_contains($text, 'not connected') && str_contains($text, 'the same as here'), $text);
+    assert_true(str_contains($check('--key=55'), 'ANOTHER ONE than here'));
+    $d = DB::one("SELECT * FROM devices WHERE mode = 'pull' AND port = ?", [$fake['port']]);
+    assert_true(DevicePull::borrow($d));   // the system is connected
+    try {
+        $text = $check();
+        assert_true(str_contains($text, 'The system is talking to the terminal right now'), $text);
+    } finally {
+        DevicePull::giveBack($d);
+    }
+    assert_true(!str_contains($check(), 'right now, so this check may fail'), 'free again');
+    fake_zk_state($fake, static fn ($s) => ['mute' => [ZkClient::CMD_CONNECT]] + $s);
+    $text = $check();
+    fake_zk_state($fake, static fn ($s) => ['mute' => []] + $s);
+    assert_true(str_contains($text, 'FAILED') && str_contains($text, 'but the terminal is busy: another program'), $text);
 });
 
 test('web: add a terminal by IP address, test the connection and download from the page', function () use ($base, $fake) {

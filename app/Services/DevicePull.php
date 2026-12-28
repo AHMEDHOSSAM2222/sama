@@ -163,6 +163,17 @@ final class DevicePull
         }
     }
 
+    /** For scripts/zk-test.php: whoever listens for this terminal's live punches lets go of it until giveBack(). False: it is in use. */
+    public static function borrow(array $device): bool
+    {
+        return self::take($device, false);
+    }
+
+    public static function giveBack(array $device): void
+    {
+        DB::unlock(self::deviceLock($device));
+    }
+
     public static function client(array $device, float $timeout = 5.0): ZkClient
     {
         return (new ZkClient(
