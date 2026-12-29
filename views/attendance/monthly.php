@@ -1,4 +1,4 @@
-<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'mission' => 'M', 'weekend' => '', 'pending' => '', 'upcoming' => '', 'not_hired' => '']; ?>
+<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'company_off' => 'C', 'mission' => 'M', 'weekend' => '', 'pending' => '', 'upcoming' => '', 'not_hired' => '']; ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance/monthly')) ?>">
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>
   <select name="department_id" data-autosubmit>
@@ -39,7 +39,7 @@
   <div class="card-header"><h2><?= e(__('Day by day')) ?></h2>
     <div class="legend" style="margin:0">
       <span><i class="heat heat-present">P</i><?= e(__('Present')) ?></span><span><i class="heat heat-late">L</i><?= e(__('Late')) ?></span>
-      <span><i class="heat heat-absent">A</i><?= e(__('Absent')) ?></span><span><i class="heat heat-leave">V</i><?= e(__('Leave')) ?></span><span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span><span><i class="heat heat-mission">M</i><?= e(__('Mission')) ?></span>
+      <span><i class="heat heat-absent">A</i><?= e(__('Absent')) ?></span><span><i class="heat heat-leave">V</i><?= e(__('Leave')) ?></span><span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span><span><i class="heat heat-company_off">C</i><?= e(__('Company day off')) ?></span><span><i class="heat heat-mission">M</i><?= e(__('Mission')) ?></span>
     </div>
   </div>
   <div class="table-wrap"><table class="monthly-grid">
@@ -48,7 +48,7 @@
     <?php foreach ($rows as $r): ?>
       <tr><td><?= e(full_name($r['employee'])) ?></td>
         <?php foreach ($r['days'] as $d): ?>
-          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?> · <?= e(__(ucfirst($d['status']))) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . ' – ' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
+          <td><span class="heat heat-<?= e($d['status']) ?>" title="<?= e($d['date']) ?> · <?= e(__($d['status'] === 'company_off' ? 'Company day off' : ucfirst($d['status']))) ?><?= $d['in'] ? ' · ' . e(fmt_time($d['in'])) . ' – ' . e(fmt_time($d['out'])) : '' ?>"><?= e($letters[$d['status']] ?? '') ?></span></td>
         <?php endforeach; ?>
       </tr>
     <?php endforeach; ?>

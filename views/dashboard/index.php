@@ -72,7 +72,7 @@ $people = Auth::can('employees');
           <tr><td><a href="<?= e(url('/attendance', ['date' => $today, 'team_id' => $t['id']] + ($t['company_id'] ? ['company_id' => $t['company_id']] : []))) ?>"><b><?= e(($t['parent'] ? $t['parent'] . ' / ' : '') . $t['name']) ?></b></a></td>
             <td><?= e($t['company'] ?? '') ?></td>
             <td><?= e($t['leader'] ?? '') ?></td>
-            <td class="nowrap num"><?= e(implode(' · ', array_keys($d['hours']))) ?><?php if ($d['special']): ?> <span class="badge badge-info"><?= e(__('Special day')) ?></span><?php endif; ?><?php if ($now < $d['start']): ?> <small><?= e(__('Not started')) ?></small><?php endif; ?></td>
+            <td class="nowrap num"><?= e(implode(' · ', array_keys($d['hours']))) ?><?php if ($d['special']): ?> <span class="badge badge-info"><?= e($d['extra'] ? __('Overtime') : __('Special day')) ?></span><?php endif; ?><?php if ($now < $d['start']): ?> <small><?= e(__('Not started')) ?></small><?php endif; ?></td>
             <td class="nowrap num"><b><?= $d['in'] ?></b> <small><?= e(__('of :n', [':n' => $d['working']])) ?></small></td>
             <td class="num <?= $d['late'] ? 'text-warn' : 'zero' ?>"><?= $d['late'] ? '<b>' . $d['late'] . '</b>' : 0 ?></td>
             <td class="num <?= $d['absent'] ? 'text-danger' : 'zero' ?>"><?= $d['absent'] ? '<b>' . $d['absent'] . '</b>' : 0 ?></td></tr>

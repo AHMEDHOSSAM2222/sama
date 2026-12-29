@@ -5,6 +5,7 @@ namespace App\Controllers;
 
 use App\Core\Auth;
 use App\Core\DB;
+use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\Notifier;
 
@@ -64,6 +65,7 @@ final class ScheduleController
             'day' => $day,
             'noTeam' => $noTeam,
             'canEdit' => Auth::can('organization'),
+            'afterShift' => self::countsAfterShift(),
             'special' => DB::all(
                 'SELECT d.*, t.name, t.company_id, c.name AS company, p.name AS parent FROM team_days d
                    JOIN teams t ON t.id = d.team_id LEFT JOIN companies c ON c.id = t.company_id LEFT JOIN teams p ON p.id = t.parent_id
@@ -140,14 +142,15 @@ final class ScheduleController
             flash('error', __('Enter the hours the team works that day.'));
             redirect('/schedules', $back);
         }
+        $extra = !$off && input('extra') ? 1 : 0;
         $note = mb_substr(trim((string) input('note', '')), 0, 160) ?: null;
-        DB::tx(static function () use ($teams, $from, $to, $off, $start, $end, $note, $user): void {
+        DB::tx(static function () use ($teams, $from, $to, $off, $start, $end, $extra, $note, $user): void {
             foreach (date_range($from, $to) as $d) {
                 foreach ($teams as $t) {
                     DB::run(
-                        'INSERT INTO team_days (team_id, work_date, start_time, end_time, note, created_by) VALUES (?, ?, ?, ?, ?, ?)
-                         ON DUPLICATE KEY UPDATE start_time = VALUES(start_time), end_time = VALUES(end_time), note = VALUES(note), created_by = VALUES(created_by)',
-                        [$t['id'], $d, $off ? null : $start . ':00', $off ? null : $end . ':00', $note, $user['id']]
+                        'INSERT INTO team_days (team_id, work_date, start_time, end_time, extra, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+                         ON DUPLICATE KEY UPDATE start_time = VALUES(start_time), end_time = VALUES(end_time), extra = VALUES(extra), note = VALUES(note), created_by = VALUES(created_by)',
+                        [$t['id'], $d, $off ? null : $start . ':00', $off ? null : $end . ':00', $extra, $note, $user['id']]
                     );
                 }
             }
@@ -162,7 +165,7 @@ final class ScheduleController
                 ), 'id'));
                 Notifier::teamDay($people, [
                     'team' => $t['name'], 'from' => $from, 'to' => $to, 'off' => $off,
-                    'hours' => $off ? null : $start . '–' . $end, 'note' => $note,
+                    'hours' => $off ? null : $start . '–' . $end, 'extra' => $extra && self::countsAfterShift(), 'note' => $note,
                 ]);
             }
         }
@@ -176,6 +179,12 @@ final class ScheduleController
         DB::run('DELETE FROM team_days WHERE id = ?', [(int) $id]);
         flash('success', __('Special day removed: the team is back to its usual hours that day.'));
         redirect('/schedules', self::back());
+    }
+
+    /** Whether Settings count the time after a shift as overtime at all (not when it is counted in days, or not counted). */
+    public static function countsAfterShift(): bool
+    {
+        return in_array((string) Settings::get('overtime_mode'), ['hours', 'both'], true);
     }
 
     /**
@@ -209,7 +218,8 @@ final class ScheduleController
     public static function dayOf(array $rows, string $date): array
     {
         $out = ['members' => 0, 'working' => 0, 'in' => 0, 'late' => 0, 'absent' => 0, 'leave' => 0, 'pending' => 0,
-            'off' => 0, 'hours' => [], 'start' => null, 'end' => null, 'special' => false, 'holiday' => null];
+            'off' => 0, 'hours' => [], 'start' => null, 'end' => null, 'special' => false, 'holiday' => null, 'gift' => false,
+            'extra' => 0, 'extra_done' => 0]; // asked for overtime that day, and did it
         foreach ($rows as $row) {
             $d = $row['days'][$date] ?? null;
             if (!$d || $d['status'] === 'not_hired') {
@@ -217,22 +227,27 @@ final class ScheduleController
             }
             $out['members']++;
             $out['special'] = $out['special'] || $d['special'];
-            if ($d['offday']) {
+            if ($d['extra']) {
+                $out['extra']++;
+                $out['extra_done'] += $d['extra_done'] ? 1 : 0;
+            }
+            if ($d['offday'] && !$d['extra']) {
                 $out['off']++;
+                $out['gift'] = $out['gift'] || $d['gift'];
                 $out['holiday'] ??= $d['holiday'];
                 $out['in'] += $d['punches'] > 0 ? 1 : 0; // came in on a day off
                 continue;
             }
             $out['working']++;
-            $hours = fmt_time($d['shift_start']) . ' – ' . fmt_time($d['shift_end']);
+            $hours = fmt_time($d['plan_start']) . ' – ' . fmt_time($d['plan_end']);
             $out['hours'][$hours] = ($out['hours'][$hours] ?? 0) + 1;
-            $out['start'] = min($out['start'] ?? $d['shift_start'], $d['shift_start']);
-            $out['end'] = max($out['end'] ?? $d['shift_end'], $d['shift_end']);
+            $out['start'] = min($out['start'] ?? $d['plan_start'], $d['plan_start']);
+            $out['end'] = max($out['end'] ?? $d['plan_end'], $d['plan_end']);
             match (true) {
                 $d['punches'] > 0 => [$out['in']++, $d['late'] > 0 ? $out['late']++ : null],
                 $d['status'] === 'absent' => $out['absent']++,
                 in_array($d['status'], ['leave', 'mission'], true) => $out['leave']++,
-                $d['status'] === 'pending' => $out['pending']++,
+                $d['status'] === 'pending' || ($d['offday'] && $d['extra_done'] === null) => $out['pending']++,
                 default => null,
             };
         }

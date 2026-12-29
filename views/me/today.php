@@ -4,16 +4,17 @@ if ($browserPunch) {
     push_script('js/fingerprint.js');
 }
 $next = count($punches) % 2 === 0 ? 'in' : 'out';
-$needed = max(1, intdiv(wall_ts($day['shift_end']) - wall_ts($day['shift_start']), 60));
+[$dayFrom, $dayTo] = $day['extra'] ? [$day['plan_start'], $day['plan_end']] : [$day['shift_start'], $day['shift_end']];
+$needed = max(1, intdiv(wall_ts($dayTo) - wall_ts($dayFrom), 60));
 $done = $day['open'] && $day['in'] ? max(0, intdiv(wall_ts(now()) - wall_ts($day['in']), 60)) : $day['worked']; // still at work: since they came in
-$rest = $day['offday'] || in_array($day['status'], ['leave', 'mission'], true);
+$rest = ($day['offday'] && !$day['extra']) || in_array($day['status'], ['leave', 'mission'], true);
 $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'active';
 ?>
 <div class="my-day">
   <section class="day-hero">
     <?= ring([[min($done, $needed), '--primary'], [max(0, $needed - $done), '--ring-track']], $day['in'] || !$rest
         ? '<b>' . e(fmt_used($done)) . '</b><span>' . e(__('of :n hours', [':n' => fmt_used($needed)])) . '</span><small>' . e($day['in'] ? __('In at :t', [':t' => fmt_time($day['in'])]) : __('No punch yet')) . '</small>'
-        : '<span>' . e(['leave' => __('On leave'), 'mission' => __('Mission'), 'holiday' => __('Holiday')][$day['status']] ?? __('Day off')) . '</span>') ?>
+        : '<span>' . e(['leave' => __('On leave'), 'mission' => __('Mission'), 'holiday' => __('Holiday'), 'company_off' => __('Company day off')][$day['status']] ?? __('Day off')) . '</span>') ?>
     <?php if ($browserPunch): ?>
       <div class="clock" data-clock data-tz="<?= e(Settings::get('timezone')) ?>" data-now="<?= time() * 1000 ?>" data-date-target="clock-date"><?= e(time12(date('H:i:s'), true)) ?></div>
       <div class="clock-date" id="clock-date"><?= e(fmt_date(today())) ?></div>
@@ -60,7 +61,7 @@ $canPunch = $selfPunch && $ipAllowed && $passkeys > 0 && $emp['status'] === 'act
       <div class="card-header"><h2><?= e(__('Today')) ?></h2><?= status_badge($day['status']) ?></div>
       <div class="card-body">
         <dl class="dl">
-          <dt><?= e(__('Hours today')) ?></dt><dd><?= e(day_hours($day)) ?><?= $day['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '' ?></dd>
+          <dt><?= e(__('Hours today')) ?></dt><dd><?= e(day_hours($day)) ?><?= ($note = special_note($day)) !== '' ? ' <span class="badge badge-info">' . e($note) . '</span>' : '' ?></dd>
           <dt><?= e(__('Shift')) ?></dt><dd><?= e($emp['shift']['name']) ?> · <small class="muted"><?= e($emp['shift']['label']) ?></small></dd>
           <dt><?= e(__('Check in')) ?></dt><dd><?= e(fmt_time($day['in'])) ?><?= $day['late'] ? ' <span class="badge badge-late">' . e(__('Late')) . ' ' . e(fmt_minutes($day['late'])) . '</span>' : '' ?><?= $day['late_free'] ? ' <small class="muted">' . e(__('No deduction')) . '</small>' : '' ?><?php if ($day['cut']['late'] > 0): ?> <small style="color:var(--danger)"><?= e(__('Deduction')) ?>: <?= e(day_part($day['cut']['late'])) ?></small><?php endif; ?></dd>
           <dt><?= e(__('Check out')) ?></dt><dd><?= e(fmt_time($day['out'])) ?></dd>

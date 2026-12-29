@@ -1,6 +1,6 @@
 <?= render('team/_tabs', ['active' => 'monthly', 'scope' => $scope]) ?>
 <?php $team = $scope['split'] ? ($scope['team'] ?? 'all') : $scope['team']; ?>
-<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'mission' => 'M']; ?>
+<?php $letters = ['present' => 'P', 'late' => 'L', 'absent' => 'A', 'leave' => 'V', 'holiday' => 'H', 'company_off' => 'C', 'mission' => 'M']; ?>
 <form class="toolbar" method="get" action="<?= e(url('/team/monthly')) ?>">
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>
   <?= render('team/_picker', ['scope' => $scope, 'team' => $team]) ?>
@@ -37,7 +37,7 @@
     <div class="legend" style="margin:0">
       <span><i class="heat heat-present">P</i><?= e(__('Present')) ?></span><span><i class="heat heat-late">L</i><?= e(__('Late')) ?></span>
       <span><i class="heat heat-absent">A</i><?= e(__('Absent')) ?></span><span><i class="heat heat-leave">V</i><?= e(__('Leave')) ?></span>
-      <span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span><span><i class="heat heat-mission">M</i><?= e(__('Mission')) ?></span>
+      <span><i class="heat heat-holiday">H</i><?= e(__('Holiday')) ?></span><span><i class="heat heat-company_off">C</i><?= e(__('Company day off')) ?></span><span><i class="heat heat-mission">M</i><?= e(__('Mission')) ?></span>
     </div>
   </div>
   <div class="table-wrap"><table class="monthly-grid">

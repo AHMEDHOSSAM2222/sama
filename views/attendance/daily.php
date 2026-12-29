@@ -1,5 +1,5 @@
 <?php
-$chips = ['' => 'All', 'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'mission' => 'Mission', 'pending' => 'Not yet', 'weekend' => 'Weekend', 'holiday' => 'Holiday'];
+$chips = ['' => 'All', 'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'mission' => 'Mission', 'pending' => 'Not yet', 'weekend' => 'Weekend', 'company_off' => 'Company day off', 'holiday' => 'Holiday'];
 $total = array_sum($counts);
 ?>
 <form class="toolbar" method="get" action="<?= e(url('/attendance')) ?>">
@@ -60,7 +60,7 @@ $total = array_sum($counts);
           $d['status'] === 'leave' && $d['leave'] ? e($d['leave']['name']) : '', e((string) $d['holiday']), e((string) $d['mission']),
           $d['late_free'] && !array_sum($d['cut']) ? e(__('No deduction')) : '',
           $d['permission'] ? e(__('Permission')) . ' ' . e(fmt_minutes($d['permission'])) : '',
-          $d['special'] ? e(__('Special day')) : '',
+          e(special_note($d)),
       ]); ?>
     <tr>
       <td><div class="person"><span class="avatar" aria-hidden="true"><?= e(mb_substr($emp['first_name'], 0, 1)) ?></span><span><a href="<?= e(url('/attendance/employee/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a> <small style="display:inline"><?= e($emp['code']) ?></small></span></div></td>

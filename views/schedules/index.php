@@ -41,7 +41,8 @@ $hours = static function (array $d): string {
 $row = static function (string $team, array $d) use ($hours, $now_badge, $past, $isToday): string {
     $n = static fn (int $v, string $badge = '') => $v ? ($badge ? '<span class="badge ' . $badge . '">' . $v . '</span>' : (string) $v) : '<span class="muted">0</span>';
     $html = '<tr><td>' . $team . '</td><td class="nowrap num">' . $hours($d)
-        . ($d['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '') . '</td>'
+        . ($d['special'] ? ' <span class="badge badge-info">' . e($d['extra'] ? __('Overtime') : __('Special day')) . '</span>' : '')
+        . ($d['extra'] && $past ? '<br><small class="muted">' . e(__('Overtime done by :a of :n', [':a' => $d['extra_done'], ':n' => $d['extra']])) . '</small>' : '') . '</td>'
         . '<td class="right num">' . $d['working'] . ($d['off'] ? ' <small class="muted">/ ' . $d['members'] . '</small>' : '') . '</td>';
     if ($past) {
         $html .= '<td class="right num"><b>' . $d['in'] . '</b></td><td class="right num">' . $n($d['late'], 'badge-late') . '</td>'
@@ -82,7 +83,7 @@ $dialogValues = static function (array $t): array {
   <?php endif; ?>
   <span class="spacer"></span>
   <?php if ($canEdit): ?>
-  <button type="button" class="btn btn-primary" data-open="day-dialog" data-values="<?= e(json_encode(['date' => $date, 'kind' => 'work', 'from_time' => '10:00', 'to_time' => '16:00', 'notify' => 1])) ?>"><?= icon('plus') ?> <?= e(__('Special day')) ?></button>
+  <button type="button" class="btn btn-primary" data-open="day-dialog" data-values="<?= e(json_encode(['date' => $date, 'kind' => 'work', 'from_time' => '10:00', 'to_time' => '16:00', 'extra' => 1, 'notify' => 1])) ?>"><?= icon('plus') ?> <?= e(__('Special day')) ?></button>
   <?php endif; ?>
 </form>
 
@@ -119,8 +120,8 @@ $dialogValues = static function (array $t): array {
     <div class="off-teams"><span class="hint"><?= e(__('Off on this day')) ?>:</span>
       <?php foreach ($off as $t): $d = $day[(int) $t['id']]; ?>
         <span class="off-team"><b><?= e($name($t)) ?></b>
-          <small class="muted"><?= e($d['holiday'] ?? ($d['special'] ? __('Special day') : __('Day off'))) ?><?= $d['in'] ? ' · ' . e(__(':n came in', [':n' => $d['in']])) : '' ?></small>
-          <?php if ($canEdit): ?><button type="button" class="link-btn" data-open="day-dialog" data-values="<?= e(json_encode(['date' => $date, 'team_ids' => [(string) $t['id']], 'kind' => 'work', 'from_time' => '10:00', 'to_time' => '16:00', 'notify' => 1])) ?>"><?= e(__('Works this day')) ?></button><?php endif; ?>
+          <small class="muted"><?= e($d['holiday'] ?? ($d['gift'] ? __('Company day off') : __('Day off'))) ?><?= $d['in'] ? ' · ' . e(__(':n came in', [':n' => $d['in']])) : '' ?></small>
+          <?php if ($canEdit): ?><button type="button" class="link-btn" data-open="day-dialog" data-values="<?= e(json_encode(['date' => $date, 'team_ids' => [(string) $t['id']], 'kind' => 'work', 'from_time' => '10:00', 'to_time' => '16:00', 'extra' => 1, 'notify' => 1])) ?>"><?= e(__('Works this day')) ?></button><?php endif; ?>
         </span>
       <?php endforeach; ?>
     </div>
@@ -161,7 +162,7 @@ $dialogValues = static function (array $t): array {
 </div>
 
 <div class="card" id="special">
-  <div class="card-header"><h2 class="nowrap"><?= e(__('Special days')) ?></h2><span class="hint"><?= e(__('A team works on its day off, works other hours, or is off on a working day. It replaces the team\'s usual hours on that date only.')) ?></span></div>
+  <div class="card-header"><h2 class="nowrap"><?= e(__('Special days')) ?></h2><span class="hint"><?= e(__('A team stays longer, works on its day off or at other hours, or gets a day off from the company, on that date only.')) ?></span></div>
   <?php if (!$special): ?>
     <div class="empty-state"><?= e(__('No special days coming up.')) ?></div>
   <?php else: ?>
@@ -171,7 +172,7 @@ $dialogValues = static function (array $t): array {
     <?php foreach ($special as $s): ?>
       <tr<?= $s['work_date'] === $date ? ' class="row-current"' : '' ?>><td class="nowrap"><a href="<?= e(url('/schedules', ['date' => $s['work_date']] + $filter)) ?>"><?= e(day_name((int) gmdate('w', wall_ts($s['work_date'] . ' 00:00:00')), false)) ?> <?= e(fmt_date($s['work_date'])) ?></a></td>
         <td><?= e($fullName($s)) ?></td>
-        <td class="nowrap num"><?= $s['start_time'] !== null ? e(time_range($s['start_time'], $s['end_time'])) : '<span class="badge badge-neutral">' . e(__('Day off')) . '</span>' ?></td>
+        <td class="nowrap num"><?= $s['start_time'] !== null ? e(time_range($s['start_time'], $s['end_time'])) . ($s['extra'] ? ' <span class="badge badge-info">' . e(__('Overtime')) . '</span>' : '') : '<span class="badge badge-neutral">' . e(__('Company day off')) . '</span>' ?></td>
         <td><?= e((string) $s['note']) ?></td>
         <?php if ($canEdit): ?><td class="actions"><form method="post" action="<?= e(url('/schedules/days/' . $s['id'] . '/delete')) ?>" data-confirm="<?= e(__('Remove this special day? The team goes back to its usual hours that day.')) ?>"><?= csrf_field() ?><?= $back ?><button class="link-btn danger"><?= e(__('Remove')) ?></button></form></td><?php endif; ?></tr>
     <?php endforeach; ?>
@@ -225,11 +226,15 @@ $dialogValues = static function (array $t): array {
         <div class="check-grid"><?php foreach ($teams as $t): ?><label class="check"><input type="checkbox" name="team_ids[]" value="<?= (int) $t['id'] ?>"> <?= e($fullName($t)) ?></label><?php endforeach; ?></div>
         <?php endif; ?></div>
       <div class="field"><label><?= e(__('That day the team')) ?></label>
-        <select name="kind" data-switch="kind"><option value="work"><?= e(__('Works these hours')) ?></option><option value="off"><?= e(__('Is off')) ?></option></select></div>
+        <select name="kind" data-switch="kind"><option value="work"><?= e(__('Works these hours')) ?></option><option value="off"><?= e(__('Is off: a day off from the company')) ?></option></select></div>
       <div class="form-grid" data-case="kind:work">
         <div class="field"><label><?= e(__('From')) ?></label><input type="time" name="from_time" required></div>
         <div class="field"><label><?= e(__('To')) ?></label><input type="time" name="to_time" required></div>
+        <label class="check full"><input type="checkbox" name="extra" value="1" checked> <span><?= e(__('The time beyond the team\'s usual hours is overtime')) ?>
+          <small class="hint"><?= e(__('Until 7 instead of 5: the two hours are overtime. On their day off: the whole day is. Nothing is taken off for not staying or not coming. Untick it when this day replaces another working day.')) ?></small>
+          <?php if (!$afterShift): ?><small class="text-warn"><?= e(__('Your Settings do not count the time after the shift as overtime, so staying until 7 adds nothing until that is changed under Attendance and pay rules → Overtime.')) ?></small><?php endif; ?></span></label>
       </div>
+      <p class="hint" data-case="kind:off" style="margin:0"><?= e(__('No absence and no deduction, and it is not taken from anyone\'s leave balance. Whoever comes anyway gets overtime.')) ?></p>
       <div class="field"><label><?= e(__('Note')) ?> <span class="hint"><?= e(__('optional')) ?></span></label><input type="text" name="note" maxlength="160" placeholder="<?= e(__('e.g. the bank asked for Friday collections')) ?>"></div>
       <label class="check"><input type="checkbox" name="notify" value="1"> <?= e(__('Tell the team\'s employees (the bell, and email when it is on)')) ?></label>
     </div>

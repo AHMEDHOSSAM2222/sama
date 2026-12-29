@@ -43,7 +43,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
     <?php foreach ($rows as $r): $d = $r['day']; $emp = $r['employee']; ?>
       <tr>
         <td><a href="<?= e(url('/team/' . $emp['id'], ['month' => substr($date, 0, 7)])) ?>"><b><?= e(full_name($emp)) ?></b></a><br><small class="muted"><?= e($emp['code']) ?><?= ($of = $scope['split'] ? ($scope['names'][(int) $emp['id']] ?? $emp['department']) : $emp['department']) ? ' · ' . e($of) : '' ?></small></td>
-        <td class="nowrap num" title="<?= e($emp['shift']['name']) ?>"><?= e(day_hours($d)) ?><?= $d['special'] ? ' <span class="badge badge-info">' . e(__('Special day')) . '</span>' : '' ?></td>
+        <td class="nowrap num" title="<?= e($emp['shift']['name']) ?>"><?= e(day_hours($d)) ?><?= ($note = special_note($d)) !== '' ? ' <span class="badge badge-info">' . e($note) . '</span>' : '' ?></td>
         <td class="num"><?= e(fmt_time($d['in'])) ?></td>
         <td class="num"><?= $d['open'] ? '<span class="badge badge-info">' . e(__('At work')) . '</span>' : ($d['incomplete'] ? '<span class="badge badge-late">' . e(__('Missing')) . '</span>' : e(fmt_time($d['out']))) ?></td>
         <td class="right num"><?= e(fmt_minutes($d['worked'])) ?></td>

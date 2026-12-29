@@ -695,10 +695,33 @@ function days_html(?float $days, bool $bold = false): string
 /** A day's hours from AttendanceEngine::compute(): "09:00–17:00", or "Off" / the holiday's name on a day off. */
 function day_hours(array $d): string
 {
+    if ($d['extra']) {
+        return fmt_time($d['plan_start']) . ' – ' . fmt_time($d['plan_end']);
+    }
     if (!empty($d['holiday'])) {
         return (string) $d['holiday'];
     }
+    if ($d['gift']) {
+        return __('Company day off');
+    }
     return $d['offday'] ? __('Day off') : fmt_time($d['shift_start']) . ' – ' . fmt_time($d['shift_end']);
+}
+
+/** What was changed about a day for the team: "Overtime until 7:00 PM", "Overtime day · did not come", "Special day"; '' on a usual day. */
+function special_note(array $d): string
+{
+    if (!$d['special'] || $d['gift']) { // the hours say "Company day off"
+        return '';
+    }
+    if (!$d['extra']) {
+        return __('Special day');
+    }
+    $note = match (true) {
+        $d['offday'] => __('Overtime day'),
+        $d['plan_start'] < $d['shift_start'] => __('Overtime: :hours', [':hours' => fmt_time($d['plan_start']) . ' – ' . fmt_time($d['plan_end'])]),
+        default => __('Overtime until :t', [':t' => fmt_time($d['plan_end'])]),
+    };
+    return $note . ($d['extra_done'] === false ? ' · ' . __($d['offday'] ? 'did not come' : ($d['plan_start'] < $d['shift_start'] ? 'not done' : 'did not stay')) : '');
 }
 
 /** "9:00 AM – 5:00 PM" for [start, end] in minutes. */
@@ -796,7 +819,7 @@ function status_badge(string $status): string
 {
     $labels = [
         'present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave',
-        'weekend' => 'Weekend', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
+        'weekend' => 'Weekend', 'company_off' => 'Company day off', 'holiday' => 'Holiday', 'pending' => 'Not yet', 'upcoming' => '—',
         'not_hired' => '—', 'mission' => 'Mission', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled',
         'draft' => 'Draft', 'submitted' => 'Waiting for Finance', 'finalized' => 'Finalized', 'active' => 'Active', 'inactive' => 'Inactive', 'left' => 'Left',
         'done' => 'Done', 'sent' => 'Sent', 'failed' => 'Failed', 'open' => 'Ongoing', 'closed' => 'Closed',
@@ -810,7 +833,7 @@ function day_state(array $day): string
 {
     $colour = ['present' => 'present', 'late' => 'late', 'absent' => 'absent', 'leave' => 'leave', 'mission' => 'leave', 'pending' => 'pending'][$day['status']] ?? 'off';
     $label = ['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'mission' => 'Mission', 'pending' => 'Not yet',
-        'weekend' => 'Weekend', 'holiday' => 'Holiday'][$day['status']] ?? '—';
+        'weekend' => 'Weekend', 'company_off' => 'Company day off', 'holiday' => 'Holiday'][$day['status']] ?? '—';
     return '<span class="state"><i style="background:var(--c-' . $colour . ')"></i>' . e(__($label)) . '</span>';
 }
 

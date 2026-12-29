@@ -284,7 +284,7 @@ final class EmployeeController
         $from = max("$year-01-01", (string) ($emp['hire_date'] ?: "$year-01-01"));
         $to = min("$year-12-31", today());
         $days = $from <= $to ? (AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid]['days'] ?? []) : [];
-        $statusText = static fn (string $s) => __(['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'weekend' => 'Weekend',
+        $statusText = static fn (string $s) => __(['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'weekend' => 'Weekend', 'company_off' => 'Company day off',
             'holiday' => 'Holiday', 'mission' => 'Mission', 'pending' => 'Not yet'][$s] ?? $s);
         $stepText = static function (array $request, array $steps): string {
             foreach ($steps as $st) {
@@ -314,7 +314,7 @@ final class EmployeeController
             ['name' => 'Attendance', 'headers' => ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Note'],
                 'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), excel_time($d['in']),
                     excel_time($d['out']), $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
-                    $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? ''))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
+                    $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? special_note($d)))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
             ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from', 'Leave year from', 'To'],
                 'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts
                     ? [__('Total balance'), $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '', $yearBalances[0]['year']['from'], $yearBalances[0]['year']['to']]

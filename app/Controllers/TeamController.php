@@ -208,7 +208,7 @@ final class TeamController
 
     private static function statusText(string $s): string
     {
-        return __(['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'weekend' => 'Weekend',
+        return __(['present' => 'Present', 'late' => 'Late', 'absent' => 'Absent', 'leave' => 'On leave', 'weekend' => 'Weekend', 'company_off' => 'Company day off',
             'holiday' => 'Holiday', 'mission' => 'Mission', 'pending' => 'Not yet'][$s] ?? $s);
     }
 }

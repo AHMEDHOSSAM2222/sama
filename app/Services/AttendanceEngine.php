@@ -311,8 +311,8 @@ final class AttendanceEngine
             foreach ($dates as $i => $date) {
                 $dayTs = wall_ts($date . ' 00:00:00');
                 $next = self::dayPlan($emp, $dates[$i + 1] ?? $after, $teamDays);
-                $winStart = $dayTs + $plan['start'] * 60 - self::PRE_SHIFT_SECONDS;
-                $winEnd = $dayTs + 86400 + $next['start'] * 60 - self::PRE_SHIFT_SECONDS; // where the next day's window starts
+                $winStart = $dayTs + $plan['from'] * 60 - self::PRE_SHIFT_SECONDS;
+                $winEnd = $dayTs + 86400 + $next['from'] * 60 - self::PRE_SHIFT_SECONDS; // where the next day's window starts
                 while ($ptr < $n && $list[$ptr] < $winStart) {
                     $ptr++;
                 }
@@ -380,6 +380,10 @@ final class AttendanceEngine
             'cut' => ['late' => 0.0, 'early' => 0.0, 'missing' => 0.0], // days of pay the rules take for the day (absences: totals())
             'shift_start' => wall_date($start), 'shift_end' => wall_date($end),
             'special' => $plan['special'], // the team's hours were changed for this date
+            'plan_start' => wall_date($dayTs + $plan['from'] * 60), 'plan_end' => wall_date($dayTs + $plan['to'] * 60), // what the team was told
+            'extra' => $plan['extra'] && ($offday || $plan['from'] < $plan['start'] || $plan['to'] > $plan['end']), // … with overtime in it
+            'gift' => $plan['gift'] && $holiday === null, // a day off from the company
+            'extra_done' => null, // whether they did it; null: it doesn't matter, or is not known yet
         ];
 
         if (($emp['hire_date'] && $date < $emp['hire_date']) || (!empty($emp['left_on']) && $date > $emp['left_on'])) { // not on staff that day
@@ -400,6 +404,7 @@ final class AttendanceEngine
 
             if ($offday) {
                 $r['status'] = 'present';
+                $r['extra_done'] = $r['extra'] ? true : null;
                 if ($last !== null && $r['worked'] >= max(1, $rules['off_min'])) { // a day worked on a day off or a holiday
                     if ($rules['off_days']) {
                         $r['overtime'] = $r['worked'] < $rules['half_day'] ? 0.5 : 1;
@@ -430,8 +435,14 @@ final class AttendanceEngine
                     $earlySeconds = $last < $end && $nowTs >= $end ? $end - $last - self::covered($last, $end, $windows) : 0; // before the end they may still come back
                     $r['early'] = max(0, intdiv($earlySeconds, 60));
                     $stayed = intdiv(max(0, $last - $end), 60);
+                    if ($r['extra']) { // asked to come before the usual start: that counts too
+                        $stayed += intdiv(max(0, min($last, $start) - max($first, $dayTs + $plan['from'] * 60)), 60);
+                    }
                     if ($rules['after_hours'] && $stayed >= max(1, $rules['after_min'])) {
                         $r['overtime_after'] = self::rounded($stayed, $rules);
+                    }
+                    if ($r['extra'] && ($stayed >= max(1, $rules['after_min']) || $nowTs >= $dayTs + $plan['to'] * 60)) {
+                        $r['extra_done'] = $stayed >= max(1, $rules['after_min']);
                     }
                 }
                 $r['status'] = $r['late'] > 0 ? 'late' : 'present';
@@ -445,12 +456,16 @@ final class AttendanceEngine
 
         $r['status'] = match (true) {
             $holiday !== null => 'holiday',
+            $r['gift'] => 'company_off',
             $weekend => 'weekend',
             $leave !== null => 'leave',
             $mission !== null => 'mission',
             $date === $today && $nowTs < $start + $s['grace'] * 60 => 'pending',
             default => 'absent',
         };
+        if ($r['extra'] && $offday && $leave === null && $mission === null && $nowTs >= $dayTs + $plan['to'] * 60) {
+            $r['extra_done'] = false; // did not come: nothing is taken off
+        }
         return $r;
     }
 
@@ -465,7 +480,7 @@ final class AttendanceEngine
         $count = 0;
         $since = null;
         foreach (array_reverse($days, true) as $date => $d) {
-            if (in_array($d['status'], ['weekend', 'holiday', 'pending', 'upcoming'], true)) {
+            if (in_array($d['status'], ['weekend', 'company_off', 'holiday', 'pending', 'upcoming'], true)) {
                 continue;
             }
             if ($d['status'] !== 'absent') {
@@ -700,18 +715,18 @@ final class AttendanceEngine
 
     /**
      * Team hours changed for single dates (special days): team id => date => [start, end] in minutes,
-     * or null when the team is off that day.
-     * @return array<int,array<string,?array{0:int,1:int}>>
+     * or null when the team is off that day. The third value says that the time beyond the usual hours is overtime.
+     * @return array<int,array<string,?array{0:int,1:int,2:bool}>>
      */
     public static function teamDays(string $from, string $to): array
     {
         $out = [];
-        foreach (DB::all('SELECT team_id, work_date, start_time, end_time FROM team_days WHERE work_date BETWEEN ? AND ?', [$from, $to]) as $r) {
+        foreach (DB::all('SELECT team_id, work_date, start_time, end_time, extra FROM team_days WHERE work_date BETWEEN ? AND ?', [$from, $to]) as $r) {
             $hours = null;
             if ($r['start_time'] !== null && $r['end_time'] !== null) {
                 $start = self::toMinutes($r['start_time']);
                 $end = self::toMinutes($r['end_time']);
-                $hours = [$start, $end <= $start ? $end + 1440 : $end];
+                $hours = [$start, $end <= $start ? $end + 1440 : $end, (bool) $r['extra']];
             }
             $out[(int) $r['team_id']][$r['work_date']] = $hours;
         }
@@ -721,30 +736,51 @@ final class AttendanceEngine
     /**
      * The hours an employee works on a date: their team's special day (or that of the team it sits in) when there is
      * one, else their usual hours for that day of the week. A day off keeps the usual start, so punches still land.
-     * @return array{start:int,end:int,off:bool,special:bool}
+     *
+     * start and end are the hours that must be worked (lateness, early leave, absence); from and to are the hours the
+     * team was told. They differ on a special day whose time beyond the usual hours is overtime (extra): told 9–7 instead
+     * of 9–5, the day still ends at 5 and what follows is overtime; told to come on a day off, it stays a day off.
+     * gift: the company gave the team a day off on a day it usually works.
+     * @return array{start:int,end:int,from:int,to:int,off:bool,special:bool,extra:bool,gift:bool}
      */
     public static function dayPlan(array $emp, string $date, array $teamDays): array
     {
         $s = $emp['shift'];
+        $usual = $s['days'][(int) gmdate('w', wall_ts($date . ' 00:00:00'))] ?? null;
+        $plan = static fn (array $must, bool $off, bool $special = false, bool $extra = false, ?array $told = null, bool $gift = false): array => [
+            'start' => $must[0], 'end' => $must[1], 'from' => $told[0] ?? $must[0], 'to' => $told[1] ?? $must[1],
+            'off' => $off, 'special' => $special, 'extra' => $extra, 'gift' => $gift,
+        ];
         foreach (['team_id', 'team_parent_id'] as $key) {
             $team = (int) ($emp[$key] ?? 0);
-            if ($team && isset($teamDays[$team]) && array_key_exists($date, $teamDays[$team])) {
-                $hours = $teamDays[$team][$date];
-                return $hours
-                    ? ['start' => $hours[0], 'end' => $hours[1], 'off' => false, 'special' => true]
-                    : ['start' => $s['start'], 'end' => $s['end'], 'off' => true, 'special' => true];
+            if (!$team || !isset($teamDays[$team]) || !array_key_exists($date, $teamDays[$team])) {
+                continue;
             }
+            $told = $teamDays[$team][$date];
+            if ($told === null) {
+                return $plan([$s['start'], $s['end']], true, true, gift: $usual !== null);
+            }
+            if (!$told[2]) { // an ordinary day at other hours
+                return $plan($told, false, true);
+            }
+            if ($usual === null) {
+                return $plan($told, true, true, true);
+            }
+            $length = $usual[1] - $usual[0];
+            $must = match (true) {
+                $told[0] <= $usual[0] && $told[1] >= $usual[1] => $usual,          // stays later, or comes earlier too
+                $told[1] - $told[0] > $length => [$told[0], $told[0] + $length],   // moved and longer: overtime after the usual length
+                default => $told,                                                 // moved only, or shorter
+            };
+            return $plan($must, false, true, true, $told);
         }
-        $hours = $s['days'][(int) gmdate('w', wall_ts($date . ' 00:00:00'))] ?? null;
-        return $hours
-            ? ['start' => $hours[0], 'end' => $hours[1], 'off' => false, 'special' => false]
-            : ['start' => $s['start'], 'end' => $s['end'], 'off' => true, 'special' => false];
+        return $usual ? $plan($usual, false) : $plan([$s['start'], $s['end']], true);
     }
 
-    /** The name of the holiday the employee gets off on a date, if any (a special working day of their team overrides it). */
+    /** The name of the holiday the employee gets off on a date, if any. An ordinary special working day of their team overrides it; on one with overtime the holiday stays, and its work is overtime. */
     public static function holidayFor(array $holidays, array $emp, string $date, array $plan): ?string
     {
-        if (!isset($holidays[$date]) || ($plan['special'] && !$plan['off'])) {
+        if (!isset($holidays[$date]) || ($plan['special'] && !$plan['off'] && !$plan['extra'])) {
             return null;
         }
         return self::holidayApplies($holidays[$date], $emp) ? $holidays[$date]['name'] : null;
@@ -800,7 +836,7 @@ final class AttendanceEngine
     public static function windowStart(array $emp, string $date, ?array $teamDays = null): int
     {
         $teamDays ??= self::teamDays($date, $date);
-        return wall_ts($date . ' 00:00:00') + self::dayPlan($emp, $date, $teamDays)['start'] * 60 - self::PRE_SHIFT_SECONDS;
+        return wall_ts($date . ' 00:00:00') + self::dayPlan($emp, $date, $teamDays)['from'] * 60 - self::PRE_SHIFT_SECONDS;
     }
 
     /**

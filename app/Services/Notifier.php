@@ -302,9 +302,11 @@ final class Notifier
                 'body' => __('From :name', [':name' => $d['by'] ?? 'HR']) . (!empty($d['attachment']) ? ' · ' . __('with an attachment') : '')],
             'team_day' => !empty($d['off'])
                 ? ['title' => __('Your team is off on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
-                    'body' => (string) ($d['note'] ?? '') ?: __(':team does not work that day.', [':team' => $d['team'] ?? ''])]
+                    'body' => __('A day off from the company for :team. It is not taken from your leave balance.', [':team' => $d['team'] ?? ''])
+                        . (!empty($d['note']) ? ' ' . $d['note'] : '')]
                 : ['title' => __('Your team works on :date', [':date' => self::days($d['from'] ?? '', $d['to'] ?? $d['from'] ?? '')]),
                     'body' => __(':team works :hours that day.', [':team' => $d['team'] ?? '', ':hours' => times12($d['hours'] ?? '')])
+                        . (!empty($d['extra']) ? ' ' . __('The time beyond your usual hours is overtime.') : '')
                         . (!empty($d['note']) ? ' ' . $d['note'] : '')],
             'numbers_linked' => ['title' => __('Terminal numbers linked by employee code: :n', [':n' => (int) ($d['n'] ?? 0)]),
                 'body' => __('Each one now belongs to the employee whose code is that number. Open the list to check the names.')],

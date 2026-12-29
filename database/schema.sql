@@ -383,6 +383,7 @@ CREATE TABLE IF NOT EXISTS team_days (
   work_date  DATE NOT NULL,
   start_time TIME NULL,
   end_time   TIME NULL,
+  extra      TINYINT(1) NOT NULL DEFAULT 1,       -- the time beyond the team's usual hours is overtime; 0 = an ordinary working day
   note       VARCHAR(160) NULL,
   created_by INT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

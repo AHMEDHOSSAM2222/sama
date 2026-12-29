@@ -239,8 +239,8 @@ $punch($fD, '2025-03-07 05:30:00'); // worked through the night: after Thursday'
 foreach (['2025-03-02 08:00:00', '2025-03-02 14:00:00', '2025-03-08 11:30:00', '2025-03-08 15:00:00'] as $t) {
     $punch($sC, $t);
 }
-DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-08', 'start_time' => '11:00:00', 'end_time' => '15:00:00']); // comes in on a Saturday
-DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-09', 'start_time' => '08:00:00', 'end_time' => '12:00:00']); // and works the holiday
+DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-08', 'start_time' => '11:00:00', 'end_time' => '15:00:00', 'extra' => 0]); // comes in on a Saturday
+DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => '2025-03-09', 'start_time' => '08:00:00', 'end_time' => '12:00:00', 'extra' => 0]); // and works the holiday
 DB::insert('team_days', ['team_id' => $crewF, 'work_date' => '2025-03-12', 'start_time' => null, 'end_time' => null]); // Crew F is off one Wednesday
 
 test('team hours replace the members\' shifts: Friday is a working day, with its own hours and the team\'s grace', function () use ($fA) {
@@ -251,7 +251,7 @@ test('team hours replace the members\' shifts: Friday is a working day, with its
     $d = AttendanceEngine::compute('2025-03-06', '2025-03-12')[$fA]['days'];
     assert_eq(['present', 0], [$d['2025-03-06']['status'], $d['2025-03-06']['late']], 'inside the 5-minute grace');
     assert_eq(['late', 20, 0, '2025-03-07 10:00:00'], [$d['2025-03-07']['status'], $d['2025-03-07']['late'], $d['2025-03-07']['early'], $d['2025-03-07']['shift_start']]);
-    assert_eq(['weekend', 'holiday', 'absent', 'weekend'], [$d['2025-03-08']['status'], $d['2025-03-09']['status'], $d['2025-03-10']['status'], $d['2025-03-12']['status']]);
+    assert_eq(['weekend', 'holiday', 'absent', 'company_off'], [$d['2025-03-08']['status'], $d['2025-03-09']['status'], $d['2025-03-10']['status'], $d['2025-03-12']['status']]);
     assert_eq([false, true], [$d['2025-03-11']['special'], $d['2025-03-12']['special']], 'the day off is a special day');
 });
 test('a team inside a team without hours of its own follows the outer team', function () use ($fB) {
@@ -274,6 +274,92 @@ test('special days: a Sunday-only team works a Saturday and a holiday, other day
 test('leave days follow the team\'s week and its special days', function () use ($fA, $sC) {
     assert_eq(4.0, (float) LeaveService::workingDays($fA, '2025-03-06', '2025-03-12'), 'Thu, Fri, Mon, Tue');
     assert_eq(3.0, (float) LeaveService::workingDays($sC, '2025-03-02', '2025-03-09'), 'Sunday, the special Saturday and the holiday it works');
+});
+test('special days with overtime: staying until 7, coming in on the day off or a holiday, and nothing taken off for not doing it', function () use ($punch) {
+    $keep = [Settings::get('overtime_mode'), Settings::get('overtime_after_minutes'), Settings::get('overtime_min_minutes')];
+    foreach (['overtime_mode' => 'hours', 'overtime_after_minutes' => '30', 'overtime_min_minutes' => '30', 'missing_punch_days' => '0.5'] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    Settings::flush();
+    $n = 0;
+    $try = static function (string $date, ?array $told, array $times, int $extra = 1) use (&$n, $punch): array {
+        $team = DB::insert('teams', ['name' => 'Extra ' . ++$n, 'schedule' => AttendanceEngine::encodeSchedule(array_fill_keys([0, 1, 2, 3, 4], [540, 1020]))]);
+        $id = DB::insert('employees', ['code' => "XT-$n", 'first_name' => 'Extra', 'last_name' => "$n", 'hire_date' => '2025-01-01', 'team_id' => $team]);
+        DB::insert('team_days', ['team_id' => $team, 'work_date' => $date, 'start_time' => $told[0] ?? null, 'end_time' => $told[1] ?? null, 'extra' => $extra]);
+        foreach ($times as $t) {
+            $punch($id, "$date $t:00");
+        }
+        return AttendanceEngine::compute($date, $date, ['employee_id' => $id])[$id]['days'][$date] + ['id' => $id];
+    };
+    $sum = static fn (array $d): array => [$d['status'], $d['overtime_after'], $d['overtime_off'], $d['late'] + $d['early'], (float) array_sum($d['cut']), $d['extra_done']];
+    $note = static fn (array $d): string => App\Core\Lang::using('en', static fn () => special_note($d));
+
+    // Tuesday 2025-03-04, usually 9–5
+    $d = $try('2025-03-04', ['09:00', '19:00'], ['09:00', '19:00']);
+    assert_eq(['present', 120, 0, 0, 0.0, true], $sum($d), 'until 7: the two hours are overtime');
+    assert_eq(['2025-03-04 17:00:00', '2025-03-04 19:00:00', 'Overtime until 7:00 PM'], [$d['shift_end'], $d['plan_end'], $note($d)]);
+    $d = $try('2025-03-04', ['09:00', '19:00'], ['09:00', '17:00']);
+    assert_eq(['present', 0, 0, 0, 0.0, false], $sum($d), 'left at 5: no overtime and no deduction');
+    assert_eq('Overtime until 7:00 PM · did not stay', $note($d));
+    $d = $try('2025-03-04', ['09:00', '19:00'], ['09:00', '16:00']);
+    assert_eq(60, $d['early'], 'leaving before 5 is still leaving early');
+    $d = $try('2025-03-04', ['09:00', '19:00'], []);
+    assert_eq('absent', $d['status'], 'the usual day still has to be worked');
+    $d = $try('2025-03-04', ['07:00', '17:00'], ['07:00', '17:00']);
+    assert_eq(['present', 120, 0, 0, 0.0, true], $sum($d), 'two hours before the usual start');
+    $d = $try('2025-03-04', ['07:00', '17:00'], ['09:00', '17:00']);
+    assert_eq(['present', 0, 0, 0, 0.0, false], $sum($d), 'came at the usual time: not late');
+    $d = $try('2025-03-04', ['11:00', '19:00'], ['11:00', '19:00']);
+    assert_eq(['present', 0, 0, 0, 0.0, null], $sum($d), 'the same eight hours at another time are not overtime');
+    assert_eq('Special day', $note($d));
+    $d = $try('2025-03-04', ['11:00', '21:00'], ['11:00', '21:00']);
+    assert_eq(['present', 120, 0, 0, 0.0, true], $sum($d), 'moved and longer: overtime after eight hours');
+    $d = $try('2025-03-04', ['09:00', '19:00'], ['09:00', '17:00'], 0);
+    assert_eq([120, null], [$d['early'], $d['extra_done']], 'unticked: an ordinary day until 7');
+
+    // Friday 2025-03-07, their day off
+    $d = $try('2025-03-07', ['09:00', '17:00'], ['09:00', '17:00']);
+    assert_eq(['present', 0, 480, 0, 0.0, true], $sum($d), 'the whole Friday is overtime');
+    assert_eq('Overtime day', $note($d));
+    $d = $try('2025-03-07', ['10:00', '14:00'], ['10:00', '14:00']);
+    assert_eq(240, $d['overtime_off'], 'four hours of it');
+    $d = $try('2025-03-07', ['09:00', '17:00'], []);
+    assert_eq(['weekend', 0, 0, 0, 0.0, false], $sum($d), 'did not come: not absent');
+    assert_eq('Overtime day · did not come', $note($d));
+    assert_eq(0.0, (float) LeaveService::workingDays($d['id'], '2025-03-07', '2025-03-07'), 'and a leave does not count it');
+    $d = $try('2025-03-07', ['09:00', '17:00'], [], 0);
+    assert_eq('absent', $d['status'], 'unticked: the Friday replaces a working day');
+
+    // Sunday 2025-03-09 is a public holiday
+    $d = $try('2025-03-09', ['09:00', '17:00'], ['09:00', '17:00']);
+    assert_eq([480, true], [$d['overtime_off'], $d['holiday'] !== null], 'a holiday worked');
+    assert_eq('holiday', $try('2025-03-09', ['09:00', '17:00'], [])['status']);
+
+    // a day off from the company
+    $d = $try('2025-03-04', null, []);
+    assert_eq(['company_off', 0, 0, 0, 0.0, null], $sum($d));
+    assert_eq(['Company day off', ''], [App\Core\Lang::using('en', static fn () => day_hours($d)), $note($d)]);
+    assert_eq(0.0, (float) LeaveService::workingDays($d['id'], '2025-03-04', '2025-03-04'), 'not from the leave balance');
+    $d = $try('2025-03-04', null, ['09:00', '17:00']);
+    assert_eq(['present', 0, 480, 0, 0.0, null], $sum($d), 'whoever comes gets overtime');
+    assert_eq('weekend', $try('2025-03-07', null, [])['status'], 'their usual day off stays a day off');
+
+    foreach (['overtime_mode', 'overtime_after_minutes', 'overtime_min_minutes'] as $i => $k) {
+        Settings::set($k, (string) $keep[$i]);
+    }
+    Settings::set('missing_punch_days', '0');
+    Settings::flush();
+});
+test('upgrade: special days already worked keep their count; the coming ones count extra time as overtime', function () use ($sunCrew) {
+    DB::pdo()->exec('ALTER TABLE team_days DROP COLUMN extra');
+    DB::insert('team_days', ['team_id' => $sunCrew, 'work_date' => add_days(today(), 3), 'start_time' => '09:00:00', 'end_time' => '17:00:00']);
+    Settings::set('schema_version', '43');
+    Settings::flush();
+    Installer::migrate();
+    Settings::flush();
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+    assert_eq([0, 1], array_map('intval', [DB::val("SELECT extra FROM team_days WHERE team_id = ? AND work_date = '2025-03-08'", [$sunCrew]), DB::val('SELECT extra FROM team_days WHERE team_id = ? AND work_date > ?', [$sunCrew, today()])]));
+    DB::run('DELETE FROM team_days WHERE team_id = ? AND work_date > ?', [$sunCrew, today()]);
 });
 test('weekly hours are stored as day => [from, to] and read back', function () {
     $days = AttendanceEngine::parseSchedule('{"5":["22:00","06:00"],"0":["09:00","17:00"],"9":["09:00","17:00"],"1":["10:00","10:00"],"2":"x"}');
@@ -3249,6 +3335,25 @@ test('web: HR sets a team\'s weekly hours and a special day on the Team hours pa
     assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'wc.emp' AND n.kind = 'team_day'"), 'the team is told');
     [, $page] = http('GET', "$base/schedules?date=2026-01-03", '', 'text/plain', [$hr]);
     assert_true(str_contains($page, '11:00 AM – 3:00 PM') && str_contains($page, 'Bank visit'), 'Saturday shows the special hours');
+    assert_eq(0, (int) $day['extra'], 'the overtime box was not ticked');
+    $warning = 'Your Settings do not count the time after the shift as overtime';
+    assert_true(str_contains($page, $warning), 'overtime is counted in days here: the page says so');
+    Settings::set('overtime_mode', 'hours');
+    Settings::flush();
+    assert_true(!str_contains(http('GET', "$base/schedules?date=2026-01-03", '', 'text/plain', [$hr])[1], $warning));
+    $post('/schedules/days', ['date' => '2026-01-05', 'team_ids' => [$team], 'kind' => 'work', 'from_time' => '09:00', 'to_time' => '19:00', 'extra' => 1, 'notify' => 1]);
+    Settings::set('overtime_mode', 'days');
+    Settings::flush();
+    $post('/schedules/days', ['date' => '2026-01-06', 'team_ids' => [$team], 'kind' => 'off', 'extra' => 1, 'notify' => 1]);
+    assert_eq([['2026-01-05', 1], ['2026-01-06', 0]], array_map(static fn ($r) => [$r['work_date'], (int) $r['extra']],
+        DB::all("SELECT work_date, extra FROM team_days WHERE team_id = ? AND work_date BETWEEN '2026-01-05' AND '2026-01-06' ORDER BY work_date", [$team])));
+    [, $page] = http('GET', "$base/schedules?date=2026-01-05", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '9:00 AM – 7:00 PM') && str_contains($page, 'Overtime done by 0 of 1'), 'who did the overtime');
+    [, $page] = http('GET', "$base/schedules?date=2026-01-06", '', 'text/plain', [$hr]);
+    assert_true(str_contains($page, '<small class="muted">Company day off'), 'the team is off, by the company');
+    $told = web_login($base, 'wc.emp', 'wcpass123');
+    [, $page] = http('GET', "$base/notifications", '', 'text/plain', [$told]);
+    assert_true(str_contains($page, 'The time beyond your usual hours is overtime.') && str_contains($page, 'It is not taken from your leave balance.'), 'both are explained to the team');
     $post('/schedules/days', ['date' => '2026-01-04', 'team_ids' => [$team], 'kind' => 'work', 'from_time' => '', 'to_time' => '15:00']);
     assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM team_days WHERE team_id = ? AND work_date = '2026-01-04'", [$team]), 'hours are needed for a working day');
 

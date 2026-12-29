@@ -62,6 +62,7 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
         <?php if ($cut['penalty'] > 0): ?><small style="color:var(--danger)"><?= e(__('Violation')) ?>: <?= e(day_part($cut['penalty'])) ?></small><?php endif; ?>
         <?php if ($d['overtime']): ?><small style="color:var(--ok)"><?= e($d['overtime'] < 1 ? __('Half an overtime day') : __('Overtime day')) ?></small><?php endif; ?>
         <?php if ($ot = $d['overtime_off'] + $d['overtime_after']): ?><small style="color:var(--ok)"><?= e(__('Overtime')) ?> <?= e(fmt_minutes($ot)) ?></small><?php endif; ?>
+        <?php if ($d['extra'] && ($note = special_note($d)) !== ''): ?><small class="muted"><?= e($note) ?></small><?php endif; ?>
         <?php if ($d['holiday']): ?><small class="muted"><?= e($d['holiday']) ?></small><?php elseif ($d['leave'] && !$d['punches']): ?><small class="muted"><?= e($d['leave']['name']) ?></small><?php endif; ?>
         <?php if ($d['mission']): ?><small style="color:var(--info)"><?= icon('globe') ?> <?= e($d['mission']) ?></small><?php endif; ?>
         <?php if ($d['permission']): ?><small class="muted"><?= e(__('Permission')) ?> <?= e(fmt_minutes($d['permission'])) ?></small><?php endif; ?>

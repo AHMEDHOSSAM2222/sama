@@ -241,7 +241,7 @@ tr.group-row .group-label { position: sticky; inset-inline-start: 0; max-width: 
 .badge-present, .badge-approved, .badge-active, .badge-done, .badge-finalized, .badge-online { background: var(--ok-soft); color: var(--ok); }
 .badge-late, .badge-pending, .badge-draft, .badge-sent { background: var(--warn-soft); color: var(--warn); }
 .badge-absent, .badge-rejected, .badge-failed, .badge-offline { background: var(--danger-soft); color: var(--danger); }
-.badge-leave, .badge-holiday, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
+.badge-leave, .badge-holiday, .badge-company_off, .badge-info, .badge-mission { background: var(--info-soft); color: var(--info); }
 .badge-neutral, .badge-left, .badge-closed { background: var(--neutral-soft); color: var(--muted); }
 .badge-open { background: var(--info-soft); color: var(--info); }
 .badge-submitted { background: var(--info-soft); color: var(--info); }
@@ -502,7 +502,7 @@ tr.team-row:hover td { background: var(--surface-2); }
 .heat-present { background: var(--ok-soft); color: var(--ok); }
 .heat-late { background: var(--warn-soft); color: var(--warn); }
 .heat-absent { background: var(--danger-soft); color: var(--danger); }
-.heat-leave, .heat-holiday, .heat-mission { background: var(--info-soft); color: var(--info); }
+.heat-leave, .heat-holiday, .heat-company_off, .heat-mission { background: var(--info-soft); color: var(--info); }
 .heat-weekend, .heat-not_hired, .heat-upcoming, .heat-pending { background: var(--neutral-soft); color: var(--faint); }
 .monthly-grid td, .monthly-grid th { padding: 4px 3px; text-align: center; }
 .monthly-grid td:first-child, .monthly-grid th:first-child { text-align: start; padding-inline: 12px; position: sticky; inset-inline-start: 0; background: var(--surface); z-index: 1; min-width: 180px; }
