@@ -4,3 +4,14 @@ Options -Indexes
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [QSA,L]
 </IfModule>
+# XAMPP's Apache answers 150 connections at once and holds each of them for 5 more seconds after its page has arrived. A browser
+# opens several, so a few dozen people signing in together would leave no room for the others. Close them at once instead.
+<IfModule mod_setenvif.c>
+    SetEnvIf Request_URI "^" nokeepalive
+</IfModule>
+# Styles, scripts and pictures carry their version in the address (?v=…): browsers need not ask for them on every page.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|png|svg|ico|woff2)$">
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>

@@ -2111,6 +2111,31 @@ test('pull terminal: a terminal that stalls once while sending punches is asked 
     }
 });
 
+test('database: with every connection taken a page waits for a free one; other errors are not tried again', function () {
+    $error = static function (int $code): \PDOException {
+        $e = new \PDOException("[$code]");
+        $e->errorInfo = ['HY000', $code, 'x'];
+        return $e;
+    };
+    $tries = 0;
+    assert_eq('open', App\Core\DB::whenFree(static function () use (&$tries, $error) {
+        return ++$tries < 3 ? throw $error(1040) : 'open';
+    }));
+    assert_eq(3, $tries, 'too many connections: tried until one was free');
+    foreach ([[1040, 0.0], [1045, 15.0]] as [$code, $seconds]) { // the time is over; a wrong password
+        $tries = 0;
+        $thrown = null;
+        try {
+            App\Core\DB::whenFree(static function () use (&$tries, $error, $code) {
+                $tries++;
+                throw $error($code);
+            }, $seconds);
+        } catch (\PDOException $e) {
+            $thrown = $e->errorInfo[1];
+        }
+        assert_eq([$code, 1], [$thrown, $tries]);
+    }
+});
 test('database: a connection MySQL closed meanwhile (a terminal that took long) is opened again, with its named locks', function () {
     $idle = DB::$idle;
     try {

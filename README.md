@@ -544,6 +544,17 @@ Load-tested with **2,012 employees** (each with a login), **500,000 fingerprint 
 | Payroll for 2,012 employees | under 1 second, 18 MB of memory |
 | Long lists (employees, attendance, users, requests, payslips) | 100 rows per page; a page opens in under half a second on an ordinary office PC. Excel exports always contain everyone |
 
+**300 people at the same time.** Tried with 300 employees, each with their own login and a browser's connections, together with HR, an admin, team leaders approving and punches arriving from three terminals; a year of punches (146,000) in the database; Apache and MySQL set up as in XAMPP (150 connections, 151 database connections, 16M, no OPcache) on a Linux computer with 4 cores and 16 GB, on its own network:
+
+| | |
+|---|---|
+| Everyone signs in in the same second | the last one is in after about 10 seconds; checking 300 passwords is what takes the time |
+| 40 seconds of normal use after that (a page every 2–6 seconds each) | most pages in 0.02–0.05 s, no errors |
+| All 300 open *My day* in the same second | everyone has it in under 3 s |
+| All 300 send a leave in the same second, clicking twice | 300 saved, the 300 second clicks refused, none lost |
+
+Two things made this work: `public/.htaccess` closes a connection as soon as its page has arrived (Apache keeps it for 5 more seconds otherwise, and 300 browsers fill its 150 places: pages waited up to 23 s and some styles never came), and a page that finds every MySQL connection taken waits for one instead of showing an error.
+
 For a large company: in XAMPP's `my.ini` raise `innodb_buffer_pool_size` (XAMPP ships with 16M) to `512M`–`1G`, and keep PHP's `memory_limit` at `256M` or more.
 
 ## Tests

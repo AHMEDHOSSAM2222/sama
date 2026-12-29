@@ -34,15 +34,34 @@ final class DB
         if (self::$pdo === null) {
             $c = App::config('db');
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $c['host'], $c['port'], $c['name']);
-            self::$pdo = new PDO($dsn, $c['user'], $c['pass'], [
+            self::$pdo = self::whenFree(static fn () => new PDO($dsn, $c['user'], $c['pass'], [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES   => false,
-            ]);
+            ]));
             self::$pdo->exec("SET sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'");
         }
         self::$used = microtime(true);
         return self::$pdo;
+    }
+
+    /**
+     * Opens a connection; while MySQL has as many as it allows (151 in XAMPP, reached when everyone signs in at once), waits
+     * for one to be free instead of failing: each page needs its own for a moment only.
+     */
+    public static function whenFree(callable $open, float $seconds = 15.0): mixed
+    {
+        $until = microtime(true) + $seconds;
+        while (true) {
+            try {
+                return $open();
+            } catch (\PDOException $e) {
+                if ((int) ($e->errorInfo[1] ?? $e->getCode()) !== 1040 || microtime(true) >= $until) {
+                    throw $e;
+                }
+                usleep(random_int(50_000, 200_000));
+            }
+        }
     }
 
     public static function setPdo(?PDO $pdo): void
