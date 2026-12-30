@@ -13,7 +13,7 @@ $atWork = count(array_filter($rows, static fn ($r) => $r['day']['open']));
   <?= render('team/_picker', ['scope' => $scope, 'team' => $team]) ?>
   <span class="muted"><?= e($scope['title'] ? __(':n employees', [':n' => $size]) : __(':n people in your team', [':n' => $size])) ?></span>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/team', ['team_id' => $team, 'date' => $date, 'status' => $status, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/team', ['team_id' => $team, 'date' => $date, 'status' => $status]) ?>
 </form>
 
 <div class="stats">

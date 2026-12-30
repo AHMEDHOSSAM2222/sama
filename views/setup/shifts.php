@@ -25,6 +25,7 @@ $values = static function (array $s): string {
 $new = ['name' => '', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 15, 'weekend_days' => AttendanceEngine::defaultShift()['weekend_days'], 'late_rules' => null];
 ?>
 <div class="toolbar"><span class="hint"><?= e(__('Employees without a shift use the default shift (set in Settings).')) ?></span><span class="spacer"></span>
+  <?php if ($can): ?><?= export_buttons('/reports/shifts') ?><?php endif; ?>
   <?php if ($can): ?><button type="button" class="btn btn-primary" data-open="shift-dialog" data-action="<?= e(url('/shifts')) ?>" data-title="<?= e(__('New shift')) ?>" data-values="<?= $values($new) ?>"><?= icon('plus') ?> <?= e(__('New shift')) ?></button><?php endif; ?></div>
 <?php if (!$shifts): ?><div class="card"><div class="empty-state"><?= e(__('No shifts yet.')) ?></div></div><?php else: ?>
 <div class="shift-cards">

@@ -1,6 +1,6 @@
 <div class="grid grid-sidebar">
   <div class="card">
-    <div class="card-header"><h2><?= e(__('My missions')) ?></h2></div>
+    <div class="card-header"><h2><?= e(__('My missions')) ?></h2><?= export_buttons('/me/missions', [], true) ?></div>
     <?php if (!$rows): ?><div class="empty-state"><?= e(__('No missions.')) ?></div><?php else: ?>
     <div class="table-wrap"><table>
       <thead><tr><th><?= e(__('Destination')) ?></th><th><?= e(__('Dates')) ?></th><th><?= e(__('Time')) ?></th><th><?= e(__('Status')) ?></th><th></th></tr></thead>

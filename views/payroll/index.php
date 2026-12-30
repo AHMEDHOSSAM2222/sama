@@ -13,6 +13,7 @@
 <?php endif; ?>
 
 <div class="card">
+  <?php if ($runs): ?><div class="card-header"><h2><?= e(__('Months')) ?></h2><?= export_buttons('/reports/payroll-months', ['year' => substr($runs[0]['period'], 0, 4)], true) ?></div><?php endif; ?>
   <?php if (!$runs): ?>
     <div class="empty-state"><?= e(__('No payroll runs yet.')) ?></div>
   <?php else: ?>

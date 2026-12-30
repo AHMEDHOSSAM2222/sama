@@ -5,7 +5,7 @@
       <?= render('employees/_balances', ['balances' => $balances, 'absent' => $absent, 'compact' => false]) ?>
     </div>
     <div class="card">
-      <div class="card-header"><h2><?= e(__('My requests')) ?></h2></div>
+      <div class="card-header"><h2><?= e(__('My requests')) ?></h2><?= export_buttons('/me/leaves', [], true) ?></div>
       <?php if (!$requests): ?><div class="card-body muted"><?= e(__('No leave requests.')) ?></div><?php else: ?>
       <div class="table-wrap"><table>
         <thead><tr><th><?= e(__('Type')) ?></th><th><?= e(__('Dates')) ?></th><th class="right"><?= e(__('Days')) ?></th><th><?= e(__('Status')) ?></th><th></th></tr></thead>

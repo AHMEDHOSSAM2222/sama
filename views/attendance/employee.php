@@ -14,6 +14,8 @@ $firstDow = (int) gmdate('w', wall_ts($month . '-01 00:00:00'));
   <form method="get" action="<?= e(url($monthUrl)) ?>"><?php foreach ($extraQuery as $k => $v): ?><input type="hidden" name="<?= e($k) ?>" value="<?= e($v) ?>"><?php endforeach; ?><input type="month" name="month" value="<?= e($month) ?>" data-autosubmit></form>
   <a class="btn btn-sm" href="<?= e(url($monthUrl, $extraQuery + ['month' => $next])) ?>">›</a>
   <span class="muted"><?= e(__('Shift')) ?>: <?= e($emp['shift']['name']) ?> (<?= e($emp['shift']['label']) ?>)</span>
+  <span class="spacer"></span>
+  <?= export_buttons($monthUrl, $extraQuery + ['month' => $month]) ?>
   <?php if ($adjust['can']): ?><span class="spacer"></span><button type="button" class="btn" data-open="add-violation"><?= icon('plus') ?> <?= e(__('Record a violation')) ?></button>
   <?php if ($total['absent'] || $total['overtime'] || $total['overtime_off'] || $total['overtime_after']): ?><button type="button" class="btn btn-primary" data-open="adjust-month"><?= icon('edit') ?> <?= e(__('Adjust the month')) ?></button><?php endif; ?><?php endif; ?>
 </div>

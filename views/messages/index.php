@@ -1,5 +1,7 @@
 <div class="toolbar">
   <span class="muted"><?= e(__('Messages go to the employees\' "My messages" page and the bell, and by email to those with an email address.')) ?></span>
+  <span class="spacer"></span>
+  <?= export_buttons('/messages') ?>
   <a class="btn btn-primary" href="<?= e(url('/messages/new')) ?>"><?= icon('plus') ?> <?= e(__('New message')) ?></a>
 </div>
 <div class="card">

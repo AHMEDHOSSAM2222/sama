@@ -25,7 +25,8 @@ $base = '/payroll/' . $run['id'];
   <?php elseif ($submitted && $canPrepare): ?>
     <form method="post" action="<?= e(url($base . '/withdraw')) ?>" data-confirm="<?= e(__('Take this payroll back from Finance to change it?')) ?>"><?= csrf_field() ?><button class="btn"><?= e(__('Take back')) ?></button></form>
   <?php endif; ?>
-  <a class="btn" href="<?= e(url($base . '/export', array_filter($filter))) ?>"><?= icon('download') ?> Excel</a>
+  <a class="btn" href="<?= e(url($base . '/payslips', array_filter($filter))) ?>" download><?= icon('download') ?> <?= e(__('All payslips (PDF)')) ?></a>
+  <?= export_buttons($base . '/export', $filter) ?>
 </div>
 
 <?php if ($draft && $run['finance_note']): ?>

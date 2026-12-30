@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Core\Settings;
 use App\Services\LeaveService;
+use App\Services\Reports;
 use App\Services\Workflow;
 
 final class LeaveController
@@ -15,6 +16,7 @@ final class LeaveController
     {
         Auth::requirePermission(...Auth::SEE_REQUESTS);
         $status = (string) input('status', 'pending');
+        Reports::sendIfAsked('leaves', ['status' => $status]);
         $where = '1=1';
         $params = [];
         if (in_array($status, ['pending', 'approved', 'rejected', 'cancelled'], true)) {
@@ -106,6 +108,7 @@ final class LeaveController
     {
         Auth::requirePermission(...Auth::SEE_REQUESTS);
         $year = (int) (input_int('year') ?? date('Y'));
+        Reports::sendIfAsked('leave-balances', ['year' => $year]);
         $types = DB::all('SELECT * FROM leave_types ORDER BY name');
         $all = DB::all("SELECT id, code, first_name, last_name, hire_date, birth_date, national_id FROM employees WHERE status = 'active' ORDER BY first_name, last_name");
         // whose age is not known, while it could give them the leave of long service

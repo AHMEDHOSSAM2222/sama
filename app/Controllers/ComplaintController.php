@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Services\Complaint;
+use App\Services\Reports;
 
 /** Complaints and private requests: the employee's side (My complaints and requests) and the side of HR, the admin and the CEO. */
 final class ComplaintController
@@ -61,6 +62,7 @@ final class ComplaintController
     {
         $this->staff();
         $status = in_array(input('status'), ['open', 'closed', 'all'], true) ? (string) input('status') : 'open';
+        Reports::sendIfAsked('complaints', ['status' => $status]);
         [$rows, $pager] = paginate(DB::all(
             "SELECT c.*, e.first_name, e.last_name, e.code, d.name AS department,
                     h.username AS handler_username, CONCAT(he.first_name, ' ', he.last_name) AS handler_name,

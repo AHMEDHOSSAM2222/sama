@@ -26,7 +26,7 @@ $badge = static function (array $r) use ($stateLabel): string {
   <?php if ($pullDevices): ?>
     <form method="post" action="<?= e(url('/devices/link/read')) ?>"><?= csrf_field() ?><button class="btn"><?= icon('sync') ?> <?= e(__('Read names from the terminals')) ?></button></form>
   <?php endif; ?>
-  <a class="btn" href="<?= e(url('/devices/link', array_filter(['show' => $show === 'all' ? null : $show, 'q' => $q !== '' ? $q : null]) + ['export' => 1])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/devices/link', ['show' => $show === 'all' ? null : $show, 'q' => $q !== '' ? $q : null]) ?>
 </div>
 
 <div class="stats">

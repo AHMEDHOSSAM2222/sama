@@ -1,5 +1,5 @@
 <div class="card" style="margin-bottom:16px">
-  <div class="card-header"><h2><?= e(__('Waiting for my approval')) ?></h2><span class="badge badge-pending"><?= count($mine) ?></span></div>
+  <div class="card-header"><h2><?= e(__('Waiting for my approval')) ?></h2><span class="badge badge-pending"><?= count($mine) ?></span><?php if ($mine || $others): ?><?= export_buttons('/approvals', [], true) ?><?php endif; ?></div>
   <?php if (!$mine): ?>
     <div class="empty-state"><?= e(__('Nothing is waiting for you.')) ?></div>
   <?php else: ?>

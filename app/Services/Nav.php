@@ -69,6 +69,7 @@ final class Nav
             $item($can(...Auth::SEE_PAYROLL), '/payroll', 'Payroll', $can('payroll_approve')
                 ? (int) DB::val("SELECT COUNT(*) FROM payroll_runs WHERE status = 'submitted'") : 0), // waiting for Finance
         ]);
+        $add('reports', 'Reports', 'report', [$item($staff && Reports::forUser($user), '/reports', 'All reports')]);
         $add('complaints', 'Complaints', 'chat', [
             $item($handles || $ceo, '/complaints', 'Complaints and requests', $handles || $ceo ? Complaint::unreadForHr() : 0),
         ]);
@@ -105,7 +106,7 @@ final class Nav
                 $add('day', 'My day', 'fingerprint', [$day, $finger]);
             }
             if ($head || Team::size($emp)) {
-                $add('team', $head ? 'My teams' : 'My team', 'users', [$item(true, '/team', $head ? 'My teams' : 'My team')]);
+                $add('team', $head ? 'My teams' : 'My team', 'users', [$item(true, '/team', $head ? 'My teams' : 'My team'), $item(!$staff && Reports::forUser($user), '/reports', 'Reports')]);
             }
             if ($staff) {
                 $add('me', 'My page', 'user', [$day, $month, ...$asks, $slips, $mail, $complaint, $finger]);

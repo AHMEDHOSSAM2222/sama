@@ -5,6 +5,7 @@
     <?php endforeach; ?>
   </div>
   <span class="spacer"></span>
+  <?= export_buttons('/leaves', ['status' => $status]) ?>
   <?php if ($canDecide = App\Core\Auth::can('requests')): ?><button type="button" class="btn btn-primary" data-open="leave-dialog"><?= icon('plus') ?> <?= e(__('New leave')) ?></button><?php endif; ?>
 </div>
 

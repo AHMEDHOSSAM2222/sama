@@ -54,6 +54,16 @@ final class MonthAdjustment
         );
     }
 
+    /** What HR changed in a month for several employees (without what was taken back). @return array<int, list<array>> employee id => changes */
+    public static function ofMonths(array $employeeIds, string $month): array
+    {
+        $out = [];
+        foreach ($employeeIds ? DB::all('SELECT * FROM attendance_adjustments WHERE cancelled_at IS NULL AND period = ? AND employee_id IN (' . DB::in($employeeIds) . ') ORDER BY id DESC', [$month, ...$employeeIds]) : [] as $a) {
+            $out[(int) $a['employee_id']][] = $a;
+        }
+        return $out;
+    }
+
     /**
      * What the month page needs: the list, whether the signed-in user may change it, and if not because the month
      * is locked, why. @return array{list:list<array>, can:bool, locked:?string}

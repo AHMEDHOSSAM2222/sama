@@ -99,6 +99,10 @@ $r->post('/messages', [C\MessageController::class, 'store']);
 $r->get('/messages/{id}', [C\MessageController::class, 'show']);
 $r->get('/messages/{id}/attachment', [C\MessageController::class, 'attachment']);
 
+// Reports
+$r->get('/reports', [C\ReportController::class, 'index']);
+$r->get('/reports/{key}', [C\ReportController::class, 'show']);
+
 $r->get('/payroll', [C\PayrollController::class, 'index']);
 $r->post('/payroll', [C\PayrollController::class, 'generate']);
 $r->get('/payroll/{id}', [C\PayrollController::class, 'show']);
@@ -110,6 +114,7 @@ $r->post('/payroll/{id}/approve', [C\PayrollController::class, 'approve']);
 $r->post('/payroll/{id}/return', [C\PayrollController::class, 'sendBack']);
 $r->post('/payroll/{id}/delete', [C\PayrollController::class, 'destroy']);
 $r->get('/payroll/{id}/export', [C\PayrollController::class, 'export']);
+$r->get('/payroll/{id}/payslips', [C\PayrollController::class, 'payslips']);
 $r->get('/payslips/{id}', [C\PayrollController::class, 'payslip']);
 $r->post('/payslips/{id}', [C\PayrollController::class, 'adjust']);
 

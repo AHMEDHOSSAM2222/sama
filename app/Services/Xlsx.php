@@ -274,14 +274,21 @@ final class Xlsx
 
     // ================================================================== writing
 
+    /** Rows above the column names when the file has a head: four lines beside the logo and an empty one. */
+    public const HEAD_ROWS = 5;
+
     /**
-     * Builds an .xlsx file.
+     * Builds an .xlsx file. $head puts a logo (PNG) and up to four lines (company, report, for what, made by) above the table.
      *
-     * @param list<array{name:string,headers:list<string>,rows:iterable<list<mixed>>}> $sheets
+     * @param list<array{name:string,headers:list<string>,rows:iterable<list<mixed>>,totals?:?array<int,mixed>}> $sheets
+     * @param array{logo:string,lines:list<string>}|null $head
      */
-    public static function write(array $sheets, bool $rtl = false): string
+    public static function write(array $sheets, bool $rtl = false, ?array $head = null): string
     {
         $sheetFiles = [];
+        $logo = $head !== null && is_file($head['logo']) ? (string) file_get_contents($head['logo']) : '';
+        $logoSize = str_starts_with($logo, "\x89PNG\r\n\x1a\n") ? unpack('Nw/Nh', substr($logo, 16, 8)) : null;
+        $names = '';
         $overrides = '';
         $sheetEntries = '';
         $rels = '';
@@ -292,7 +299,20 @@ final class Xlsx
             $overrides .= '<Override PartName="/xl/worksheets/sheet' . $n . '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
             $sheetEntries .= '<sheet name="' . self::esc($name) . '" sheetId="' . $n . '" r:id="rId' . $n . '"/>';
             $rels .= '<Relationship Id="rId' . $n . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' . $n . '.xml"/>';
-            $sheetFiles["xl/worksheets/sheet$n.xml"] = self::sheetXml($sheet['headers'], $sheet['rows'], $rtl);
+            $sheetFiles["xl/worksheets/sheet$n.xml"] = self::sheetXml($sheet['headers'], $sheet['rows'], $rtl, $head['lines'] ?? null, $sheet['totals'] ?? null, $logoSize !== null, $sheet['bold'] ?? []);
+            if ($head !== null) { // the column names again on every printed page
+                $first = self::HEAD_ROWS + 1;
+                $names .= '<definedName name="_xlnm.Print_Titles" localSheetId="' . $i . '">\'' . self::esc(str_replace("'", "''", $name)) . "'!\$$first:\$$first</definedName>";
+            }
+            if ($logoSize !== null) {
+                $overrides .= '<Override PartName="/xl/drawings/drawing' . $n . '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>';
+                $sheetFiles["xl/worksheets/_rels/sheet$n.xml.rels"] = self::rel('drawing', "../drawings/drawing$n.xml");
+                $sheetFiles["xl/drawings/_rels/drawing$n.xml.rels"] = self::rel('image', '../media/logo.png');
+                $sheetFiles["xl/drawings/drawing$n.xml"] = self::logoXml($logoSize);
+            }
+        }
+        if ($logoSize !== null) {
+            $sheetFiles['xl/media/logo.png'] = $logo;
         }
         $count = count($sheets);
         $rels .= '<Relationship Id="rId' . ($count + 1) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
@@ -302,7 +322,7 @@ final class Xlsx
         $files['[Content_Types].xml'] = $head
             . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-            . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
             . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             . $overrides . '</Types>';
@@ -311,40 +331,110 @@ final class Xlsx
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
             . '</Relationships>';
         $files['xl/workbook.xml'] = $head
-            . '<workbook xmlns="' . self::NS . '" xmlns:r="' . self::NS_R . '"><sheets>' . $sheetEntries . '</sheets></workbook>';
+            . '<workbook xmlns="' . self::NS . '" xmlns:r="' . self::NS_R . '"><sheets>' . $sheetEntries . '</sheets>' . ($names !== '' ? '<definedNames>' . $names . '</definedNames>' : '') . '</workbook>';
         $files['xl/_rels/workbook.xml.rels'] = $head
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $rels . '</Relationships>';
+        // The cells of a file with a head: text from the reading side, numbers and times in the middle, money with thousands, a thin line below
+        $start = '<alignment horizontal="' . ($rtl ? 'right' : 'left') . '" vertical="center"/>';
+        $middle = '<alignment horizontal="center" vertical="center"/>';
+        $xf = static fn (int $font, int $fill, int $border, int $format, string $align): string => "<xf numFmtId=\"$format\" fontId=\"$font\" fillId=\"$fill\" borderId=\"$border\" xfId=\"0\""
+            . " applyNumberFormat=\"1\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\">$align</xf>";
         $files['xl/styles.xml'] = $head
             . '<styleSheet xmlns="' . self::NS . '">'
-            . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            . '<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>'
+            . '<font><b/><sz val="14"/><name val="Calibri"/></font><font><b/><sz val="13"/><color rgb="FF8A6D00"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF6B665A"/><name val="Calibri"/></font></fonts>'
             . '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
-            . '<fill><patternFill patternType="solid"><fgColor rgb="FFDDF3EF"/><bgColor indexed="64"/></patternFill></fill></fills>'
-            . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            . '<fill><patternFill patternType="solid"><fgColor rgb="FFF4E6AE"/><bgColor indexed="64"/></patternFill></fill></fills>'
+            . '<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>'
+            . '<border><left/><right/><top style="medium"><color rgb="FF161512"/></top><bottom/><diagonal/></border>'
+            . '<border><left/><right/><top/><bottom style="thin"><color rgb="FFE4DFD1"/></bottom><diagonal/></border></borders>'
             . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            . '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-            . '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>'
+            . '<cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            . '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+            . $xf(2, 0, 0, 0, $start) . $xf(3, 0, 0, 0, $start) . $xf(4, 0, 0, 0, $start)                      // 2-4 the head's lines
+            . $xf(1, 2, 2, 0, $start) . $xf(1, 2, 2, 0, $middle)                                              // 5-6 column names
+            . $xf(0, 0, 2, 0, $start) . $xf(0, 0, 2, 0, $middle) . $xf(0, 0, 2, 4, $middle)                  // 7-9 text, number, money
+            . $xf(1, 0, 1, 0, $start) . $xf(1, 0, 1, 0, $middle) . $xf(1, 0, 1, 4, $middle) . '</cellXfs>'   // 10-12 the same in the totals
             . '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             . '</styleSheet>';
         return self::zipFiles($files + $sheetFiles);
     }
 
-    private static function sheetXml(array $headers, iterable $rows, bool $rtl): string
+    private static function rel(string $type, string $target): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n" . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' . $type . '" Target="' . $target . '"/></Relationships>';
+    }
+
+    /** The logo in the corner, as high as the four lines beside it. @param array{w:int,h:int} $size */
+    private static function logoXml(array $size): string
+    {
+        $h = 1_040_000;   // 82 points
+        $w = (int) min(1_700_000, $h * $size['w'] / $size['h']);
+        $a = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
+            . '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="' . $a . '"><xdr:oneCellAnchor>'
+            . '<xdr:from><xdr:col>0</xdr:col><xdr:colOff>50000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>30000</xdr:rowOff></xdr:from><xdr:ext cx="' . $w . '" cy="' . (int) ($w * $size['h'] / $size['w']) . '"/>'
+            . '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+            . '<xdr:blipFill><a:blip xmlns:r="' . self::NS_R . '" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+            . '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $w . '" cy="' . $h . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/>'
+            . '</xdr:oneCellAnchor></xdr:wsDr>';
+    }
+
+    private static function sheetXml(array $headers, iterable $rows, bool $rtl, ?array $lines = null, ?array $totals = null, bool $logo = false, array $bold = []): string
     {
         $widths = array_map(static fn ($h) => max(10, min(45, mb_strlen((string) $h) + 4)), $headers);
-        $data = '<row r="1">';
-        foreach (array_values($headers) as $c => $h) {
-            $data .= '<c r="' . self::column($c) . '1" t="inlineStr" s="1"><is><t xml:space="preserve">' . self::esc((string) $h) . '</t></is></c>';
+        $data = $merges = '';
+        $top = 1;
+        if ($lines !== null) {
+            for ($c = 0, $room = 0; $logo && $room < 21; $c++) { // the lines start beside the logo, whatever the widths below them become
+                $room += $widths[$c] ?? 9;
+            }
+            foreach ([24, 22, 18, 18] as $i => $height) {
+                $text = (string) ($lines[$i] ?? '');
+                $data .= '<row r="' . ($i + 1) . '" ht="' . $height . '" customHeight="1">' . ($text === '' ? ''
+                    : '<c r="' . self::column($c) . ($i + 1) . '" t="inlineStr" s="' . min(4, $i + 2) . '"><is><t xml:space="preserve">' . self::esc($text) . '</t></is></c>') . '</row>';
+                $merges .= '<mergeCell ref="' . self::column($c) . ($i + 1) . ':' . self::column($c + 9) . ($i + 1) . '"/>';
+            }
+            $top = self::HEAD_ROWS + 1;
         }
-        $data .= '</row>';
-        $r = 1;
-        foreach ($rows as $row) {
+        $above = $data;
+        $data = '';
+        $middle = []; // columns of numbers: their names stand in the middle too
+        $r = $top;
+        $last = null;
+        if ($totals !== null) {
+            $last = array_map(static fn (int $c) => $totals[$c] ?? null, array_keys(array_values($headers)));
+        }
+        $all = (static function () use ($rows, $last, $bold): iterable {
+            $i = 0;
+            foreach ($rows as $row) {
+                yield in_array($i++, $bold, true) => $row;
+            }
+            if ($last !== null) {
+                yield true => $last;
+            }
+        })();
+        foreach ($all as $isTotal => $row) {
             $r++;
             $data .= '<row r="' . $r . '">';
             foreach (array_values((array) $row) as $c => $v) {
+                $ref = self::column($c) . $r;
+                if ($lines !== null) {
+                    $kind = !is_string($v) || $v === '' ? ($v === null || $v === '' ? 0 : 1)
+                        : (preg_match('/^-?\d{1,10}\.\d\d$/', $v) ? 2 : (int) preg_match('/^[-+]?[\d.,:%\/ ]+( ?(AM|PM|ص|م))?$/u', $v));
+                    $ref .= '" s="' . (($isTotal ? 10 : 7) + $kind);
+                    if (!$isTotal && $v !== null && $v !== '') {
+                        $middle[$c] = ($middle[$c] ?? true) && $kind > 0;
+                    }
+                    if ($v === null || $v === '') {
+                        $data .= '<c r="' . $ref . '"/>';
+                        continue;
+                    }
+                }
                 if ($v === null || $v === '') {
                     continue;
                 }
-                $ref = self::column($c) . $r;
                 if (is_string($v) && preg_match('/^-?(0|[1-9]\d{0,9})(\.\d+)?$/', $v)) {
                     $v = str_contains($v, '.') ? (float) $v : (int) $v; // amounts, minutes; keeps codes like "007" or long IDs as text
                 }
@@ -358,15 +448,26 @@ final class Xlsx
             }
             $data .= '</row>';
         }
+        $names = '<row r="' . $top . '"' . ($lines === null ? '' : ' ht="20" customHeight="1"') . '>';
+        foreach (array_values($headers) as $c => $h) {
+            $style = $lines === null ? 1 : (($middle[$c] ?? false) ? 6 : 5);
+            $names .= '<c r="' . self::column($c) . $top . '" t="inlineStr" s="' . $style . '"><is><t xml:space="preserve">' . self::esc((string) $h) . '</t></is></c>';
+        }
+        $data = $above . $names . '</row>' . $data;
         $cols = '';
         foreach ($widths as $c => $w) {
             $cols .= '<col min="' . ($c + 1) . '" max="' . ($c + 1) . '" width="' . $w . '" customWidth="1"/>';
         }
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' . "\n"
-            . '<worksheet xmlns="' . self::NS . '"><sheetViews><sheetView workbookViewId="0"' . ($rtl ? ' rightToLeft="1"' : '') . '>'
-            . '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+            . '<worksheet xmlns="' . self::NS . '" xmlns:r="' . self::NS_R . '">' . ($lines === null ? '' : '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>') . '<sheetViews><sheetView workbookViewId="0"' . ($rtl ? ' rightToLeft="1"' : '') . '>'
+            . '<pane ySplit="' . $top . '" topLeftCell="A' . ($top + 1) . '" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
             . ($cols !== '' ? '<cols>' . $cols . '</cols>' : '')
-            . '<sheetData>' . $data . '</sheetData></worksheet>';
+            . '<sheetData>' . $data . '</sheetData>'
+            . ($lines === null ? '' : ($r > $top ? '<autoFilter ref="A' . $top . ':' . self::column(count($headers) - 1) . ($r - ($last === null ? 0 : 1)) . '"/>' : '')
+                . '<mergeCells count="4">' . $merges . '</mergeCells><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>'
+                . '<pageSetup paperSize="9" orientation="' . (count($headers) > 7 ? 'landscape' : 'portrait') . '" fitToWidth="1" fitToHeight="0"/>'
+                . ($logo ? '<drawing r:id="rId1"/>' : ''))
+            . '</worksheet>';
     }
 
     private static function column(int $index): string

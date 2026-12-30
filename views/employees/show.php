@@ -25,7 +25,7 @@ if ($tab === 'access') {
   </div>
   <span class="spacer"></span>
   <?php if (App\Core\Auth::can('messages') && $emp['status'] === 'active'): ?><a class="btn" href="<?= e(url('/messages/new?employee=' . $eid)) ?>"><?= icon('mail') ?> <?= e(__('Send a message')) ?></a><?php endif; ?>
-  <a class="btn" href="<?= e(url('/employees/' . $eid . '/export')) ?>"><?= icon('download') ?> <?= e(__('Full record (Excel)')) ?></a>
+  <span class="export-group"><small><?= e(__('Full record')) ?></small> <?= export_buttons('/employees/' . $eid . '/export') ?></span>
   <a class="btn" href="<?= e(url('/employees/' . $eid . '/edit')) ?>"><?= e(__('Edit')) ?></a>
   <?php if ($emp['status'] === 'active'): ?>
   <button type="button" class="btn" data-open="left-dialog"><?= icon('logout') ?> <?= e(__('Left the company')) ?></button>

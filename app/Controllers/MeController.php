@@ -10,6 +10,8 @@ use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
 use App\Services\MonthAdjustment;
+use App\Services\ReportData;
+use App\Services\Reports;
 use App\Services\RequestService;
 use App\Services\Team;
 use App\Services\Workflow;
@@ -124,6 +126,7 @@ final class MeController
         $month = valid_month(input('month')) ? input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
         $id = (int) $user['employee_id'];
+        Reports::sendIfAsked('attendance-days', ['month' => $month, 'from' => $from, 'to' => $to, 'employee_id' => $id]);
         $row = AttendanceEngine::compute($from, $to, ['employee_id' => $id])[$id];
         view('attendance/employee', [
             'title' => __('My attendance'),
@@ -142,6 +145,9 @@ final class MeController
     {
         $user = Auth::requireEmployee();
         $id = (int) $user['employee_id'];
+        if (export_format()) {
+            report_download('leaves-' . today(), __('Leaves'), [ReportData::balance(LeaveService::balances($id, today())), ['name' => 'Leaves'] + Reports::own('leaves', $id)], Reports::employee($id));
+        }
         $requests = DB::all(
             'SELECT lr.*, lt.name AS type_name, lt.color FROM leave_requests lr JOIN leave_types lt ON lt.id = lr.leave_type_id
               WHERE lr.employee_id = ? ORDER BY lr.start_date DESC',
@@ -186,6 +192,7 @@ final class MeController
     {
         $user = Auth::requireEmployee();
         $id = (int) $user['employee_id'];
+        Reports::sendIfAsked('permissions', ['employee_id' => $id]);
         $rows = DB::all('SELECT * FROM permission_requests WHERE employee_id = ? ORDER BY permission_date DESC, from_time DESC', [$id]);
         view('me/permissions', [
             'route' => Workflow::route($id),
@@ -219,6 +226,7 @@ final class MeController
     public function missions(): void
     {
         $user = Auth::requireEmployee();
+        Reports::sendIfAsked('missions', ['employee_id' => (int) $user['employee_id']]);
         $rows = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$user['employee_id']]);
         view('me/missions', [
             'route' => Workflow::route((int) $user['employee_id']),
@@ -263,6 +271,10 @@ final class MeController
     public function payslips(): void
     {
         $user = Auth::requireEmployee();
+        if (export_format()) {
+            $id = (int) $user['employee_id'];
+            report_download('payslips-' . today(), __('Payslips'), ReportData::payslips(['employee_id' => $id, 'sees_pay' => Auth::can(Auth::SEE_PAYROLL)]), Reports::employee($id));
+        }
         view('me/payslips', [
             'title' => __('My payslips'),
             'seesPay' => Auth::can(Auth::SEE_PAYROLL), // employees see their deductions, not their pay

@@ -85,6 +85,7 @@ $dialogValues = static function (array $t): array {
   <?php if ($canEdit): ?>
   <button type="button" class="btn btn-primary" data-open="day-dialog" data-values="<?= e(json_encode(['date' => $date, 'kind' => 'work', 'from_time' => '10:00', 'to_time' => '16:00', 'extra' => 1, 'notify' => 1])) ?>"><?= icon('plus') ?> <?= e(__('Special day')) ?></button>
   <?php endif; ?>
+  <?= export_buttons('/schedules', ['date' => $date] + $filter) ?>
 </form>
 
 <?php if ($branch): ?>

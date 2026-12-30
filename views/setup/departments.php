@@ -6,6 +6,7 @@ $admin = Auth::isAdmin();
 $presets = Auth::ROLE_DEFAULTS;
 ?>
 <div class="toolbar"><span class="spacer"></span>
+  <?= export_buttons('/reports/departments') ?>
   <button type="button" class="btn btn-primary" data-open="dept-dialog" data-action="<?= e(url('/departments')) ?>" data-title="<?= e(__('New department')) ?>"><?= icon('plus') ?> <?= e(__('New department')) ?></button></div>
 <div class="card">
   <?php if (!$departments): ?><div class="empty-state"><?= e(__('No departments yet.')) ?></div><?php else: ?>

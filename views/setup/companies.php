@@ -1,6 +1,7 @@
 <div class="toolbar">
   <span class="hint"><?= e(__('The clients you work for (banks and companies). Each one has its own teams (e.g. Active), each with a team leader, and its own employees. HR chooses every employee\'s client, team, branch and department on the employee page.')) ?></span>
   <span class="spacer"></span>
+  <?= export_buttons('/reports/clients') ?>
   <button type="button" class="btn btn-primary" data-open="company-dialog" data-action="<?= e(url('/companies')) ?>" data-title="<?= e(__('New client')) ?>"><?= icon('plus') ?> <?= e(__('New client')) ?></button></div>
 <div class="card">
   <?php if (!$companies): ?><div class="empty-state"><?= e(__('No clients yet. Add the first one, e.g. a bank you place staff at.')) ?></div><?php else: ?>

@@ -14,6 +14,8 @@ use App\Services\LeaveService;
 use App\Services\MonthAdjustment;
 use App\Services\LoginRole;
 use App\Services\PinLink;
+use App\Services\ReportData;
+use App\Services\Reports;
 use App\Services\RequestService;
 use App\Services\Team;
 use App\Services\Username;
@@ -134,11 +136,15 @@ final class EmployeeController
             }
         }
         if (input('export')) {
-            excel_download(($group ?? 'employees') . '.xlsx',
-                ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Birth date', 'Reference number', 'Address', 'Job title', 'Department', 'Client', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
-                array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], birth_date($e), $e['reference_number'], $e['address'], $e['job_title'],
+            $title = match ($group) { 'core' => __('Core staff'), 'collectors' => __('Collectors'), default => __('Employees') };
+            $name = static fn (string $table, mixed $id): string => is_int($id) ? (string) DB::val("SELECT name FROM $table WHERE id = ?", [$id]) : '';
+            report_download($group ?? 'employees', $title, ['headers' => ['Code', 'First name', 'Last name', 'Email', 'Phone', 'National ID', 'Birth date', 'Reference number', 'Address', 'Job title', 'Department', 'Client', 'Team', 'Branch', 'Shift', 'Hire date', 'Base salary', 'Allowances', 'Device PIN', 'Status', 'Last working day', 'Reason for leaving', 'Note'],
+                'rows' => array_map(static fn ($e) => [$e['code'], $e['first_name'], $e['last_name'], $e['email'], $e['phone'], $e['national_id'], birth_date($e), $e['reference_number'], $e['address'], $e['job_title'],
                     $e['department'], $e['company'], $e['team'] ?? ($e['group_team'] ?? null), $e['branch'], $e['shift_name'], $e['hire_date'], $e['base_salary'], $e['allowances'], $e['device_pin'],
-                    __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees));
+                    __($e['status'] === 'active' ? 'Active' : 'Left'), $e['left_on'], $e['left_reason'] ? __(self::LEFT_REASONS[$e['left_reason']] ?? $e['left_reason']) : '', $e['left_note']], $employees),
+                'excel_only' => ['Email', 'National ID', 'Birth date', 'Reference number', 'Address', 'Client', 'Shift', 'Base salary', 'Allowances', 'Device PIN', 'Note', ...($status === 'active' ? ['Status'] : [])]],
+                ['Status' => $status === 'inactive' ? __('Left') : '', 'Department' => $name('departments', $dept), 'Client' => $name('companies', $org['company_id']), 'Team' => $name('teams', $org['team_id']),
+                    'Branch' => $name('branches', $org['branch_id']), 'Search' => $q]);
         }
         $total = count($employees);
         [$employees, $pager] = paginate($employees);
@@ -214,6 +220,9 @@ final class EmployeeController
         $tab = in_array(input('tab'), self::TABS, true) ? (string) input('tab') : 'overview';
         $month = valid_month(input('month')) ? (string) input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
+        if ($tab === 'attendance') {
+            Reports::sendIfAsked('attendance-days', ['month' => $month, 'from' => $from, 'to' => $to, 'employee_id' => $eid]);
+        }
         $att = AttendanceEngine::compute($from, $to, ['employee_id' => $eid])[$eid] ?? null;
         $data = [
             'title'    => full_name($emp),
@@ -273,7 +282,7 @@ final class EmployeeController
         view('employees/show', $data);
     }
 
-    /** The whole employee file as one Excel workbook (profile, attendance, leaves, permissions, missions, payroll, documents). */
+    /** The whole employee file as one Excel workbook or PDF (profile, attendance, leaves, permissions, missions, payroll, documents). */
     public function export(string $id): void
     {
         Auth::requirePermission('employees');
@@ -302,7 +311,7 @@ final class EmployeeController
         $missions = DB::all('SELECT * FROM missions WHERE employee_id = ? ORDER BY start_date DESC', [$eid]);
         $missionSteps = Workflow::steps('mission', array_map('intval', array_column($missions, 'id')));
 
-        excel_download_sheets('employee-' . preg_replace('/[^A-Za-z0-9_-]/', '', $emp['code']) . "-$year.xlsx", [
+        report_download('employee-' . preg_replace('/[^A-Za-z0-9_-]/', '', $emp['code']) . "-$year", __('Full employee record'), [
             ['name' => 'Profile', 'headers' => ['Field', 'Value'], 'rows' => [
                 [__('Employee code'), $emp['code']], [__('Name'), full_name($emp)], [__('Job title'), $emp['job_title']],
                 [__('Department'), $emp['department']], [__('Client'), $emp['company']], [__('Branch'), $emp['branch']], [__('Team leader'), $emp['team_leader_name']], [__('Shift'), $emp['shift_name']],
@@ -315,11 +324,7 @@ final class EmployeeController
                 'rows' => array_map(static fn ($d) => [$d['date'], day_name($d['dow'], false), $statusText($d['status']), excel_time($d['in']),
                     excel_time($d['out']), $d['worked'], $d['late'], $d['early'], $d['overtime'], overtime_hours($d),
                     $d['holiday'] ?? ($d['leave']['name'] ?? ($d['mission'] ?? special_note($d)))], array_values(array_filter($days, static fn ($d) => !in_array($d['status'], ['upcoming', 'not_hired'], true))))],
-            ['name' => 'Leave balance', 'headers' => ['Type', 'Entitled', 'Used', 'Pending', 'Remaining', 'Available from', 'Leave year from', 'To'],
-                'rows' => array_map(static fn ($r) => ($p = $r['pool']) // the total balance first, then its parts
-                    ? [__('Total balance'), $p['entitled'], $p['used'], $p['pending'], $p['remaining'], '', $yearBalances[0]['year']['from'], $yearBalances[0]['year']['to']]
-                    : [$r['balance']['type']['name'], $r['balance']['entitled'] ?? __('Unlimited'), $r['balance']['used'], $r['balance']['pending'],
-                        $r['balance']['remaining'] ?? __('Unlimited'), $r['balance']['available_from'] ?? '', $r['balance']['year']['from'], $r['balance']['year']['to']], LeaveService::display($yearBalances))],
+            ReportData::balance($yearBalances),
             ['name' => 'Leaves', 'headers' => ['Type', 'From', 'To', 'Days', 'Reason', 'Status', 'Approval'],
                 'rows' => array_map(static fn ($l) => [$l['type_name'], $l['start_date'], $l['end_date'], (float) $l['days'], $l['reason'], __(ucfirst($l['status'])), $stepText($l, $leaveSteps[(int) $l['id']] ?? [])], $leaves)],
             ['name' => 'Permissions', 'headers' => ['Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status', 'Approval'],
@@ -340,7 +345,7 @@ final class EmployeeController
             ['name' => 'Documents', 'headers' => ['Title', 'Category', 'File', 'Uploaded', 'Expires'],
                 'rows' => array_map(static fn ($d) => [$d['title'], $d['category'] ? __($d['category']) : '', $d['original_name'], substr($d['created_at'], 0, 10), $d['expires_on']],
                     DB::all('SELECT * FROM employee_documents WHERE employee_id = ? ORDER BY created_at DESC', [$eid]))],
-        ]);
+        ], ['Employee' => full_name($emp) . ' · ' . $emp['code'], 'Year' => (string) $year]);
     }
 
     /** Net pay and payslips are for HR and Finance: users with the Payroll or Approve payroll page (and the admin). */

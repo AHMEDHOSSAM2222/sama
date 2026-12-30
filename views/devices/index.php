@@ -7,6 +7,7 @@ $late = array_values(array_filter($devices, static fn ($d) => $d['approved'] && 
 ?>
 <div class="toolbar">
   <span class="spacer"></span>
+  <?= export_buttons('/reports/terminals') ?>
   <a class="btn" href="<?= e(url('/devices/link')) ?>"><?= icon('users') ?> <?= e(__('Link terminal numbers')) ?></a>
 </div>
 <?php if ($toCheck): ?>

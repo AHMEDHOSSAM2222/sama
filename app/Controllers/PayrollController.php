@@ -8,6 +8,9 @@ use App\Core\DB;
 use App\Services\MonthAdjustment;
 use App\Services\Notifier;
 use App\Services\PayrollService;
+use App\Services\ReportData;
+use App\Services\ReportFile;
+use App\Services\Reports;
 
 final class PayrollController
 {
@@ -188,16 +191,21 @@ final class PayrollController
     {
         Auth::requirePermission(...self::VIEW);
         $run = $this->run((int) $id);
-        excel_download('payroll-' . $run['period'] . '.xlsx',
-            ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
-             'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Overtime pay', 'Bonus', 'Day rate', 'Absence (days deducted)', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
-             'Other deductions', 'Gross', 'Net pay', 'Note'],
-            array_map(static fn ($s) => [
-                $s['code'], full_name($s), $s['department'], $s['company'], $s['team'], $s['branch'], $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
-                (float) $s['absent_days'], $s['paid_leave_days'], $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'], round((int) $s['overtime_minutes'] / 60, 2),
-                $s['overtime_pay'], $s['bonus'], round((float) $s['daily_rate'], 2), deduction_days($s, 'absence_deduction') ?? 0, $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
-                $s['gross_pay'], $s['net_pay'], $s['note'],
-            ], $this->slips((int) $run['id'], org_filter())));
+        Reports::sendAs(export_format() ?? 'xlsx', 'payroll', ['month' => $run['period']] + org_filter());
+    }
+
+    /** Every payslip of the month in one PDF, a page for each employee, to print and hand out. */
+    public function payslips(string $id): void
+    {
+        Auth::requirePermission(...self::VIEW);
+        $run = $this->run((int) $id);
+        $slips = array_map(static fn ($s) => $s + ['period' => $run['period']], $this->slips((int) $run['id'], org_filter()));
+        if (!$slips) {
+            flash('error', __('No payslips here.'));
+            redirect('/payroll/' . $run['id']);
+        }
+        $adjustments = MonthAdjustment::ofMonths(array_map('intval', array_column($slips, 'employee_id')), (string) $run['period']);
+        ReportFile::sendPages(array_map(static fn ($s) => ReportData::payslip($s, true, $adjustments[(int) $s['employee_id']] ?? []), $slips), 'payslips-' . $run['period']);
     }
 
     public function payslip(string $id): void
@@ -216,8 +224,12 @@ final class PayrollController
         }
         // An employee opening their own payslip sees the attendance and the deductions; the pay is for HR and Finance
         $seesPay = Auth::can(self::VIEW, $user);
-        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip, 'seesPay' => $seesPay,
-            'adjustments' => MonthAdjustment::ofMonth((int) $slip['employee_id'], (string) $slip['period'], false)], 'layout_print');
+        $adjustments = MonthAdjustment::ofMonth((int) $slip['employee_id'], (string) $slip['period'], false);
+        if ($format = export_format()) {
+            ReportFile::send(ReportData::payslip($slip, $seesPay, $adjustments), $format);
+        }
+        view('payroll/payslip', ['title' => __('Payslip') . ' ' . $slip['period'], 'slip' => $slip, 'seesPay' => $seesPay, 'adjustments' => $adjustments,
+            'export' => '/payslips/' . (int) $slip['id']], 'layout_print');
     }
 
     public function adjust(string $id): void
@@ -274,7 +286,7 @@ final class PayrollController
     {
         [$where, $params] = org_where($filter);
         return DB::all(
-            'SELECT p.*, e.code, e.first_name, e.last_name, d.name AS department, c.name AS company, t.name AS team, b.name AS branch FROM payslips p
+            'SELECT p.*, e.code, e.first_name, e.last_name, e.job_title, d.name AS department, c.name AS company, t.name AS team, b.name AS branch FROM payslips p
                JOIN employees e ON e.id = p.employee_id LEFT JOIN departments d ON d.id = e.department_id
                LEFT JOIN companies c ON c.id = e.company_id
                LEFT JOIN teams t ON t.id = e.team_id

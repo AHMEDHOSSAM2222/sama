@@ -20,6 +20,7 @@ $presets = Auth::ROLE_DEFAULTS + ['admin' => array_keys(Auth::PERMISSIONS)];
   </select>
   <button class="btn"><?= e(__('Search')) ?></button>
   <span class="spacer"></span>
+  <?= export_buttons('/reports/users') ?>
   <button type="button" class="btn btn-primary" data-open="user-dialog" data-action="<?= e(url('/users')) ?>" data-title="<?= e(__('New user')) ?>"><?= icon('plus') ?> <?= e(__('New user')) ?></button>
 </form>
 <div class="card"><div class="table-wrap"><table>

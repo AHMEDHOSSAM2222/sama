@@ -79,6 +79,45 @@ Installer::createSchema();
 Installer::migrate();
 Installer::seedDefaults('Test Co', '5,6');
 $policy = array_intersect_key(Settings::DEFAULTS, array_flip(Installer::POLICY_SETTINGS));
+/** The table of a downloaded Excel report: its column names and rows, without the lines about the company above them. */
+function report_rows(string $xlsx): array
+{
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    file_put_contents($file, $xlsx);
+    $rows = Xlsx::read($file, 'report.xlsx');
+    unlink($file);
+    return array_values(array_slice($rows, Xlsx::HEAD_ROWS));
+}
+
+/** The words of a PDF made by the app, in the order they are drawn (each letter is looked up in the font's own table). */
+function pdf_text(string $pdf): string
+{
+    assert_true(str_starts_with($pdf, '%PDF-') && str_ends_with(rtrim($pdf), '%%EOF'), 'a PDF');
+    $streams = [];
+    preg_match_all('/^(\d+) 0 obj\s*(<<.*?>>)\s*stream\r?\n(.*?)\r?\nendstream/ms', $pdf, $m, PREG_SET_ORDER);
+    foreach ($m as [, $id, $dict, $data]) {
+        $streams[(int) $id] = str_contains($dict, 'FlateDecode') && !str_contains($dict, '/Image') && !str_contains($dict, '/Length1') ? (string) @gzuncompress($data) : '';
+    }
+    $maps = [];
+    foreach ($streams as $id => $text) {
+        if (str_contains($text, 'beginbfchar') || str_contains($text, 'beginbfrange')) {
+            preg_match_all('/<([0-9A-Fa-f]{4})>\s*<([0-9A-Fa-f]+)>\s*$/m', $text, $pairs, PREG_SET_ORDER);
+            foreach ($pairs as [, $glyph, $char]) {
+                $maps[strtoupper($glyph)] ??= mb_convert_encoding((string) hex2bin($char), 'UTF-8', 'UTF-16BE');
+            }
+        }
+    }
+    $out = '';
+    foreach ($streams as $text) {
+        if (str_contains($text, ' Tf') && preg_match_all('/<([0-9A-Fa-f]+)>\s*Tj/', $text, $shown)) {
+            foreach ($shown[1] as $hex) {
+                $out .= implode('', array_map(static fn ($g) => $maps[strtoupper($g)] ?? '?', str_split($hex, 4))) . "\n";
+            }
+        }
+    }
+    return $out;
+}
+
 /** Most tests count lateness by the minute, a plain day for an absence and overtime in days; the attendance policy has tests of its own, which turn it on. */
 function minute_rules(): void
 {
@@ -4234,13 +4273,7 @@ test('web: absence is on its own with its days, on the month sheets, the payroll
     }
     $hr = web_login($base, 'hr.full', 'hrfull123');
     $get = static fn (string $path) => http('GET', $base . $path, '', 'text/plain', [$hr]);
-    $sheet = static function (string $path) use ($get): array {
-        $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
-        file_put_contents($file, $get($path)[1]);
-        $rows = Xlsx::read($file, 'x.xlsx');
-        unlink($file);
-        return $rows;
-    };
+    $sheet = static fn (string $path): array => report_rows($get($path)[1]);
     // 1200 a month, a day is 40: one absent once, one absent twice and late once (half a day)
     $dept = DB::insert('departments', ['name' => 'Absence sheet']);
     $ids = [];
@@ -4910,11 +4943,11 @@ test('web: a head of collection opens My teams: a card per team, then its people
     [$code, $page] = $get('/team/monthly?month=2025-03&team_id=' . $team('PIL'), $h1);
     assert_true($code === 200 && str_contains($page, 'Two TW-P') && !str_contains($page, 'Two TW-A'), 'one team\'s month');
     [, $file] = $get('/team/monthly?month=2025-03&export=xlsx&team_id=' . $team('PIL'), $h1);
-    $path = sys_get_temp_dir() . '/sama-two.xlsx';
-    file_put_contents($path, $file);
-    $rows = Xlsx::read($path, 'sama-two.xlsx');
-    unlink($path);
-    assert_eq([2, 'TW-P', 'Two Bank · Active / PIL'], [count($rows), $rows[1][0], $rows[1][array_search('Team', $rows[0], true)]], 'the Excel file is of the team');
+    $rows = report_rows($file);
+    $cell = static fn (string $column) => $rows[1][array_search($column, $rows[0], true)];
+    assert_eq([3, 'TW-P', 'Two Bank', 'Active / PIL', 'Total'], [count($rows), $rows[1][0], $cell('Client'), $cell('Team'), $rows[2][0]], 'the Excel file is of the team');
+    $text = pdf_text($get('/team/monthly?month=2025-03&export=pdf&team_id=' . $team('PIL'), $h1)[1]);
+    assert_true(str_contains($text, 'TW-P') && !str_contains($text, 'TW-A') && str_contains($text, 'Two Bank'), 'and so is the PDF');
     foreach (['/team?team_id=', '/team/monthly?team_id='] as $page) {
         assert_eq([403, 403, 403], [$get($page . $team('Late'), $h1)[0], $get($page . $team('Cards'), $h1)[0], $get($page . '999999', $h1)[0]], 'not the other head\'s teams');
     }
@@ -5043,10 +5076,7 @@ test('web: long lists come 100 to a page; exports and counts still cover everyon
     assert_true(substr_count($page, 'PG-') === 30 && str_contains($page, 'PG-130') && !str_contains($page, 'PG-100<'), 'second page: the last 30');
 
     [$code, $xlsx] = http('GET', "$base/employees?department_id=$dept&export=xlsx", '', 'text/plain', [$hr]);
-    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
-    file_put_contents($file, $xlsx);
-    $rows = Xlsx::read($file, 'employees.xlsx');
-    unlink($file);
+    $rows = report_rows($xlsx);
     assert_eq(131, count($rows), 'the export has everyone (+ header)');
 
     [, $page] = http('GET', "$base/attendance/monthly?department_id=$dept&page=2", '', 'text/plain', [$hr]);
@@ -6014,10 +6044,7 @@ test('web: HR writes the birth date; the employee page says where it came from; 
     assert_true(str_contains($show(), fmt_date('1990-04-05')) && !str_contains($show(), 'from the national ID'));
     assert_eq(200, http('GET', "$base/employees/$id/export", '', 'text/plain', [$hr])[0]);
     [$code, $xlsx] = http('GET', "$base/employees?q=LSW-1&export=xlsx", '', 'text/plain', [$hr]);
-    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
-    file_put_contents($file, $xlsx);
-    $rows = Xlsx::read($file, 'employees.xlsx');
-    unlink($file);
+    $rows = report_rows($xlsx);
     assert_eq('1990-04-05', $rows[1][array_search('Birth date', $rows[0], true)] ?? null, 'in its own column of the Excel file');
 
     [, $page] = http('GET', "$base/settings/rules", '', 'text/plain', [$hr]);
@@ -6581,6 +6608,112 @@ test('web: backup page: only the admin makes, downloads and restores copies; pag
     DB::run("DELETE FROM users WHERE username LIKE 'bk.%'");
 });
 
+test('web: reports of absence and attendance say what the pages say; each person gets only what they may see', function () use ($base, $policy) {
+    $before = array_map(static fn ($k) => Settings::get($k), array_combine(array_keys($policy), array_keys($policy)));
+    foreach ($policy as $k => $v) {
+        Settings::set($k, $v);
+    }
+    $dept = DB::insert('departments', ['name' => 'Reported']);
+    $lead = DB::insert('employees', ['code' => 'RP-L', 'first_name' => 'Rep', 'last_name' => 'Leader', 'hire_date' => '2022-01-01']);
+    $ids = [];
+    // May 2023: Friday and Saturday are off. RP-1 absent on the 2nd, 3rd and 4th, RP-2 late on the 8th, RP-3 (another leader's) always there
+    foreach (['RP-1' => $lead, 'RP-2' => $lead, 'RP-3' => null] as $code => $leader) {
+        $ids[$code] = $id = DB::insert('employees', ['code' => $code, 'first_name' => 'Person', 'last_name' => $code, 'hire_date' => '2023-01-01', 'base_salary' => 1200, 'department_id' => $dept, 'team_leader_id' => $leader]);
+        for ($d = 1; $d <= 31; $d++) {
+            $date = sprintf('2023-05-%02d', $d);
+            if (!in_array((int) gmdate('w', wall_ts("$date 00:00:00")), [5, 6], true) && !($code === 'RP-1' && $d >= 2 && $d <= 4)) {
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date " . ($code === 'RP-2' && $d === 8 ? '09:45:00' : '09:00:00'), 'source' => 'manual']);
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => "$date 17:00:00", 'source' => 'manual']);
+            }
+        }
+    }
+    $run = PayrollService::generate('2023-05', null);
+    DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$run]);
+    $login = static function (string $name, string $role, ?int $emp, ?string $permissions = null) use ($base): string {
+        DB::insert('users', ['username' => $name, 'password_hash' => password_hash('report12345', PASSWORD_DEFAULT), 'role' => $role, 'employee_id' => $emp] + ($permissions === null ? [] : ['permissions' => $permissions]));
+        return web_login($base, $name, 'report12345');
+    };
+    $get = static fn (string $cookie, string $path) => http('GET', $base . $path, '', 'text/plain', [$cookie]);
+    $column = static fn (array $rows, string $name): array => array_map(static fn ($r) => $r[array_search($name, $rows[0], true)] ?? '', array_slice($rows, 1));
+    try {
+        $admin = $login('rep.admin', 'admin', null);
+        [$code, $page] = $get($admin, '/reports');
+        assert_true($code === 200 && str_contains($page, '/reports/absence-months') && str_contains($page, '/reports/payroll') && str_contains($page, '/reports/users'));
+
+        $may = "from=2023-05-01&to=2023-05-31&department_id=$dept";
+        [$code, $page] = $get($admin, "/reports/absence-days?$may");
+        assert_true($code === 200 && substr_count($page, '>RP-1<') === 3 && !str_contains($page, '>RP-2<') && str_contains($page, 'export=pdf') && str_contains($page, 'export=xlsx'), 'three days');
+        $rows = report_rows($get($admin, "/reports/absence-days?$may&export=xlsx")[1]);
+        assert_eq([['2023-05-02', '2023-05-03', '2023-05-04', 'Total'], ['1', '3', '3', '7']], [$column($rows, 'Date'), $column($rows, 'Deduction (days)')], 'the first day is one, the ones after it three');
+        // only part of the month: what a day costs still depends on the days before it
+        $rows = report_rows($get($admin, "/reports/absence-days?from=2023-05-03&to=2023-05-03&department_id=$dept&export=xlsx")[1]);
+        assert_eq([['2023-05-03', '3']], array_map(null, array_slice($column($rows, 'Date'), 0, 1), array_slice($column($rows, 'Deduction (days)'), 0, 1)));
+        $rows = report_rows($get($admin, "/reports/absence-months?year=2023&employee_id={$ids['RP-1']}&export=xlsx")[1]);
+        assert_eq('3', $column($rows, 'May')[0], 'by month');
+        $rows = report_rows($get($admin, "/reports/absence-runs?$may&export=xlsx")[1]);
+        assert_eq([['RP-1'], ['3']], [array_slice($column($rows, 'Code'), 0, 1), array_slice($column($rows, 'Days in a row'), 0, 1)], 'in a row');
+        $rows = report_rows($get($admin, "/reports/late-days?$may&export=xlsx")[1]);
+        assert_eq(['2023-05-08', 'RP-2'], [$column($rows, 'Date')[0], $column($rows, 'Code')[0]], 'late');
+        $rows = report_rows($get($admin, "/reports/attendance-months?month=2023-05&department_id=$dept&export=xlsx")[1]);
+        assert_eq([['RP-1', 'RP-2', 'RP-3'], ['3', '0', '0'], ['0', '1', '0']], array_map(static fn ($c) => array_slice($column($rows, $c), 0, 3), ['Code', 'Absent', 'Late days']));
+        $text = pdf_text($get($admin, "/reports/attendance-sheet?month=2023-05&department_id=$dept&export=pdf")[1]);
+        assert_true(str_contains($text, 'RP-1') && str_contains($text, 'P = Present') && str_contains($text, 'May 2023') && str_contains($text, 'Reported'), 'the month sheet as PDF, with its letters and filters');
+        assert_true(str_contains($get($admin, "/reports/attendance-days?from=2023-01-01&to=2023-12-31&department_id=$dept")[1], fmt_date('2023-04-03')), 'a long period is cut, and the page says so');
+        assert_eq([404, 200], [$get($admin, '/reports/nothing')[0], $get($admin, '/reports/employees?q=%27%22&department_id=x&from=2023-99-99')[0]]);
+
+        // the buttons of the pages give the same report
+        foreach (["/attendance?date=2023-05-02&department_id=$dept", "/attendance/monthly?month=2023-05&department_id=$dept", "/attendance/employee/{$ids['RP-1']}?month=2023-05", "/employees?department_id=$dept", "/employees/{$ids['RP-1']}/export?year=2023",
+            "/payroll/$run/export", '/leaves', '/leaves/balances', '/permissions', '/missions', '/approvals', '/schedules', '/devices/link', '/messages', '/complaints'] as $path) {
+            [$code, $file, $headers] = $get($admin, $path . (str_contains($path, '?') ? '&' : '?') . 'export=pdf');
+            assert_true($code === 200 && str_starts_with($file, '%PDF-') && str_contains(is_array($headers) ? implode("\n", $headers) : (string) $headers, '.pdf"'), "$path as PDF");
+        }
+        $slips = pdf_text($get($admin, "/payroll/$run/payslips?company_id=")[1]);
+        assert_true(str_contains($slips, 'Person RP-1') && str_contains($slips, 'Person RP-3') && str_contains($slips, 'Net pay'), 'all payslips in one file');
+
+        // pages one by one: payroll without the rest, and the rest without payroll
+        $pay = $login('rep.pay', 'finance', null, 'payroll');
+        assert_eq([200, 200, 404, 404], array_map(static fn ($k) => $get($pay, "/reports/$k")[0], ['payroll', 'payroll-months', 'absence-days', 'employees']));
+        $att = $login('rep.att', 'hr', null, 'attendance');
+        assert_eq([200, 404, 404, 404], array_map(static fn ($k) => $get($att, "/reports/$k")[0], ['absence-days', 'payroll', 'leaves', 'users']));
+
+        // a team leader: their people only, and no payroll
+        $leader = $login('rep.lead', 'employee', $lead);
+        [$code, $page] = $get($leader, '/reports');
+        assert_true($code === 200 && str_contains($page, '/reports/absence-days') && !str_contains($page, '/reports/payroll') && !str_contains($page, '/reports/employees"') && !str_contains($page, '/reports/adjustments'));
+        $rows = report_rows($get($leader, '/reports/attendance-months?month=2023-05&export=xlsx')[1]);
+        assert_eq(['RP-1', 'RP-2', 'Total'], $column($rows, 'Code'), 'only their people');
+        assert_true(!str_contains(pdf_text($get($leader, "/reports/attendance-days?$may&export=pdf")[1]), 'RP-3'), 'also when they ask for the whole department');
+        assert_true(!str_contains($get($leader, '/reports/absence-days')[1], 'RP-3'), 'nor in the list of names');
+        assert_eq([403, 404, 404, 404], [$get($leader, "/reports/attendance-days?employee_id={$ids['RP-3']}&export=xlsx")[0], $get($leader, '/reports/payroll?export=xlsx')[0], $get($leader, '/reports/employees')[0], $get($leader, '/reports/users')[0]]);
+
+        // an employee: their own pages, and their own payslip without the money
+        $worker = $login('rep.one', 'employee', $ids['RP-1']);
+        assert_eq([403, 404], [$get($worker, '/reports')[0], $get($worker, '/reports/absence-days?export=pdf')[0]]);
+        assert_true(!str_contains($get($worker, '/me')[1], 'href="/reports"') && str_contains($get($leader, '/me')[1], 'href="/reports"'), 'not in their menu');
+        $rows = report_rows($get($worker, '/me/attendance?month=2023-05&export=xlsx&employee_id=' . $ids['RP-3'])[1]);
+        assert_true(count($rows) === 33 && array_unique(array_slice($column($rows, 'Code'), 0, 31)) === ['RP-1'], 'their month, whatever is asked');
+        foreach (['/me/leaves', '/me/permissions', '/me/missions', '/me/payslips', '/me/attendance'] as $path) {
+            $text = pdf_text($get($worker, "$path?export=pdf")[1]);
+            assert_true(str_contains($text, 'Person RP-1') && !str_contains($text, 'RP-3'), "$path as PDF");
+        }
+        $slip = DB::one('SELECT * FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $ids['RP-1']]);
+        $own = pdf_text($get($worker, "/payslips/{$slip['id']}?export=pdf")[1]);
+        assert_true(str_contains($own, 'Total deductions') && !str_contains($own, 'Net pay') && !str_contains($own, money($slip['net_pay'], false)) && !str_contains($own, '40.00'), 'their payslip: days, not money');
+        assert_true(!str_contains(pdf_text($get($worker, '/me/payslips?export=pdf')[1]), 'Net pay'));
+        assert_true(str_contains(pdf_text($get($admin, "/payslips/{$slip['id']}?export=pdf")[1]), money($slip['net_pay'], false)), 'HR and Finance see the money');
+        $other = DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $ids['RP-3']]);
+        assert_eq([404, 403, 403], [$get($worker, "/payslips/$other?export=pdf")[0], $get($worker, "/payroll/$run/payslips")[0], $get($worker, "/attendance/employee/{$ids['RP-3']}?export=pdf")[0]]);
+    } finally {
+        DB::run("DELETE FROM users WHERE username LIKE 'rep.%'");
+        DB::run('DELETE FROM payroll_runs WHERE id = ?', [$run]);
+        DB::run("DELETE FROM employees WHERE code LIKE 'RP-%'");
+        DB::run('DELETE FROM departments WHERE id = ?', [$dept]);
+        foreach ($before as $k => $v) {
+            Settings::set($k, (string) $v);
+        }
+    }
+});
+
 stop_server($server);
 $reviewShift = DB::insert('shifts', ['name' => 'Regression', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
 $reviewEmp = DB::insert('employees', ['code' => 'REG101', 'first_name' => 'Regression', 'last_name' => 'One', 'hire_date' => '2024-01-01', 'shift_id' => $reviewShift, 'device_pin' => '891723']);
@@ -6639,6 +6772,50 @@ test('recalculation refuses a submitted or finalized payroll even after a stale 
     }
 });
 
+test('reports: a PDF has the words, Arabic from right to left with joined letters, and the numbers as they are', function () {
+    $report = ['title' => 'تقرير الغياب', 'file' => 'x', 'info' => ['Month' => 'ديسمبر 2026'], 'sheets' => [
+        ['name' => 'x', 'headers' => ['Employee', 'Absent', 'Net pay', 'Client'], 'rows' => [['أحمد (QA) سعيد', 3, '1234.50', 'hidden'], ['Mona 7', 0, '-20.00', 'hidden']], 'totals' => [0 => 'الإجمالي', 1 => 3], 'excel_only' => ['Client']],
+    ]];
+    $pdf = App\Core\Lang::using('ar', static fn () => App\Services\ReportFile::pdf($report));
+    $text = pdf_text($pdf);
+    $rtl = static fn (string $t): string => implode('', array_reverse(preg_split('//u', $t, -1, PREG_SPLIT_NO_EMPTY)));
+    assert_true(str_contains($text, $rtl('تقرير الغياب')), 'drawn from the right');
+    assert_true(str_contains($text, $rtl('سعيد') . ' (QA) ' . $rtl('أحمد')), 'Latin inside Arabic, with its brackets');
+    assert_true(str_contains($text, '1,234.50') && str_contains($text, '-20.00') && str_contains($text, 'Mona 7') && str_contains($text, '2026'), 'numbers and Latin are not turned');
+    assert_true(!str_contains($text, 'hidden') && !str_contains($text, $rtl('العميل')), 'a column for Excel only');
+    assert_true(!str_contains($text, '?'), 'every letter is in the font');
+    // hundreds of lines go on to the next pages, with the column names again
+    $long = ['title' => 'Long', 'file' => 'x', 'info' => [], 'sheets' => [['name' => 'x', 'headers' => ['Code', 'Employee'], 'rows' => array_map(static fn ($i) => ["C$i", "Person $i"], range(1, 200))]]];
+    $text = pdf_text(App\Core\Lang::using('en', static fn () => App\Services\ReportFile::pdf($long)));
+    $pages = (int) (preg_match('/Page 1 of (\d+)/', $text, $m) ? $m[1] : 0);
+    assert_true($pages >= 3 && substr_count($text, "Code\n") === $pages && str_contains($text, "C200\n") && str_contains($text, "Page $pages of $pages"), "$pages pages");
+    // an empty report is a page that says so
+    assert_true(str_contains(pdf_text(App\Core\Lang::using('en', static fn () => App\Services\ReportFile::pdf(['title' => 'Empty', 'file' => 'x', 'sheets' => [['name' => 'x', 'headers' => ['Code'], 'rows' => []]]]))), 'Nothing to show.'));
+});
+
+test('reports: every one of them opens in Arabic and English, each line has all its columns, and every column has an Arabic name', function () {
+    $admin = ['id' => 0, 'role' => 'admin', 'employee_id' => null, 'permissions' => null];
+    $all = App\Services\Reports::forUser($admin);
+    assert_true(count($all) >= 40, count($all) . ' reports');
+    foreach (['en', 'ar'] as $lang) {
+        App\Core\Lang::using($lang, static function () use ($all, $admin, $lang): void {
+            foreach (array_keys($all) as $key) {
+                $report = App\Services\Reports::find($key, $admin);
+                assert_true($report !== null && $report['only'] === null, $key);
+                $f = ['from' => '2025-03-01', 'to' => '2025-03-31', 'month' => '2025-03', 'year' => 2025] + App\Services\Reports::filters($report);
+                $sheet = App\Services\Reports::build($report, $f)['sheets'][0];
+                foreach ($sheet['rows'] as $row) {
+                    assert_eq(count($sheet['headers']), count($row), "$key: a column for each value");
+                }
+                assert_eq([], array_values(array_diff($sheet['excel_only'] ?? [], $sheet['headers'])), "$key: names of columns that exist");
+                foreach ($lang === 'ar' ? $sheet['headers'] : [] as $h) {
+                    assert_true(preg_match('/\p{Arabic}|^\d+$/u', __($h)) === 1 || !preg_match('/^[A-Z][a-z]+( [a-z(]|$)/', $h) || str_contains($h, ' · '), "$key: \"$h\" has no Arabic name");
+                }
+            }
+        });
+    }
+});
+
 test('menu: a few sections, each with the pages the user may open; the open page is the longest address that matches', function () {
     $emp = DB::insert('employees', ['code' => 'NAV-1', 'first_name' => 'Nav', 'last_name' => 'One', 'hire_date' => '2024-01-01']);
     $lead = DB::insert('employees', ['code' => 'NAV-2', 'first_name' => 'Nav', 'last_name' => 'Lead', 'hire_date' => '2024-01-01']);
@@ -6661,8 +6838,8 @@ test('menu: a few sections, each with the pages the user may open; the open page
         $admin = $user('nav.admin', 'admin');
         $hr = $user('nav.hr', 'hr', $clerk);
         $worker = $user('nav.emp', 'employee', $emp);
-        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'complaints', 'company', 'settings'], $keys($admin), 'eight sections for the admin');
-        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'complaints', 'company', 'settings', 'me'], $keys($hr), 'HR has their own page too');
+        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'reports', 'complaints', 'company', 'settings'], $keys($admin), 'nine sections for the admin');
+        assert_eq(['home', 'employees', 'attendance', 'requests', 'payroll', 'reports', 'complaints', 'company', 'settings', 'me'], $keys($hr), 'HR has their own page too');
         assert_eq(['day', 'month', 'asks', 'payslips', 'mail', 'complain'], $keys($worker, '/me'), 'an employee sees only their own pages');
         $pages = static fn (array $u) => array_merge(...array_map(static fn ($s) => array_column($s['items'], 'href'), Nav::sections($u, '/')));
         assert_true(in_array('/users', $pages($admin), true) && !in_array('/users', $pages($hr), true), 'only the admin has the users page');

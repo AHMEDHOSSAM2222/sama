@@ -8,6 +8,7 @@ use App\Core\DB;
 use App\Core\Settings;
 use App\Services\AttendanceEngine;
 use App\Services\Notifier;
+use App\Services\Reports;
 
 /**
  * Team hours (مواعيد التيمات): which teams work on a day and who came in, each team's weekly hours,
@@ -48,6 +49,18 @@ final class ScheduleController
             $day[(int) $t['id']] = self::dayOf($byTeam[(int) $t['id']] ?? [], $date);
         }
         $noTeam = self::dayOf($byTeam[0] ?? [], $date); // employees without a team (of the chosen company)
+
+        if (export_format()) {
+            $leaders = team_leader_names();
+            $line = static fn (string $team, ?string $client, ?string $leader, array $d): array
+                => [$team, $client, $leader, implode(' · ', array_keys($d['hours'])) ?: __('Day off'), $d['members'], $d['working'], $d['in'], $d['late'], $d['absent'], $d['leave']];
+            $lines = array_map(static fn ($t) => $line(($t['parent'] ? $t['parent'] . ' / ' : '') . $t['name'], $t['company'], $leaders[(int) $t['id']] ?? '', $day[(int) $t['id']]), $teams);
+            if ($noTeam['members']) {
+                $lines[] = $line(__('No team'), null, null, $noTeam);
+            }
+            report_download("team-hours-$date", __('Team hours'), ['headers' => ['Team', 'Client', 'Team leader', 'Hours', 'Employees', 'Working', 'Came in', 'Late', 'Absent', 'Leave'], 'rows' => $lines],
+                ['Period' => Reports::periodLabel($date, $date), 'Branch' => $branchRow['name'] ?? '', 'Client' => is_int($company) ? (string) DB::val('SELECT name FROM companies WHERE id = ?', [$company]) : '']);
+        }
 
         foreach ($teams as &$t) {
             $t['week'] = self::week($t, array_column($byTeam[(int) $t['id']] ?? [], 'employee'));

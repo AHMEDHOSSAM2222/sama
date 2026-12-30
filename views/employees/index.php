@@ -46,7 +46,7 @@ $header = static function (array $e) use ($group, $counts): string {
   </select>
   <button class="btn" type="submit"><?= e(__('Search')) ?></button>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url($path, $keep + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons($path, $keep) ?>
   <a class="btn btn-primary" href="<?= e(url('/employees/create')) ?>"><?= icon('plus') ?> <?= e(__('Add employee')) ?></a>
 </form>
 

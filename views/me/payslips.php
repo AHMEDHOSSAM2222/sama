@@ -1,4 +1,5 @@
 <div class="card">
+  <?php if ($slips): ?><div class="card-header"><h2><?= e(__('My payslips')) ?></h2><?= export_buttons('/me/payslips', [], true) ?></div><?php endif; ?>
   <?php if (!$slips): ?><div class="empty-state"><?= e(__('No payslips yet.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>
   <?php /* HR and Finance see the money; employees see how many days of pay were taken off and why, not their pay */

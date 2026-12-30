@@ -7,7 +7,7 @@
   </select>
   <?= render('setup/_org_filter', ['companies' => $companies, 'branches' => $branches, 'filter' => $filters]) ?>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/attendance/monthly', ['month' => $month, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/attendance/monthly', ['month' => $month] + $filters) ?>
 </form>
 
 <div class="card" style="margin-bottom:16px">

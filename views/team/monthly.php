@@ -5,7 +5,7 @@
   <input type="month" name="month" value="<?= e($month) ?>" data-autosubmit>
   <?= render('team/_picker', ['scope' => $scope, 'team' => $team]) ?>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/team/monthly', ['team_id' => $team, 'month' => $month, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/team/monthly', ['team_id' => $team, 'month' => $month]) ?>
 </form>
 
 <div class="card" style="margin-bottom:16px">

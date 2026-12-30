@@ -6,6 +6,7 @@
   <?php endif; ?>
   <span class="hint"><?= e(__('Your offices, e.g. Cairo, Assiut and Alexandria (a client can have branches of its own too). Each employee and fingerprint terminal belongs to a branch; staff of any client can work in your offices.')) ?></span>
   <span class="spacer"></span>
+  <?= export_buttons('/reports/branches') ?>
   <button type="button" class="btn btn-primary" data-open="branch-dialog" data-action="<?= e(url('/branches')) ?>" data-title="<?= e($companyName ? __('New branch of :company', [':company' => $companyName]) : __('New branch')) ?>" data-values="<?= e(json_encode(['company_id' => $company ?: ''])) ?>"><?= icon('plus') ?> <?= e(__('New branch')) ?></button></form>
 <?php if ($branches && $unassigned > 0): ?>
   <div class="alert alert-info"><?= e(__(':n active employees have no branch yet. Choose their branch on the employee page, or import it from Excel.', [':n' => $unassigned])) ?>

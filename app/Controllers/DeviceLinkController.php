@@ -47,12 +47,11 @@ final class DeviceLinkController
         }));
 
         if (input('export')) {
-            excel_download('terminal-numbers-' . today() . '.xlsx',
-                ['Number on the terminal', 'Name on the terminal', 'Terminals', 'Punches (90 days)', 'Last punch', 'Code', 'Employee', 'Status'],
-                array_map(static fn ($r) => [
+            report_download('terminal-numbers-' . today(), __('Terminal numbers'), ['headers' => ['Number on the terminal', 'Name on the terminal', 'Terminals', 'Punches (90 days)', 'Last punch', 'Code', 'Employee', 'Status'],
+                'rows' => array_map(static fn ($r) => [
                     (string) $r['pin'], implode(' / ', $r['names']), implode(', ', array_unique($r['devices'])), $r['punches'], excel_time($r['last'], true),
                     $r['employee']['code'] ?? '', $r['employee'] ? full_name($r['employee']) : '', __(self::stateLabel($r['state'])),
-                ], $rows), 'Terminal numbers');
+                ], $rows)]);
         }
 
         [$page, $pager] = paginate($rows, 100);

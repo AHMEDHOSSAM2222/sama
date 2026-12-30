@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\AttendanceEngine;
 use App\Services\MonthAdjustment;
+use App\Services\Reports;
 
 final class AttendanceController
 {
@@ -17,6 +18,7 @@ final class AttendanceController
         $dept = input_int('department_id');
         $org = org_filter();
         $status = (string) input('status', '');
+        Reports::sendIfAsked('attendance-days', ['from' => $date, 'to' => $date, 'department_id' => $dept, 'status' => $status] + $org);
 
         $rows = [];
         foreach (AttendanceEngine::compute($date, $date, ['department_id' => $dept] + $org) as $row) {
@@ -26,15 +28,6 @@ final class AttendanceController
         $groups = self::groups($rows); // whole teams, also when only one status is listed
         if ($status !== '') {
             $rows = array_values(array_filter($rows, static fn ($r) => $r['day']['status'] === $status));
-        }
-        if (input('export')) {
-            excel_download("attendance-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status'],
-                array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'], day_hours($r['day']),
-                    excel_time($r['day']['in']), excel_time($r['day']['out']),
-                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), $r['day']['status'],
-                ], $rows));
         }
         [$rows, $pager] = paginate(self::byTeam($rows));
         view('attendance/daily', [
@@ -120,9 +113,9 @@ final class AttendanceController
         if ($unmatched) {
             $where[] = 'a.employee_id IS NULL';
         }
+        Reports::sendIfAsked('punches', ['from' => $from, 'to' => $to, 'employee_id' => $emp, 'source' => $source, 'unmatched' => $unmatched], null, ['Source' => $source !== '' ? source_label($source) : '']);
         $whereSql = implode(' AND ', $where);
-        $export = (bool) input('export');
-        $pager = $export ? null : page_info((int) DB::val("SELECT COUNT(*) FROM attendance_logs a WHERE $whereSql", $params));
+        $pager = page_info((int) DB::val("SELECT COUNT(*) FROM attendance_logs a WHERE $whereSql", $params));
         $logs = DB::all(
             'SELECT a.*, e.code, e.first_name, e.last_name, d.name AS device_name, u.username AS created_by_name
                FROM attendance_logs a
@@ -130,13 +123,9 @@ final class AttendanceController
                LEFT JOIN devices d ON d.id = a.device_id
                LEFT JOIN users u ON u.id = a.created_by
               WHERE ' . $whereSql . '
-              ORDER BY a.punch_time DESC, a.id DESC ' . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
+              ORDER BY a.punch_time DESC, a.id DESC ' . "LIMIT {$pager['per']} OFFSET {$pager['offset']}",
             $params
         );
-        if ($export) {
-            excel_download("punches-$from-$to.xlsx", ['Time', 'Code', 'Employee', 'Device PIN', 'Type', 'Source', 'Verify', 'Device', 'Note'],
-                array_map(static fn ($l) => [excel_time($l['punch_time'], true), $l['code'], full_name($l), $l['device_pin'], $l['punch_type'], $l['source'], $l['verify_mode'], $l['device_name'], $l['note']], $logs));
-        }
         view('attendance/logs', [
             'title' => __('Punch log'),
             'logs' => $logs,
@@ -186,26 +175,11 @@ final class AttendanceController
         $org = org_filter();
         [$from, $to] = month_bounds($month);
         $filter = ['department_id' => $dept] + $org;
-        $pager = null;
-        if (!input('export')) {
-            [$pageIds, $pager] = paginate(array_keys(AttendanceEngine::employees($filter + ['from' => $from])));
-            $filter['employee_ids'] = $pageIds;
-        }
+        Reports::sendIfAsked('attendance-months', ['month' => $month, 'from' => $from, 'to' => $to] + $filter);
+        [$pageIds, $pager] = paginate(array_keys(AttendanceEngine::employees($filter + ['from' => $from])));
         $rows = [];
-        foreach (AttendanceEngine::computeChunked($from, $to, $filter) as $row) { // the export keeps only the totals
-            $rows[] = ['employee' => $row['employee'], 'days' => $pager ? $row['days'] : [], 'total' => AttendanceEngine::totals($row)];
-        }
-        if (input('export')) {
-            excel_download("attendance-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch', 'Working days', 'Present', 'Late days', 'Absent', 'Paid leave', 'Unpaid leave', 'Off-day work', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out', 'Absence deduction (days)', 'Lateness and violations deduction (days)', 'Absent days taken off by HR', 'Overtime days taken off by HR', 'Overtime hours taken off by HR', 'Late (min) taken off by HR'],
-                array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $r['employee']['company'], $r['employee']['team'], $r['employee']['branch'],
-                    $r['total']['scheduled'], $r['total']['present'], $r['total']['late_days'], $r['total']['absent'],
-                    $r['total']['paid_leave'], $r['total']['unpaid_leave'], $r['total']['offday_worked'],
-                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], overtime_hours($r['total']), $r['total']['incomplete'],
-                    $r['total']['cut']['absent'], round($r['total']['cut_days'] - $r['total']['cut']['absent'], 3),
-                    $r['total']['removed']['absent'], $r['total']['removed']['overtime'], overtime_hours($r['total']['removed']), $r['total']['removed']['late'] + $r['total']['removed']['early'],
-                ], $rows));
+        foreach (AttendanceEngine::computeChunked($from, $to, $filter + ['employee_ids' => $pageIds]) as $row) {
+            $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::totals($row)];
         }
         view('attendance/monthly', [
             'title' => __('Monthly attendance'),
@@ -230,6 +204,7 @@ final class AttendanceController
             abort(404, __('Employee not found.'));
         }
         $row = reset($data);
+        Reports::sendIfAsked('attendance-days', ['month' => $month, 'from' => $from, 'to' => $to, 'employee_id' => (int) $id]);
         view('attendance/employee', [
             'title' => full_name($row['employee']),
             'month' => $month,

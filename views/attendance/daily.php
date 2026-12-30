@@ -14,7 +14,7 @@ $total = array_sum($counts);
   <input type="hidden" name="status" value="<?= e($filters['status']) ?>">
   <span class="spacer"></span>
   <?php if (App\Core\Auth::can('attendance')): ?><button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button><?php endif; ?>
-  <a class="btn" href="<?= e(url('/attendance', ['date' => $date, 'export' => 'xlsx'] + $filters)) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/attendance', ['date' => $date] + $filters) ?>
 </form>
 
 <?php if ($liveDevices): push_script('js/live-attendance.js'); ?>

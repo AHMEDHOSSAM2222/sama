@@ -13,7 +13,7 @@
   <button class="btn"><?= e(__('Filter')) ?></button>
   <span class="spacer"></span>
   <?php if (App\Core\Auth::can('attendance')): ?><button type="button" class="btn" data-open="punch-dialog"><?= icon('plus') ?> <?= e(__('Add punch')) ?></button><?php endif; ?>
-  <a class="btn" href="<?= e(url('/attendance/logs', $filters + ['export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/attendance/logs', $filters) ?>
 </form>
 
 <div class="card">

@@ -258,13 +258,31 @@ function csv_download(string $filename, array $headers, iterable $rows): never
     exit;
 }
 
-/** Sends an Excel file (falls back to CSV when the zip extension is missing). Headers are translated. */
-function excel_download(string $filename, array $headers, iterable $rows, string $sheet = 'Sheet1'): never
+/** The file asked for with ?export=: 'pdf' or 'xlsx'; null: show the page. */
+function export_format(): ?string
 {
-    excel_download_sheets($filename, [['name' => $sheet, 'headers' => $headers, 'rows' => $rows]]);
+    $format = (string) input('export', '');
+    return $format === '' ? null : ($format === 'pdf' ? 'pdf' : 'xlsx');
 }
 
-/** @param list<array{name:string,headers:list<string>,rows:iterable}> $sheets */
+/** The Excel and PDF buttons of a page: the same address with ?export=. */
+function export_buttons(string $path, array $query = [], bool $small = false): string
+{
+    $query = array_filter($query, static fn ($v) => $v !== null && $v !== '');
+    $html = '';
+    foreach (['xlsx' => 'Excel', 'pdf' => 'PDF'] as $format => $label) {
+        $html .= '<a class="btn' . ($small ? ' btn-sm' : '') . '" href="' . e(url($path, ['export' => $format] + $query)) . '" download>' . icon('download') . ' ' . $label . '</a> ';
+    }
+    return '<span class="export-buttons">' . trim($html) . '</span>';
+}
+
+/** Sends a table of a page as Excel or PDF (what ?export= asks for) with the company's logo. $sheets: one sheet or a list, as ReportFile takes them. */
+function report_download(string $file, string $title, array $sheets, array $info = []): never
+{
+    \App\Services\ReportFile::send(['title' => $title, 'file' => $file, 'info' => $info, 'sheets' => isset($sheets['headers']) ? [['name' => $title] + $sheets] : $sheets], export_format() ?? 'xlsx');
+}
+
+/** A plain Excel file to fill in and import (the first sheet as CSV when the zip extension is missing). Headers are translated. @param list<array{name:string,headers:list<string>,rows:iterable}> $sheets */
 function excel_download_sheets(string $filename, array $sheets): never
 {
     if (!\App\Services\Xlsx::available()) {
@@ -505,6 +523,12 @@ function fmt_date(?string $date): string
         return date('j', $ts) . ' ' . $months[(int) date('n', $ts) - 1] . ' ' . date('Y', $ts);
     }
     return date('d M Y', $ts);
+}
+
+/** "Dec 2026" for "2026-12". */
+function fmt_month(string $month): string
+{
+    return (string) preg_replace('/^\d+ /', '', fmt_date($month . '-01'));
 }
 
 function days_label(float|int|string $n): string
@@ -930,6 +954,7 @@ function icon(string $name): string
         'fingerprint' => '<path d="M12 11a2 2 0 0 0-2 2c0 3-.5 5.5-1.5 7.5"/><path d="M14 13c0 3.5-.4 6-1.2 8"/><path d="M6.5 7.5A7 7 0 0 1 19 12c0 1.5-.1 3-.3 4.5"/><path d="M5 12a7 7 0 0 1 .4-2.3M5 15.5c.3-1 .5-2.2.5-3.5"/><path d="M8.5 4.2A9 9 0 0 1 21 12"/><path d="M3.2 9.5A9 9 0 0 1 5.5 5.6"/><path d="M10 13c0 2.6-.4 4.6-1 6.2M16.5 15.5c-.1 1.6-.4 3.2-.8 4.5"/>',
         'logout'      => '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>',
         'plus'        => '<path d="M12 5v14M5 12h14"/>',
+        'report'      => '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 17v-3M12.5 17v-6M16 17v-2"/>',
         'download'    => '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
         'user'        => '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a7 7 0 0 1 7-7h2a7 7 0 0 1 7 7v1"/>',
         'check'       => '<path d="M5 12l5 5 9-10"/>',

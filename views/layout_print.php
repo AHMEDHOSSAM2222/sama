@@ -14,6 +14,7 @@ use App\Core\Settings;
 <body class="print-page">
   <div class="print-toolbar no-print">
     <a class="btn btn-ghost" href="javascript:history.back()">← <?= e(__('Back')) ?></a>
+    <?= isset($export) ? export_buttons($export) : '' ?>
     <button class="btn btn-primary" onclick="window.print()"><?= icon('print') ?> <?= e(__('Print')) ?></button>
   </div>
   <?= $content ?>

@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\DB;
 use App\Services\HrMessage;
 use App\Services\Mailer;
+use App\Services\Reports;
 
 /** HR writes messages (and emails) to employees. */
 final class MessageController
@@ -16,6 +17,7 @@ final class MessageController
     public function index(): void
     {
         Auth::requirePermission(self::PERMISSION);
+        Reports::sendIfAsked('messages', []);
         [$rows, $pager] = paginate(DB::all(
             'SELECT m.*, u.username, CONCAT(e.first_name, " ", e.last_name) AS sender,
                     (SELECT COUNT(*) FROM hr_message_recipients r WHERE r.message_id = m.id AND r.read_at IS NOT NULL) AS read_count

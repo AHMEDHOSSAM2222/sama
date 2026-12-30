@@ -4,7 +4,9 @@
     <a href="<?= e(url('/complaints', ['status' => $k])) ?>" class="<?= $status === $k ? 'active' : '' ?>"><?= e(__($label)) ?><span class="count"><?= (int) $counts[$k] ?></span></a>
   <?php endforeach; ?>
 </nav>
-<p class="hint"><?= e(__('Only HR people with the Complaints page, the system admin and the CEO see these. Team leaders and managers do not.')) ?></p>
+<div class="toolbar"><span class="hint"><?= e(__('Only HR people with the Complaints page, the system admin and the CEO see these. Team leaders and managers do not.')) ?></span>
+  <span class="spacer"></span>
+  <?= export_buttons('/complaints', ['status' => $status]) ?></div>
 <div class="card">
   <?php if (!$rows): ?><div class="empty-state"><?= e($status === 'open' ? __('No open complaints or requests.') : __('Nothing here.')) ?></div><?php else: ?>
   <div class="table-wrap"><table>

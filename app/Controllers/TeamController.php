@@ -8,6 +8,7 @@ use App\Core\DB;
 use App\Services\AttendanceEngine;
 use App\Services\LeaveService;
 use App\Services\MonthAdjustment;
+use App\Services\Reports;
 use App\Services\Team;
 use App\Services\Workflow;
 
@@ -23,7 +24,8 @@ final class TeamController
         $ids = $scope['ids'];
         $date = valid_date(input('date')) ? (string) input('date') : today();
         $status = (string) input('status', '');
-        if ($scope['split'] && $scope['team'] === null && $status === '' && !input('export')) {
+        Reports::sendIfAsked('attendance-days', ['from' => $date, 'to' => $date, 'status' => $status, 'employee_ids' => $ids], null, self::info($scope));
+        if ($scope['split'] && $scope['team'] === null && $status === '') {
             $this->teams($scope, $date);
             return;
         }
@@ -34,16 +36,6 @@ final class TeamController
         $counts = array_count_values(array_map(static fn ($r) => $r['day']['status'], $rows));
         if ($status !== '') {
             $rows = array_values(array_filter($rows, static fn ($r) => $r['day']['status'] === $status));
-        }
-        if (input('export')) {
-            excel_download("team-$date.xlsx",
-                ['Code', 'Employee', 'Department', 'Team', 'Hours', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Status', 'Note'],
-                array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $scope['names'][(int) $r['employee']['id']] ?? '', day_hours($r['day']),
-                    excel_time($r['day']['in']), excel_time($r['day']['out']),
-                    $r['day']['worked'], $r['day']['late'], $r['day']['early'], $r['day']['overtime'], overtime_hours($r['day']), self::statusText($r['day']['status']),
-                    $r['day']['holiday'] ?? ($r['day']['leave']['name'] ?? ($r['day']['mission'] ?? '')),
-                ], $rows));
         }
         view('team/today', [
             'title' => $scope['title'] ?? __($scope['split'] ? 'My teams' : 'My team'),
@@ -79,22 +71,11 @@ final class TeamController
         $ids = $scope['ids'];
         $month = valid_month(input('month')) ? (string) input('month') : date('Y-m');
         [$from, $to] = month_bounds($month);
-        $pager = null;
-        if (!input('export')) { // a big team: work out just the page shown
-            [$ids, $pager] = paginate(array_keys(AttendanceEngine::employees(['employee_ids' => $ids])));
-        }
+        Reports::sendIfAsked('attendance-months', ['month' => $month, 'from' => $from, 'to' => $to, 'employee_ids' => $ids], null, self::info($scope));
+        [$ids, $pager] = paginate(array_keys(AttendanceEngine::employees(['employee_ids' => $ids]))); // a big team: work out just the page shown
         $rows = [];
         foreach (AttendanceEngine::compute($from, $to, ['employee_ids' => $ids]) as $row) {
             $rows[] = ['employee' => $row['employee'], 'days' => $row['days'], 'total' => AttendanceEngine::totals($row)];
-        }
-        if (input('export')) {
-            excel_download("team-$month.xlsx",
-                ['Code', 'Employee', 'Department', 'Team', 'Working days', 'Present', 'Late days', 'Absent', 'Leave', 'Missions', 'Worked hours', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Missing check-out'],
-                array_map(static fn ($r) => [
-                    $r['employee']['code'], full_name($r['employee']), $r['employee']['department'], $scope['names'][(int) $r['employee']['id']] ?? '', $r['total']['scheduled'], $r['total']['present'],
-                    $r['total']['late_days'], $r['total']['absent'], $r['total']['paid_leave'] + $r['total']['unpaid_leave'], $r['total']['mission'],
-                    round($r['total']['worked'] / 60, 2), $r['total']['late'], $r['total']['early'], $r['total']['overtime'], overtime_hours($r['total']), $r['total']['incomplete'],
-                ], $rows));
         }
         view('team/monthly', [
             'title' => ($scope['title'] ?? __($scope['split'] ? 'My teams' : 'My team')) . ' — ' . __('Monthly'),
@@ -119,6 +100,7 @@ final class TeamController
         if (!$row) {
             abort(404, __('Employee not found.'));
         }
+        Reports::sendIfAsked('attendance-days', ['month' => $month, 'from' => $from, 'to' => $to, 'employee_id' => $id]);
         view('team/member', [
             'title' => full_name($row['employee']),
             'month' => $month,
@@ -176,6 +158,12 @@ final class TeamController
             abort(403, __('This team is not one of yours.'));
         }
         return ['team' => $team['id'], 'title' => Team::label($team), 'ids' => $team['members']] + $scope;
+    }
+
+    /** Whose people a downloaded file is about. */
+    private static function info(array $scope): array
+    {
+        return ['Team' => $scope['title'] ?? __($scope['split'] ? 'My teams' : 'My team')];
     }
 
     /** Pending and upcoming approved leaves / permissions / missions of a member. */

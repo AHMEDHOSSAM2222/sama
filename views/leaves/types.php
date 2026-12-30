@@ -1,4 +1,5 @@
 <div class="toolbar"><span class="spacer"></span>
+  <?= export_buttons('/reports/leave-types') ?>
   <button type="button" class="btn btn-primary" data-open="type-dialog" data-action="<?= e(url('/leave-types')) ?>" data-title="<?= e(__('New leave type')) ?>"><?= icon('plus') ?> <?= e(__('New leave type')) ?></button></div>
 <?php // the total balance of each type that is part of one (annual 14 + casual 7: 21 on both rows)
 $parts = [];

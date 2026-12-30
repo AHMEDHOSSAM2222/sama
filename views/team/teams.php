@@ -28,7 +28,7 @@ $open = static fn (int|string $team, string $path = '/team') => e(url($path, ['t
   <a class="btn btn-sm" href="<?= e(url('/team', ['date' => add_days($date, 1)])) ?>">›</a>
   <?php if ($date !== today()): ?><a class="btn btn-sm btn-ghost" href="<?= e(url('/team')) ?>"><?= e(__('Today')) ?></a><?php endif; ?>
   <span class="spacer"></span>
-  <a class="btn" href="<?= e(url('/team', ['team_id' => 'all', 'date' => $date, 'export' => 'xlsx'])) ?>"><?= icon('download') ?> Excel</a>
+  <?= export_buttons('/team', ['team_id' => 'all', 'date' => $date]) ?>
 </form>
 
 <div class="stats">

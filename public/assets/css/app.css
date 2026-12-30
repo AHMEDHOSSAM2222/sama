@@ -192,6 +192,23 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 /* ---------- Layout helpers ---------- */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .toolbar .spacer { flex: 1; }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 13px; }
+.export-buttons { display: inline-flex; gap: 6px; }
+.toolbar > .export-buttons { margin-inline-start: auto; }
+.export-group { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Reports: the list by topic, and one report */
+.report-topics { columns: 3 320px; column-gap: 16px; }
+.report-topics > .card { break-inside: avoid; margin-bottom: 16px; }
+.report-topics h2 { display: flex; align-items: center; gap: 8px; }
+.report-list { list-style: none; margin: 0; padding: 6px 0; }
+.report-list a { display: block; padding: 9px 18px; color: var(--text); }
+.report-list a:hover { background: var(--surface-2); text-decoration: none; }
+.report-list b { display: block; font-weight: 500; }
+.report-list small { color: var(--muted); }
+.report-table td { white-space: nowrap; }
+.report-table td:last-child { white-space: normal; min-width: 90px; }
+.report-table tfoot td { border-top: 2px solid var(--border-strong); background: var(--surface-2); }
 .grid { display: grid; gap: 16px; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -594,6 +611,8 @@ small.adjusted { color: var(--ok); }
   .toolbar > select, .toolbar > input:not([type="hidden"]) { flex: 1 1 calc(50% - 8px); min-width: 0; }
   .toolbar > input[type="date"], .toolbar > input[type="month"], .toolbar > input[type="search"] { flex-basis: 55%; }
   .toolbar > .spacer { flex: 1 1 100%; }
+  .toolbar > .inline-field { flex: 1 1 calc(50% - 8px); min-width: 0; }
+  .toolbar > .inline-field > input { flex: 1; min-width: 0; width: 100%; padding-inline: 8px; }
   .tabbar { display: flex; position: fixed; inset-inline: 0; bottom: 0; z-index: 30; padding: 7px 6px calc(9px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
   .tabbar a, .tabbar button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; position: relative; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 1.8; color: var(--muted); text-align: center; cursor: pointer; }
   .tabbar a:hover { text-decoration: none; }

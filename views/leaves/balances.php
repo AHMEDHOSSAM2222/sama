@@ -1,6 +1,8 @@
 <form class="toolbar" method="get" action="<?= e(url('/leaves/balances')) ?>">
   <select name="year" data-autosubmit aria-label="<?= e(__('Leave balances')) ?>"><?php for ($y = (int) date('Y') + 1; $y >= (int) date('Y') - 4; $y--): ?><option value="<?= $y ?>"<?= selected($year, $y) ?>><?= e($y === (int) date('Y') ? __('Today') : __('End of :year', [':year' => $y])) ?></option><?php endfor; ?></select>
   <span class="hint"><?= e(__('Each employee\'s balance starts again on the date they were hired.')) ?></span>
+  <span class="spacer"></span>
+  <?= export_buttons('/leaves/balances', ['year' => $year]) ?>
 </form>
 <?php if ($noHireDate): ?><div class="alert alert-warn"><?= e(__('Employees without a hire date: :n. Their leave year starts on 1 January with the days of the second year, until HR adds the date.', [':n' => $noHireDate])) ?></div><?php endif; ?>
 <?php if ($noAge): ?><details class="alert alert-warn"><summary><?= e(__('Employees whose age is not known: :n. The leave of those over :a is not worked out for them until HR adds their national ID (14 digits) or date of birth.', [':n' => count($noAge), ':a' => (int) \App\Core\Settings::get('leave_senior_age')])) ?></summary>

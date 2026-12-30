@@ -17,6 +17,9 @@ final class ApprovalController
         $inbox = Workflow::inbox($user);
         $ceo = Workflow::ceo();
         $fyi = $ceo && $ceo === (int) ($user['employee_id'] ?? 0) ? Workflow::ceoFeed($ceo) : []; // the CEO sees what HR decides
+        if (export_format()) {
+            report_download('approvals-' . today(), __('Requests waiting for a decision'), self::waiting(array_merge($inbox['mine'], $inbox['others'])));
+        }
         $all = array_merge($inbox['mine'], $inbox['others'], $fyi);
         $steps = [];
         foreach (array_keys(Workflow::TABLES) as $type) {
@@ -32,6 +35,17 @@ final class ApprovalController
             'steps' => $steps,
             'balances' => self::balances($all),
         ]);
+    }
+
+    /** The waiting requests as rows for a file. */
+    private static function waiting(array $items): array
+    {
+        return ['headers' => ['Code', 'Employee', 'Department', 'Request', 'From', 'To', 'Time', 'Reason', 'Sent', 'Waiting for'], 'empty' => __('Nothing is waiting for you.'), 'rows' => array_map(static function (array $s): array {
+            $r = $s['request'];
+            $day = $r['permission_date'] ?? $r['start_date'];
+            return [$s['code'], full_name($s), $s['department'], match ($s['request_type']) { 'leave' => $r['type_name'], 'permission' => permission_kind($r['kind']), default => __('Mission') . ' · ' . $r['destination'] },
+                $day, $r['end_date'] ?? $day, !empty($r['from_time']) ? time_range($r['from_time'], $r['to_time']) : '', $r['reason'] ?? $r['purpose'] ?? '', substr((string) $r['created_at'], 0, 10), Workflow::stepLabel($s)];
+        }, $items)];
     }
 
     /** Leave balances of the people asking for leave, for the leave year of their (first listed) leave. */

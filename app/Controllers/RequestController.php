@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\DB;
 use App\Services\LeaveService;
+use App\Services\Reports;
 use App\Services\RequestService;
 use App\Services\Workflow;
 
@@ -15,19 +16,15 @@ final class RequestController
     public function permissions(): void
     {
         Auth::requirePermission(...Auth::SEE_REQUESTS);
-        [$status, $month, $where, $params] = $this->filters('r.permission_date');
-        $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM permission_requests r WHERE $where", $params));
+        [$status, $month, $where, $params] = $this->filters('r.permission_date', 'r.permission_date');
+        Reports::sendIfAsked('permissions', self::period($month) + ['status' => $status]);
+        $pager = page_info((int) DB::val("SELECT COUNT(*) FROM permission_requests r WHERE $where", $params));
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
                FROM permission_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
-              WHERE $where ORDER BY r.permission_date DESC, r.from_time DESC, r.id DESC " . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
+              WHERE $where ORDER BY r.permission_date DESC, r.from_time DESC, r.id DESC LIMIT {$pager['per']} OFFSET {$pager['offset']}",
             $params
         );
-        if (input('export')) {
-            excel_download("permissions-$month.xlsx", ['Code', 'Employee', 'Department', 'Date', 'From', 'To', 'Minutes', 'Type', 'Reason', 'Status'],
-                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['permission_date'], excel_time($r['from_time']), excel_time($r['to_time']),
-                    (int) $r['minutes'], __(RequestService::PERMISSION_KINDS[$r['kind']]), $r['reason'], __(ucfirst($r['status']))], $rows));
-        }
         view('requests/permissions', [
             'title' => __('Permissions'),
             'rows' => $rows,
@@ -56,20 +53,15 @@ final class RequestController
     public function missions(): void
     {
         Auth::requirePermission(...Auth::SEE_REQUESTS);
-        [$status, $month, $where, $params] = $this->filters('r.start_date');
-        $pager = input('export') ? null : page_info((int) DB::val("SELECT COUNT(*) FROM missions r WHERE $where", $params));
+        [$status, $month, $where, $params] = $this->filters('r.start_date', 'r.end_date');
+        Reports::sendIfAsked('missions', self::period($month) + ['status' => $status]);
+        $pager = page_info((int) DB::val("SELECT COUNT(*) FROM missions r WHERE $where", $params));
         $rows = DB::all(
             "SELECT r.*, e.code, e.first_name, e.last_name, d.name AS department
                FROM missions r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
-              WHERE $where ORDER BY r.start_date DESC, r.id DESC " . ($pager ? "LIMIT {$pager['per']} OFFSET {$pager['offset']}" : 'LIMIT 100000'),
+              WHERE $where ORDER BY r.start_date DESC, r.id DESC LIMIT {$pager['per']} OFFSET {$pager['offset']}",
             $params
         );
-        if (input('export')) {
-            excel_download("missions-$month.xlsx", ['Code', 'Employee', 'Department', 'From date', 'To date', 'From', 'To', 'Destination', 'Purpose', 'Status'],
-                array_map(static fn ($r) => [$r['code'], full_name($r), $r['department'], $r['start_date'], $r['end_date'],
-                    excel_time($r['from_time']), excel_time($r['to_time']),
-                    $r['destination'], $r['purpose'], __(ucfirst($r['status']))], $rows));
-        }
         view('requests/missions', [
             'title' => __('Missions'),
             'rows' => $rows,
@@ -113,7 +105,14 @@ final class RequestController
     }
 
     /** @return array{0:string,1:string,2:string,3:array} */
-    private function filters(string $dateColumn): array
+    /** The chosen month for the downloaded file; [] = every month. */
+    private static function period(string $month): array
+    {
+        return $month === '' ? [] : array_combine(['month', 'from', 'to'], [$month, ...month_bounds($month)]);
+    }
+
+    /** A request that goes from one month into the next is listed in both. */
+    private function filters(string $first, string $last): array
     {
         $status = (string) input('status', 'all');
         $month = valid_month(input('month')) ? (string) input('month') : '';
@@ -124,8 +123,9 @@ final class RequestController
             $params[] = $status;
         }
         if ($month !== '') {
-            $where[] = "DATE_FORMAT($dateColumn, '%Y-%m') = ?";
-            $params[] = $month;
+            [$from, $to] = month_bounds($month);
+            $where[] = "$last >= ? AND $first <= ?";
+            array_push($params, $from, $to);
         }
         return [$status, $month, implode(' AND ', $where), $params];
     }

@@ -28,6 +28,7 @@ $teamNames = array_column(array_map(static fn ($t) => ['id' => (int) $t['id'], '
 <div class="grid grid-sidebar">
   <div class="card">
     <div class="card-header"><h2><?= e(__('Public holidays')) ?></h2>
+      <?= export_buttons('/reports/holidays', ['year' => $year], true) ?>
       <form method="get" action="<?= e(url('/holidays')) ?>"><select name="year" data-autosubmit><?php for ($y = (int) date('Y') + 1; $y >= (int) date('Y') - 3; $y--): ?><option<?= selected($year, $y) ?>><?= $y ?></option><?php endfor; ?></select></form></div>
     <?php if (!$holidays): ?><div class="empty-state"><?= e(__('No holidays for this year.')) ?></div><?php else: ?>
     <div class="table-wrap"><table>

@@ -7,6 +7,7 @@
   <?php endif; ?>
   <span class="hint"><?= e(__('Teams inside a client, e.g. CIB "Active", and teams inside a team, e.g. "PIL Active" inside "Active". The team leader approves the team\'s requests first, then the head of collection, then HR. Both see the team under "My team"; the leader and head of the outer team also see the teams inside it.')) ?></span>
   <span class="spacer"></span>
+  <?= export_buttons('/reports/teams') ?>
   <button type="button" class="btn btn-primary" data-open="team-dialog" data-action="<?= e(url('/teams')) ?>" data-title="<?= e(__('New team')) ?>" data-values="<?= e(json_encode(['company_id' => is_int($company) ? $company : ''])) ?>"><?= icon('plus') ?> <?= e(__('New team')) ?></button></form>
 <div class="card">
   <?php if (!$teams): ?><div class="empty-state"><?= e(__('No teams yet. Add the first one, e.g. "Active" in CIB, and choose its team leader.')) ?></div><?php else: ?>
