@@ -12,6 +12,9 @@ if (PHP_SAPI !== 'cli') {
     exit("Run from the command line.\n");
 }
 require dirname(__DIR__) . '/app/bootstrap.php';
+if (App\Services\Backup::restoring()) {
+    exit(0);
+}
 
 App\Core\Settings::applyTimezone();
 if (App\Services\Installer::needsMigration()) {

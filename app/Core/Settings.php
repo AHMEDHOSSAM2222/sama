@@ -69,6 +69,12 @@ final class Settings
         // Leave of long service (30 days): from which completed years of service, or which age; 0 = not used
         'leave_senior_years'         => '10',
         'leave_senior_age'           => '50',
+        // Backup (Settings → Backup)
+        'backup_auto'                => '1',    // every day by itself
+        'backup_time'                => '02:00', // … by the first page opened after this time
+        'backup_keep_days'           => '30',
+        'backup_folder'              => '',     // empty = Backup::defaultFolder()
+        'backup_copy_to'             => '',     // a second place outside this computer
         // Email notifications
         'mail_enabled'               => '0',
         'mail_driver'                => 'smtp', // smtp | mail | log

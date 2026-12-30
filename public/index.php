@@ -26,6 +26,10 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $isDevice = str_starts_with($path, '/iclock/');
 
 try {
+    if (\App\Services\Backup::restoring()) { // a copy is being put back (a minute or two); terminals send their punches again later
+        header('Retry-After: 30');
+        throw new HttpException(503, 'restoring');
+    }
     Settings::applyTimezone();
     if (\App\Services\Installer::needsMigration()) {
         \App\Services\Installer::migrate();
@@ -53,6 +57,9 @@ try {
         if (\App\Services\Mailer::isDue()) { // emails that waited for their time of day
             \App\Services\Mailer::afterResponse(null);
         }
+        if ($method === 'GET' && !str_starts_with($path, '/settings/backup') && \App\Services\Backup::isDue()) { // the day's backup
+            \App\Services\Mailer::afterResponse(static fn () => \App\Services\Backup::startDue());
+        }
         // Live punches from IP terminals: on Windows the first page starts the program that stays connected to them.
         if (\App\Services\DevicePull::mayStart()) {
             \App\Services\Mailer::afterResponse(static fn () => \App\Services\DevicePull::startWorker());
@@ -69,6 +76,8 @@ try {
     http_response_code($e->status);
     if ($isDevice) {
         echo $e->getMessage();
+    } elseif ($e->getMessage() === 'restoring') {
+        require BASE_PATH . '/views/restoring.php';
     } elseif (is_json_request()) {
         json_response(['error' => $e->getMessage()], $e->status);
     } else {

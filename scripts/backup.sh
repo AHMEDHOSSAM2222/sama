@@ -13,7 +13,7 @@ stage=$(mktemp -d "$backups/.pending.XXXXXXXX")
 trap 'rm -f "$stage/db.gz" "$stage/files.tar.gz"; rmdir "$stage"' EXIT
 mysqldump --defaults-extra-file="$config" --single-transaction --no-tablespaces "$database" | gzip > "$stage/db.gz"
 [[ $(gzip -dc "$stage/db.gz" | wc -c) -gt 0 ]]
-tar czf "$stage/files.tar.gz" -C "$app" storage
+tar czf "$stage/files.tar.gz" --exclude=storage/backups -C "$app" storage
 tar tzf "$stage/files.tar.gz" > /dev/null
 mv -f "$stage/db.gz" "$backups/db-$day.sql.gz"
 mv -f "$stage/files.tar.gz" "$backups/files-$day.tar.gz"

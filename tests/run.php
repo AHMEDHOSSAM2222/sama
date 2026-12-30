@@ -65,6 +65,8 @@ use App\Services\Username;
 use App\Services\Collection;
 use App\Services\Nav;
 use App\Services\Complaint;
+use App\Services\Backup;
+use App\Services\BackupException;
 
 // ---------------------------------------------------------------- fresh database
 Installer::createSchema();
@@ -89,6 +91,7 @@ function minute_rules(): void
 minute_rules();
 Settings::flush();
 Settings::applyTimezone();
+Settings::set('backup_auto', '0');        // no backup in the background of the web tests
 Settings::set('device_auto_pull', '0');   // no downloads in the background of the web tests (one test turns it on)
 DevicePull::$dataTimeout = 3;              // the fake terminal answers at once: stalls are found in seconds, not a minute
 
@@ -6286,6 +6289,296 @@ test('upgrade: early leave keeps the lateness rate; permissions follow the polic
     foreach ($old as $k => $v) {
         Settings::set($k, (string) $v);
     }
+});
+
+// ================================================================= backup
+/** Every table's content, to compare before and after. */
+function db_state(array $except = []): array
+{
+    $out = [];
+    foreach (DB::all('SHOW TABLES') as $row) {
+        $t = array_values($row)[0];
+        if (!in_array($t, $except, true)) {
+            $out[$t] = DB::val("SELECT COUNT(*) FROM `$t`") . '/' . DB::run("CHECKSUM TABLE `$t`")->fetch()['Checksum'];
+        }
+    }
+    return $out;
+}
+
+/** An empty folder outside the system for one test, deleted at the end. */
+function backup_place(string $name): string
+{
+    $dir = sys_get_temp_dir() . "/sama-test-$name-" . getmypid();
+    register_shutdown_function(static function () use ($dir): void {
+        if (is_dir($dir)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) {
+                $f->isDir() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+            }
+            rmdir($dir);
+        }
+    });
+    return $dir;
+}
+
+/** A copy like $from with other lines in it, complete as far as anyone can tell. */
+function backup_forged(string $from, string $to, callable $change): void
+{
+    $lines = explode("\n", (string) gzdecode((string) file_get_contents($from)));
+    $body = $change(implode("\n", array_slice($lines, 0, -2)) . "\n");
+    file_put_contents($to, gzencode($body . '-- complete: ' . hash('sha256', $body) . "\n"));
+}
+
+test('backup: the whole database and the uploaded files come back exactly, whatever is written in them', function () use ($testStorage) {
+    $second = backup_place('second');
+    Settings::set('backup_copy_to', $second);
+    @mkdir("$testStorage/documents/7", 0777, true);
+    file_put_contents("$testStorage/documents/7/ورقة 1.pdf", random_bytes(5000));
+    DB::run("UPDATE email_queue SET status = 'sent' WHERE status IN ('pending', 'sending')"); // what waits is changed by a restore: only the two below
+    DB::run("UPDATE device_commands SET status = 'done' WHERE status IN ('pending', 'sent')");
+    $odd = "a'b\\c\nd \x00;\n-- complete: x \u{1F600} \"y\" \x1a\r\nسطر تاني;";
+    DB::insert('custom_texts', ['lang' => 'ar', 'id' => 'backup-odd', 'source' => $odd, 'value' => '', 'updated_at' => '2026-01-01 00:00:00']);
+    DB::insert('email_queue', ['to_email' => 'a@example.com', 'subject' => 's', 'body_html' => 'h', 'body_text' => 't', 'kind' => 'late', 'created_at' => '2026-01-01 00:00:00']);
+    $device = DB::insert('devices', ['serial_number' => 'BACKUP-1', 'name' => 'Backup']);
+    DB::insert('device_commands', ['device_id' => $device, 'command' => 'DATA DELETE USERINFO PIN=1', 'created_at' => '2026-01-01 00:00:00']);
+    $was = db_state(['settings']);
+    $sha = hash_file('sha256', "$testStorage/documents/7/ورقة 1.pdf");
+
+    $b = Backup::run();
+    assert_true($b['rows'] > 100 && $b['copy'] === true && $b['files'] >= 1, json_encode($b));
+    assert_eq(null, Backup::problem());
+    assert_eq($sha, hash_file('sha256', "$second/files/documents/7/ورقة 1.pdf"), 'the second place has the files');
+    assert_eq(hash_file('sha256', (string) Backup::path($b['file'])), hash_file('sha256', "$second/database/{$b['file']}"));
+    assert_eq([], glob("$second/database/*.part") ?: [], 'no half files');
+
+    // the disaster
+    DB::run('DELETE FROM attendance_logs');
+    DB::run("UPDATE custom_texts SET source = 'gone'");
+    DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 0');
+    DB::pdo()->exec('DROP TABLE leave_types');
+    DB::pdo()->exec('SET FOREIGN_KEY_CHECKS = 1');
+    unlink("$testStorage/documents/7/ورقة 1.pdf");
+    Settings::set('mail_day_late', '2099-01-01');
+    Settings::set('backup_keep_days', '45');
+    $r = Backup::restore("$second/database/{$b['file']}");   // from the second place, as on a new computer
+
+    assert_eq(1, $r['files']);
+    assert_eq($sha, hash_file('sha256', "$testStorage/documents/7/ورقة 1.pdf"));
+    assert_true(!Backup::restoring(), 'the system is open again');
+    assert_eq(['held', 'failed'], [DB::val("SELECT status FROM email_queue WHERE to_email = 'a@example.com'"), DB::val('SELECT status FROM device_commands WHERE device_id = ?', [$device])],
+        'an old email waits for HR and an old order to a terminal is dropped');
+    assert_eq(['2099-01-01', '45', $second], [Settings::get('mail_day_late'), Settings::get('backup_keep_days'), Settings::get('backup_copy_to')], 'emails already sent are not sent again; the backup settings stay');
+    DB::run("UPDATE email_queue SET status = 'pending' WHERE to_email = 'a@example.com'");
+    DB::run("UPDATE device_commands SET status = 'pending', return_code = NULL, completed_at = NULL WHERE device_id = ?", [$device]);
+    assert_eq($was, db_state(['settings']), 'every table as it was');
+    assert_eq($odd, DB::val("SELECT source FROM custom_texts WHERE id = 'backup-odd'"));
+    $before = array_values(array_filter(Backup::copies(), static fn ($c) => $c['before']));
+    assert_eq($r['before'], $before[0]['name'] ?? null, 'what was there is kept in a copy of its own');
+
+    DB::run('DELETE FROM custom_texts');
+    DB::run("DELETE FROM email_queue WHERE to_email = 'a@example.com'");
+    DB::run('DELETE FROM devices WHERE id = ?', [$device]);
+    foreach (['backup_copy_to' => '', 'backup_keep_days' => '30', 'mail_day_late' => ''] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    App\Core\Lang::reset();
+});
+
+test('backup: damaged, cut and newer copies are refused, and a restore that fails leaves everything as it was', function () {
+    $good = (string) Backup::path(Backup::copies()[0]['name']);
+    $bad = backup_place('bad');
+    mkdir("$bad/database", 0777, true);
+    $file = "$bad/database/sama-2026-01-01-000000.sql.gz";
+    $was = db_state(['settings']);
+    file_put_contents($file, substr((string) file_get_contents($good), 0, -2000));
+    assert_throws(fn () => Backup::restore($file), BackupException::class, 'damaged');
+    file_put_contents($file, gzencode(str_replace('-- version', '-- Version', (string) gzdecode((string) file_get_contents($good)))));
+    assert_throws(fn () => Backup::restore($file), BackupException::class, 'damaged');
+    file_put_contents($file, gzencode("DROP DATABASE x;\n"));
+    assert_throws(fn () => Backup::restore($file), BackupException::class, 'damaged');
+    backup_forged($good, $file, static fn (string $sql) => preg_replace('/^-- version: \d+$/m', '-- version: 9999', $sql, 1));
+    assert_throws(fn () => Backup::restore($file), BackupException::class, 'newer version');
+    assert_eq($was, db_state(['settings']), 'nothing was touched');
+
+    backup_forged($good, $file, static fn (string $sql) => $sql . "INSERT INTO nowhere VALUES (1);\n");
+    try {
+        Backup::restore($file);
+        throw new RuntimeException('it should have failed');
+    } catch (BackupException $e) {
+        assert_true(str_contains(BackupException::text($e), 'nowhere') && str_contains(BackupException::text($e), 'as it was'), BackupException::text($e));
+    }
+    assert_eq($was, db_state(['settings']), 'the copy made first came back');
+    assert_true(!Backup::restoring());
+});
+
+test('backup: an older copy is brought up to date after it is restored', function () {
+    $old = backup_place('old');
+    mkdir("$old/database", 0777, true);
+    $file = "$old/database/sama-2026-01-01-000000.sql.gz";
+    Backup::run();
+    // as version 43 made it: team_days had no "extra", and there was no table custom_texts
+    backup_forged((string) Backup::path(Backup::copies()[0]['name']), $file, static function (string $sql): string {
+        $sql = preg_replace('/^-- version: \d+$/m', '-- version: 43', $sql, 1);
+        $sql = preg_replace("/^((?:INSERT INTO|DROP TABLE IF EXISTS|CREATE TABLE) `custom_texts`.*)\n/m", '', $sql);
+        $sql = preg_replace("/('schema_version',)'\d+'/", "$1'43'", $sql);
+        $sql = preg_replace("/^INSERT INTO `team_days`.*\n/m", '', $sql);
+        return preg_replace('/(CREATE TABLE `team_days`.*?)`extra`[^,]*,\s*/', '$1', $sql);
+    });
+    DB::insert('custom_texts', ['lang' => 'en', 'id' => 'newer', 'source' => 'x', 'value' => 'y', 'updated_at' => '2026-01-01 00:00:00']);
+    Backup::restore($file);
+    assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+    assert_true(in_array('extra', array_column(DB::all('SHOW COLUMNS FROM team_days'), 'Field'), true), 'the new column is there');
+    assert_eq(0, (int) DB::val('SELECT COUNT(*) FROM custom_texts'), 'nothing newer is left behind');
+});
+
+test('backup: once a day, an hour after a failure, and the last few copies are never deleted', function () {
+    $day = strtotime('2026-06-10 00:00:00');
+    Settings::set('backup_auto', '1');
+    Settings::set('backup_time', '02:00');
+    Settings::set('backup_try_after', '0');
+    $lastWas = (string) Settings::get('backup_last');
+    $made = static fn (string $at) => Settings::set('backup_last', json_encode(['at' => strtotime($at), 'file' => 'x']));
+    $made('2026-06-09 08:12:00');
+    assert_eq([false, true], [Backup::isDue($day + 7100), Backup::isDue($day + 7300)], 'from 2:00');
+    $made('2026-06-10 02:01:00');
+    assert_eq([false, false, true], [Backup::isDue($day + 7300), Backup::isDue($day + 86400 + 3600), Backup::isDue($day + 86400 + 7300)]);
+    $made('2026-06-05 09:00:00');
+    assert_true(Backup::isDue($day + 3600), 'the computer was off for days: with the first page');
+    assert_eq('The last backup is 4 days old.', Backup::problem($day));
+    Settings::set('backup_auto', '0');
+    assert_true(!Backup::isDue($day + 7300));
+    Settings::set('backup_auto', '1');
+
+    // on Windows: beside the page
+    $command = '';
+    Backup::startDue(static function (string $c) use (&$command): bool {
+        $command = $c;
+        return true;
+    });
+    assert_true(str_contains($command, 'php.exe"') && str_contains($command, '\scripts\backup.php" --due > NUL') && str_starts_with($command, 'start "" /B'), $command);
+    assert_true(!Backup::isDue(), 'other pages do not start it too');
+    assert_true(Backup::isDue(time() + 3700), 'and it is tried again after an hour when nothing came of it');
+
+    $dir = Backup::folder() . '/database';
+    foreach (Backup::copies() as $c) {
+        unlink("$dir/{$c['name']}");
+    }
+    foreach (range(1, 12) as $n) {
+        touch("$dir/sama-2020-01-" . sprintf('%02d', $n) . '-020000.sql.gz');
+    }
+    touch("$dir/notes.txt");
+    Backup::run();
+    assert_eq(['2020-01-12', '2020-01-11', '2020-01-10', '2020-01-09'], array_map(static fn ($c) => date('Y-m-d', $c['at']), array_slice(Backup::copies(), 1)), 'the last five stay although they are old');
+    assert_true(is_file("$dir/notes.txt"), 'nothing else is deleted');
+    unlink("$dir/notes.txt");
+    Backup::startDue();   // elsewhere: right here, and only when due
+    assert_eq(5, count(Backup::copies()));
+    Settings::set('backup_auto', '0');
+    Settings::set('backup_last', $lastWas);
+});
+
+test('backup: the folder is outside the system, and a second place that is gone is said to the admin', function () {
+    assert_throws(fn () => Backup::checkFolder('backup'), BackupException::class, 'whole path');
+    assert_throws(fn () => Backup::checkFolder('/tmp/../etc/x'), BackupException::class, 'whole path');
+    assert_throws(fn () => Backup::checkFolder(BASE_PATH . '/public/copies'), BackupException::class, 'outside the system');
+    assert_true(!is_dir(BASE_PATH . '/public/copies'), 'not even created');
+    assert_throws(fn () => Backup::checkFolder(Backup::storage() . '/documents/x'), BackupException::class, 'outside the system');
+    assert_throws(fn () => Backup::checkFolder('/proc/nowhere'), BackupException::class, 'Cannot write');
+    $ok = backup_place('ok');
+    assert_eq($ok, Backup::checkFolder("$ok/"));
+
+    $admin = DB::insert('users', ['username' => 'bk.admin', 'password_hash' => 'x', 'role' => 'admin']);
+    Settings::set('backup_copy_to', '/proc/nowhere');
+    $b = Backup::run();
+    assert_eq(false, $b['copy']);
+    assert_true($b['size'] > 0 && str_contains((string) Backup::problem(), 'Cannot write to /proc/nowhere'), 'the copy on this computer is made all the same');
+    $told = fn () => DB::all('SELECT * FROM notifications WHERE user_id = ?', [$admin]);
+    assert_eq(1, count($told()));
+    assert_eq('The backup did not work', Notifier::text($told()[0])['title']);
+    Backup::run();
+    assert_eq(1, count($told()), 'once until it is read');
+    Settings::set('backup_copy_to', '');
+    Backup::run();
+    assert_eq(null, Backup::problem());
+    DB::run('DELETE FROM users WHERE id = ?', [$admin]);
+});
+
+test('web: backup page: only the admin makes, downloads and restores copies; pages wait while one is put back', function () use ($base, $testStorage) {
+    DB::insert('users', ['username' => 'bk.admin', 'password_hash' => password_hash('bkadmin12', PASSWORD_DEFAULT), 'role' => 'admin']);
+    DB::insert('users', ['username' => 'bk.hr', 'password_hash' => password_hash('bkhr12345', PASSWORD_DEFAULT), 'role' => 'hr']);
+    [$admin, $hr] = [web_login($base, 'bk.admin', 'bkadmin12'), web_login($base, 'bk.hr', 'bkhr12345')];
+    $get = static fn (string $cookie, string $path) => http('GET', "$base$path", '', 'text/plain', [$cookie]);
+    $csrf = static function (string $cookie) use ($get): string {
+        preg_match('/name="csrf-token" content="([^"]+)"/', $get($cookie, '/account')[1], $m);
+        return $m[1];
+    };
+    $post = static fn (string $cookie, string $path, array $data = []) => http('POST', "$base$path", http_build_query(['_csrf' => $csrf($cookie)] + $data), 'application/x-www-form-urlencoded', [$cookie]);
+    $name = Backup::copies()[0]['name'];
+    foreach (['/settings/backup', '/settings/backup/all', "/settings/backup/$name"] as $path) {
+        assert_eq(403, $get($hr, $path)[0], $path);
+    }
+    foreach (['', '/run', "/$name/restore"] as $path) {
+        assert_eq(403, $post($hr, "/settings/backup$path", ['password' => 'bkhr12345'])[0], $path);
+    }
+    assert_true(!str_contains($get($hr, '/settings')[1], '/settings/backup'), 'not in the menu of HR');
+
+    assert_eq(302, $post($admin, '/settings/backup/run')[0]);
+    $newest = Backup::copies()[0]['name'];
+    [$code, $page] = $get($admin, '/settings/backup');
+    assert_true($code === 200 && str_contains($page, $newest) && str_contains($page, 'Backup made: ' . $newest) && str_contains($page, 'on this computer only'), 'made, and the page asks for a second place');
+    [$code, $file] = $get($admin, "/settings/backup/$newest");
+    assert_eq([200, hash_file('sha256', (string) Backup::path($newest))], [$code, hash('sha256', $file)]);
+    foreach (['..%2F..%2Fconfig%2Fconfig.php', 'README.txt', 'sama-2020-01-01-000000.sql.gz'] as $wrong) {
+        assert_eq(404, $get($admin, "/settings/backup/$wrong")[0], $wrong);
+    }
+    [$code, $zip] = $get($admin, '/settings/backup/all');
+    file_put_contents($tmp = "$testStorage/all.zip", $zip);
+    $z = App\Services\Zip::open($tmp);
+    assert_eq(200, $code);
+    assert_eq($file, $z->getFromName("database/$newest"));
+    assert_eq(file_get_contents("$testStorage/documents/7/ورقة 1.pdf"), $z->getFromName('files/documents/7/ورقة 1.pdf'));
+    if (class_exists(ZipArchive::class)) {
+        $native = new ZipArchive();
+        assert_eq(true, $native->open($tmp, ZipArchive::CHECKCONS), 'other programs open it');
+        $native->close();
+    }
+    unlink($tmp);
+
+    // settings: a wrong place is said and what was typed stays in the form
+    $save = ['backup_auto' => '', 'backup_time' => '03:30', 'backup_keep_days' => '60', 'backup_folder' => Backup::folder(), 'backup_copy_to' => '/proc/x'];
+    $post($admin, '/settings/backup', $save);
+    [, $page] = $get($admin, '/settings/backup');
+    assert_true(str_contains($page, 'Cannot write to /proc/x') && str_contains($page, 'value="/proc/x"') && str_contains($page, 'value="03:30"'), 'the reason and the typed values');
+    Settings::flush();
+    assert_eq(['02:00', ''], [Settings::get('backup_time'), Settings::get('backup_copy_to')], 'not saved');
+    $post($admin, '/settings/backup', ['backup_copy_to' => Backup::folder()] + $save);
+    assert_true(str_contains($get($admin, '/settings/backup')[1], 'is the same folder') || !str_starts_with(Backup::folder(), '/'), 'not the same folder twice');
+    $place = backup_place('web');
+    $post($admin, '/settings/backup', ['backup_copy_to' => $place] + $save);
+    Settings::flush();
+    assert_eq(['03:30', '60', '', $place], [Settings::get('backup_time'), Settings::get('backup_keep_days'), Settings::get('backup_folder'), Settings::get('backup_copy_to')]);
+
+    // restore: with the admin's password only
+    DB::insert('custom_texts', ['lang' => 'en', 'id' => 'later', 'source' => 'x', 'value' => 'y', 'updated_at' => '2026-01-01 00:00:00']);
+    $post($admin, "/settings/backup/$newest/restore", ['password' => 'wrong']);
+    assert_true(str_contains($get($admin, '/settings/backup')[1], 'Nothing was changed'));
+    assert_eq(1, (int) DB::val("SELECT COUNT(*) FROM custom_texts WHERE id = 'later'"));
+    $post($admin, "/settings/backup/$newest/restore", ['password' => 'bkadmin12']);
+    [$code, $page] = $get($admin, '/settings/backup');
+    assert_true($code === 200 && str_contains($page, "The system is back to $newest"), 'still signed in');
+    assert_eq(0, (int) DB::val("SELECT COUNT(*) FROM custom_texts WHERE id = 'later'"));
+
+    touch("$testStorage/restoring.flag");
+    [$code, $page] = $get($admin, '/');
+    assert_true($code === 503 && str_contains($page, 'A backup is being restored'), 'pages wait');
+    assert_eq(503, http('GET', "$base/iclock/getrequest?SN=X")[0], 'terminals ask again later');
+    touch("$testStorage/restoring.flag", time() - 7200);
+    assert_eq(200, $get($admin, '/')[0], 'not for ever if the computer was switched off meanwhile');
+    unlink("$testStorage/restoring.flag");
+
+    foreach (['backup_time' => '02:00', 'backup_keep_days' => '30', 'backup_copy_to' => ''] as $k => $v) {
+        Settings::set($k, $v);
+    }
+    DB::run("DELETE FROM users WHERE username LIKE 'bk.%'");
 });
 
 stop_server($server);

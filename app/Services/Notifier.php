@@ -286,6 +286,7 @@ final class Notifier
             ];
         }
         $other = match ($n['kind']) {
+            'backup_problem' => ['title' => __('The backup did not work'), 'body' => Backup::problem() ?? __('It works again.')],
             'emails_held' => ['title' => __('Emails wait for your approval: :type', [':type' => __(EmailTypes::TYPES[$d['type'] ?? ''][0] ?? '')]),
                 'body' => __('Open Settings → Emails to send them or not.')],
             'complaint_new' => ['title' => ($d['kind'] ?? '') === 'request'

@@ -83,6 +83,56 @@ final class Zip
     }
 
     /**
+     * Sends a ZIP of files on the disk to the browser as it is read, so it may be larger than the memory. Not compressed:
+     * they are pictures, PDFs and an already compressed database.
+     *
+     * @param array<string,string> $files name => path
+     * @param (callable(string): void)|null $out where it goes (the tests)
+     */
+    public static function send(array $files, string $download, ?callable $out = null): void
+    {
+        $head = [];
+        $total = 22;
+        foreach ($files as $name => $path) {
+            $size = (int) filesize($path);
+            $head[$name] = [$size, (int) hexdec((string) hash_file('crc32b', $path)), getdate((int) filemtime($path))];
+            $total += 30 + 46 + 2 * strlen((string) $name) + $size;
+        }
+        if ($total >= 0xFFFFFFFF || count($files) >= 0xFFFF) {
+            throw new \LengthException('Too large for one ZIP file.');
+        }
+        if ($out === null) {
+            header('Content-Type: application/zip');
+            header('Content-Length: ' . $total);
+            header('Content-Disposition: attachment; filename="' . $download . '"');
+            header('Cache-Control: private, no-store');
+            while (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            $out = static function (string $data): void {
+                echo $data;
+                flush();
+            };
+        }
+        $offset = 0;
+        $central = '';
+        foreach ($head as $name => [$size, $crc, $d]) {
+            $name = (string) $name;
+            $same = pack('vvvvVVVvv', 0x0800, 0, ($d['hours'] << 11) | ($d['minutes'] << 5) | intdiv($d['seconds'], 2),
+                (max(0, $d['year'] - 1980) << 9) | ($d['mon'] << 5) | $d['mday'], $crc, $size, $size, strlen($name), 0);
+            $out(pack('Vv', 0x04034b50, 20) . $same . $name);
+            $f = fopen($files[$name], 'rb');
+            for ($left = $size; $left > 0 && ($part = fread($f, min($left, 262144))) !== false && $part !== ''; $left -= strlen($part)) {
+                $out($part);
+            }
+            fclose($f);
+            $central .= pack('Vvv', 0x02014b50, 20, 20) . $same . pack('vvvVV', 0, 0, 0, 0, $offset) . $name;
+            $offset += 30 + strlen($name) + $size;
+        }
+        $out($central . pack('VvvvvVVv', 0x06054b50, 0, 0, count($files), count($files), strlen($central), $offset, 0));
+    }
+
+    /**
      * A ZIP file holding the given files.
      *
      * @param array<string,string> $files name => content

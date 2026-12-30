@@ -173,6 +173,12 @@ $r->get('/settings/emails', [C\SettingsController::class, 'emails']);
 $r->post('/settings/emails', [C\SettingsController::class, 'saveEmailTypes']);
 $r->post('/settings/emails/held', [C\SettingsController::class, 'decideEmails']);
 $r->get('/settings/emails/{id}', [C\SettingsController::class, 'previewEmail']);
+$r->get('/settings/backup', [C\BackupController::class, 'index']);
+$r->post('/settings/backup', [C\BackupController::class, 'save']);
+$r->post('/settings/backup/run', [C\BackupController::class, 'run']);
+$r->get('/settings/backup/all', [C\BackupController::class, 'everything']);
+$r->get('/settings/backup/{name}', [C\BackupController::class, 'download']);
+$r->post('/settings/backup/{name}/restore', [C\BackupController::class, 'restore']);
 $r->get('/settings/texts', [C\TextController::class, 'index']);
 $r->post('/settings/texts', [C\TextController::class, 'save']);
 

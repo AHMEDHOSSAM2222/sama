@@ -74,6 +74,8 @@
   document.addEventListener('submit', (e) => {
     const msg = e.submitter?.getAttribute('data-confirm-click') || e.target.getAttribute('data-confirm'); // per button, or per form
     if (msg && !window.confirm(msg)) e.preventDefault();
+    const wait = !e.defaultPrevented && e.target.getAttribute('data-wait'); // slow work: the button says so and is pressed once
+    if (wait) $$('button', e.target).forEach((b) => { b.disabled = true; if (!b.hasAttribute('data-close')) b.textContent = wait; });
   });
 
   // Auto-submit filter forms

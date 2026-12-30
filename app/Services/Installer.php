@@ -39,8 +39,8 @@ final class Installer
         return self::isInstalled() && (int) DB::val('SELECT COUNT(*) FROM users') > 0;
     }
 
-    /** Creates the database (if the MySQL user may) and all tables. Safe to run again. */
-    public static function createSchema(): void
+    /** Creates the database when it is missing (if the MySQL user may). */
+    public static function createDatabase(): void
     {
         try {
             DB::pdo();
@@ -53,6 +53,12 @@ final class Installer
             $pdo->exec('CREATE DATABASE IF NOT EXISTS `' . str_replace('`', '', $c['name']) . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
             DB::setPdo(null);
         }
+    }
+
+    /** Creates the database and all tables. Safe to run again. */
+    public static function createSchema(): void
+    {
+        self::createDatabase();
         $sql = (string) file_get_contents(BASE_PATH . '/database/schema.sql');
         $sql = preg_replace('/^--.*$/m', '', $sql);
         foreach (preg_split('/;\s*$/m', $sql) as $statement) {

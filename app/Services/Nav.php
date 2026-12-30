@@ -87,6 +87,7 @@ final class Nav
             $item($can('settings'), '/settings/email', 'Email notifications'),
             $item($can('settings'), '/settings/emails', 'Emails: when and to whom', $can('settings')
                 ? (int) DB::val("SELECT COUNT(*) FROM email_queue WHERE status = 'held'") : 0),
+            $item($admin, '/settings/backup', 'Backup', $admin && Backup::problem() !== null ? 1 : 0),
             $item($admin, '/settings/texts', 'Names and texts'),
             $item($admin, '/users', 'Users and permissions'),
         ]);

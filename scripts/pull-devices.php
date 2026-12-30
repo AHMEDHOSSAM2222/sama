@@ -15,6 +15,7 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 use App\Core\DB;
 use App\Core\Settings;
 use App\Core\Tasks;
+use App\Services\Backup;
 use App\Services\DeviceLive;
 use App\Services\DevicePull;
 use App\Services\Installer;
@@ -97,6 +98,9 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
     $none = false;
     while (true) {
         try {
+            while (Backup::restoring()) {
+                sleep(2);
+            }
             if ($deviceId === null && !DevicePull::lock()) {   // asked again: the database may have restarted
                 throw new RuntimeException('another background task has taken over');
             }
@@ -135,6 +139,9 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
                     $beat = microtime(true);
                 }
                 $tasks->step(1.0);
+                if (Backup::restoring()) {   // lets go of the terminals and the database until it is done
+                    throw new RuntimeException('a backup is being restored');
+                }
             } while (microtime(true) < $until);
         } catch (Throwable $e) {
             // The database service and network can start later than the scheduled task.
@@ -163,6 +170,9 @@ function stayConnected(?int $deviceId, int $interval, bool $respawn): void
 
 function downloadCycle(?int $deviceId): int
 {
+    if (Backup::restoring()) {
+        return 0;
+    }
     Settings::flush();
     Settings::applyTimezone();
     if (Installer::needsMigration()) {

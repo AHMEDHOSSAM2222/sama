@@ -475,6 +475,27 @@ The sections are in `app/Services/Nav.php`.
 
 Names of your own things are not here but on their pages: company name (Settings → General), departments, branches, teams, leave types, shifts. The changes are kept in the table `custom_texts`, so they are part of a database backup and an update of the system does not touch them. An Excel file exported with new column titles can still be imported.
 
+## Backup (النسخ الاحتياطي)
+
+**Settings → Backup** (the admin only). It works on Windows with nothing to install: no `mysqldump`, no Task Scheduler.
+
+* **Every day by itself.** The first page anyone opens after the time you choose (2:00 at first) starts it in the background. If the computer was off, it is made when somebody opens the system again. A failure is tried again after an hour, and the admins see it in the bell and as a number on the menu.
+* **What is copied.** The whole database in one compressed file a day, and the uploaded files (employees' papers, medical reports, mission photos, messages) in `files`, each copied once. Files deleted from the system stay in the backup. Every copy is read back and checked before it counts.
+* **Where.** `C:\sama-backup\hr` at first (the last part is the system's folder name), which survives when XAMPP is removed. Choose a **second place outside the computer** too: an external drive, a shared folder on another computer, or the Google Drive folder. If Apache runs as a Windows service, it does not see drives connected for your user: write a shared folder as `\\SERVER\folder`, and let the service sign in as a user who may write there.
+* **How long.** 30 days (change it on the page). The latest five are never deleted.
+* **Restore** on the page asks for the admin's password. It first keeps a copy of what is there now, and puts that back by itself if anything fails. Pages wait for a minute or two meanwhile. Emails that were waiting in the copy go to HR (**Emails: when and to whom**) instead of being sent twice, and IP terminals send the punches that came after the copy again.
+* **On a new computer:** install XAMPP and the system, start MySQL, then double-click `scripts\restore-backup.bat` and give it the backup's folder.
+
+A copy holds salaries, national IDs, employees' papers and the password of the mail server: keep it private. `config/config.php` is not in it.
+
+```
+C:\sama-backup\hr
+  database\sama-2026-12-30-020000.sql.gz    phpMyAdmin can import it too
+  files\documents\…
+```
+
+On Linux the folder is `storage/backups` until you choose another one. A server set up with `install-server.sh` also has its own nightly copy in `/var/backups`.
+
 ## Logo and colours
 
 The Sama Alwasl logo is in `public/assets/img/`:

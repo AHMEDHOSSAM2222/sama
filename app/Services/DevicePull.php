@@ -54,10 +54,19 @@ final class DevicePull
         if (!DB::val("SELECT 1 FROM devices WHERE mode = 'pull' AND approved = 1 AND ip_address IS NOT NULL LIMIT 1")) {
             return false;
         }
+        return self::background('pull-devices.php', '--loop=10 --respawn', $run);
+    }
+
+    /**
+     * On Windows: starts scripts\$script beside this page, which does not wait for it. False when it could not.
+     * @param (\Closure(string $command): bool)|null $run for the tests
+     */
+    public static function background(string $script, string $options = '', ?\Closure $run = null): bool
+    {
         // Under Apache PHP_BINARY is Apache: php.exe is next to php.ini
         foreach ([dirname((string) php_ini_loaded_file()), dirname(BASE_PATH, 2) . '\\php', 'C:\\xampp\\php', PHP_BINDIR] as $dir) {
             if ($run || is_file("$dir\\php.exe")) {
-                $command = 'start "" /B "' . $dir . '\\php.exe" "' . BASE_PATH . '\\scripts\\pull-devices.php" --loop=10 --respawn > NUL 2>&1';
+                $command = 'start "" /B "' . $dir . '\\php.exe" "' . BASE_PATH . '\\scripts\\' . $script . '"' . ($options === '' ? '' : ' ' . $options) . ' > NUL 2>&1';
                 $run ??= static fn (string $c): bool => function_exists('popen') && ($h = @popen($c, 'r')) && pclose($h) !== -1;
                 return $run($command);
             }

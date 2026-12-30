@@ -11,4 +11,6 @@
 /scripts/fake-zk*.json.lock
 /scripts/zk-bridge-*.json
 /storage/messages/
+/storage/backups/
+/storage/restoring.flag
 /zk-test-result.txt
