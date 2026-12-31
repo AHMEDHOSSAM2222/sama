@@ -20,6 +20,8 @@ use App\Core\Settings;
 final class ReportData
 {
     private const WHO = ['Code', 'Employee', 'Department', 'Client', 'Team', 'Branch'];
+    /** On the pay sheets the branch is next to the name: the month is closed for all of them together. */
+    private const PAY_WHO = ['Code', 'Employee', 'Branch', 'Department', 'Client', 'Team'];
 
     // ================================================================== people and filters
 
@@ -59,7 +61,8 @@ final class ReportData
     }
 
     /** Employee columns and joins for reports read straight from the tables. */
-    private const EMPLOYEE = 'e.code, e.first_name, e.last_name, d.name AS department, c.name AS company, tm.name AS team, tp.name AS parent_team, b.name AS branch';
+    private const EMPLOYEE = self::PERSON . ', b.name AS branch';
+    private const PERSON = 'e.code, e.first_name, e.last_name, d.name AS department, c.name AS company, tm.name AS team, tp.name AS parent_team';
     private const JOINS = ' LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN teams tm ON tm.id = e.team_id
         LEFT JOIN teams tp ON tp.id = tm.parent_id LEFT JOIN branches b ON b.id = e.branch_id ';
 
@@ -586,12 +589,35 @@ final class ReportData
 
     // ================================================================== payroll
 
-    /** The payslips of a month (of the run $f['run_id'] when it is known). */
-    private static function slips(array $f): array
+    /**
+     * The payslips of $f['month'] (or the one $f['slip_id']) with who they are for, one branch after the other and those without a branch last.
+     * A draft goes by the branch each employee is in now, a closed month by the one kept with the payslip.
+     */
+    public static function slips(array $f): array
     {
-        [$where, $params] = self::where($f);
-        return DB::all('SELECT p.*, r.period, r.status AS run_status, e.team_id, e.department_id, ' . self::EMPLOYEE . ' FROM payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id ' . self::JOINS . '
-              WHERE r.period = ?' . $where . ' ORDER BY e.first_name, e.last_name', [$f['month'], ...$params]);
+        $branch = "IF(r.status = 'draft', b.name, COALESCE(pb.name, p.branch_name))";
+        [$where, $params] = self::where(['branch_id' => null] + $f);
+        if (($f['branch_id'] ?? null) === 'none') {
+            $where .= " AND $branch IS NULL";
+        } elseif (!empty($f['branch_id'])) {
+            $where .= " AND IF(r.status = 'draft', e.branch_id, p.branch_id) = ?";
+            $params[] = (int) $f['branch_id'];
+        }
+        return DB::all("SELECT p.*, r.period, r.status AS run_status, e.team_id, e.department_id, e.job_title, IF(r.status = 'draft', e.branch_id, p.branch_id) AS branch_id, $branch AS branch, " . self::PERSON . '
+               FROM payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id ' . self::JOINS . ' LEFT JOIN branches pb ON pb.id = p.branch_id
+              WHERE ' . (isset($f['slip_id']) ? 'p.id' : 'r.period') . ' = ?' . $where . " ORDER BY $branch IS NULL, $branch, e.first_name, e.last_name", [$f['slip_id'] ?? $f['month'], ...$params]);
+    }
+
+    /** The first columns of a pay sheet, as PAY_WHO names them. */
+    private static function payWho(array $s): array
+    {
+        return [$s['code'], full_name($s), $s['branch'] ?? __('No branch'), $s['department'], $s['company'], self::team($s)];
+    }
+
+    /** Left out of the page and the PDF of a pay sheet: the branch too when nobody has one. */
+    private static function payExtra(array $slips): array
+    {
+        return ['Department', 'Client', ...(array_filter(array_column($slips, 'branch')) ? [] : ['Branch'])];
     }
 
     private static function noPayroll(): string
@@ -601,28 +627,33 @@ final class ReportData
 
     public static function payroll(array $f): array
     {
-        $rows = array_map(static fn ($s) => [...self::who($s), $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
+        $rows = array_map(static fn ($s) => [...self::payWho($s), $s['base_salary'], $s['earned_base'], $s['allowances'], $s['working_days'], $s['present_days'],
             (float) $s['absent_days'], (float) $s['paid_leave_days'], (float) $s['unpaid_leave_days'], $s['late_minutes'], $s['early_leave_minutes'], (float) $s['overtime_days'], round((int) $s['overtime_minutes'] / 60, 2),
             $s['overtime_pay'], $s['bonus'], round((float) $s['daily_rate'], 2), deduction_days($s, 'absence_deduction') ?? 0, $s['absence_deduction'], $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
-            $s['gross_pay'], $s['net_pay'], $s['note']], self::slips($f));
-        return ['headers' => [...self::WHO, 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
+            $s['gross_pay'], $s['net_pay'], $s['note']], $slips = self::slips($f));
+        return ['headers' => [...self::PAY_WHO, 'Base salary', 'Earned base', 'Allowances', 'Working days', 'Present', 'Absent', 'Paid leave', 'Unpaid leave',
             'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Overtime pay', 'Bonus', 'Day rate', 'Absence (days deducted)', 'Absence deduction', 'Late deduction', 'Unpaid leave deduction',
             'Other deductions', 'Gross', 'Net pay', 'Note'], 'rows' => $rows, 'totals' => self::totals($rows, [6, 7, 8, 18, 19, 22, 23, 24, 25, 26, 27]), 'empty' => self::noPayroll(),
-            'excel_only' => ['Department', 'Client', 'Branch', 'Base salary', 'Working days', 'Present', 'Paid leave', 'Unpaid leave', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Day rate', 'Absence (days deducted)', 'Note']];
+            'excel_only' => [...self::payExtra($slips), 'Base salary', 'Working days', 'Present', 'Paid leave', 'Unpaid leave', 'Late (min)', 'Early leave (min)', 'Overtime (days)', 'Overtime (hours)', 'Day rate', 'Absence (days deducted)', 'Note']];
     }
 
     public static function payrollDeductions(array $f): array
     {
         $rows = [];
-        foreach (self::slips($f) as $s) {
+        $slips = self::slips($f);
+        foreach ($slips as $s) {
             if ((float) $s['total_deductions'] > 0) {
-                $rows[] = [...self::who($s), (float) $s['absent_days'], deduction_days($s, 'absence_deduction') ?? '', $s['absence_deduction'], deduction_days($s, 'late_deduction') ?? '', $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
+                $rows[(string) $s['branch']][] = [...self::payWho($s), (float) $s['absent_days'], deduction_days($s, 'absence_deduction') ?? '', $s['absence_deduction'], deduction_days($s, 'late_deduction') ?? '', $s['late_deduction'], $s['unpaid_leave_deduction'], $s['other_deductions'],
                     $s['total_deductions'], cuts_text($s['cuts'])];
             }
         }
-        usort($rows, static fn ($a, $b) => [(float) $b[13], $a[1]] <=> [(float) $a[13], $b[1]]);
-        return ['headers' => [...self::WHO, 'Absent', 'Absence (days deducted)', 'Absence deduction', 'Lateness and violations (days)', 'Lateness and violations', 'Unpaid leave', 'Other deductions', 'Total deductions', 'Details'], 'rows' => $rows,
-            'totals' => self::totals($rows, [6, 7, 8, 9, 10, 11, 12, 13]), 'excel_only' => ['Department', 'Client', 'Branch'], 'empty' => __('No deductions in this month.')];
+        foreach ($rows as &$branch) { // in each branch the most first
+            usort($branch, static fn ($a, $b) => [(float) $b[13], $a[1]] <=> [(float) $a[13], $b[1]]);
+        }
+        unset($branch);
+        $rows = array_merge(...array_values($rows));
+        return ['headers' => [...self::PAY_WHO, 'Absent', 'Absence (days deducted)', 'Absence deduction', 'Lateness and violations (days)', 'Lateness and violations', 'Unpaid leave', 'Other deductions', 'Total deductions', 'Details'], 'rows' => $rows,
+            'totals' => self::totals($rows, [6, 7, 8, 9, 10, 11, 12, 13]), 'excel_only' => self::payExtra($slips), 'empty' => __('No deductions in this month.')];
     }
 
     public static function payrollTeams(array $f): array
@@ -641,6 +672,35 @@ final class ReportData
         $rows = array_map(static fn ($g) => [$g['label'], $g['company'], $g['people'], ...array_map(static fn ($n) => number_format($n, 2, '.', ''), $g['sum'])], $groups);
         return ['headers' => ['Team or department', 'Client', 'Employees', 'Earned base', 'Allowances', 'Overtime pay', 'Bonus', 'Total deductions', 'Net pay'], 'rows' => $rows,
             'totals' => self::totals($rows, range(2, 8)), 'empty' => self::noPayroll()];
+    }
+
+    /** What each branch costs in the month. */
+    public static function payrollBranches(array $f): array
+    {
+        $rows = array_map(static fn ($g) => [$g['label'], $g['people'], ...array_map(static fn ($n) => number_format($n, 2, '.', ''), array_values($g['sum']))], self::byBranch(self::slips($f)));
+        return ['headers' => ['Branch', 'Employees', 'Earned base', 'Allowances', 'Overtime pay', 'Bonus', 'Total deductions', 'Net pay'], 'rows' => $rows,
+            'totals' => self::totals($rows, range(1, 7)), 'empty' => self::noPayroll()];
+    }
+
+    /**
+     * Payslips added up by branch, in the order of slips(). 'id' is what the branch filter takes: null for a branch deleted since, 'none' for nobody's.
+     *
+     * @return list<array{id:int|string|null, label:string, people:int, sum:array<string,float>}>
+     */
+    public static function byBranch(array $slips): array
+    {
+        $groups = [];
+        foreach ($slips as $s) {
+            $g = &$groups[$s['branch'] === null ? 'none' : ($s['branch_id'] ?: "\0" . $s['branch'])];
+            $g ??= ['id' => $s['branch'] === null ? 'none' : ((int) $s['branch_id'] ?: null), 'label' => $s['branch'] ?? __('No branch'), 'people' => 0,
+                'sum' => array_fill_keys(['earned_base', 'allowances', 'overtime_pay', 'bonus', 'total_deductions', 'net_pay'], 0.0)];
+            $g['people']++;
+            foreach ($g['sum'] as $k => $sum) {
+                $g['sum'][$k] = $sum + (float) $s[$k];
+            }
+            unset($g);
+        }
+        return array_values($groups);
     }
 
     public static function payrollMonths(array $f): array
@@ -666,7 +726,7 @@ final class ReportData
 
     /**
      * One payslip as a report. Employees see their days and what was taken off in days; the money is for HR and Finance ($seesPay).
-     * $slip also has the employee's name, code, job title, department and the period.
+     * $slip is one of slips().
      */
     public static function payslip(array $slip, bool $seesPay, array $adjustments): array
     {
@@ -708,7 +768,7 @@ final class ReportData
         }
         $title = __('Payslip');
         return ['title' => $title, 'file' => 'payslip-' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $slip['code']) . '-' . $slip['period'],
-            'info' => ['Month' => fmt_month($slip['period']), 'Employee' => full_name($slip) . ' · ' . $slip['code'], 'Job title' => (string) $slip['job_title'], 'Department' => (string) $slip['department']],
+            'info' => ['Month' => fmt_month($slip['period']), 'Employee' => full_name($slip) . ' · ' . $slip['code'], 'Job title' => (string) $slip['job_title'], 'Department' => (string) $slip['department'], 'Branch' => (string) $slip['branch']],
             'sheets' => [['name' => $title, 'headers' => ['Item', 'Details', 'Days', ...($seesPay ? [(string) Settings::get('currency')] : [])], 'rows' => $rows, 'bold' => $bold,
                 'totals' => $seesPay ? [0 => __('Net pay'), 3 => $slip['net_pay']] : null]]];
     }

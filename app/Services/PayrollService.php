@@ -57,6 +57,19 @@ final class PayrollService
         });
     }
 
+    /**
+     * HR is done with the month: it goes to Finance ('submitted') or is final ('finalized'). Each payslip keeps the branch its employee is in now,
+     * so the closed month stays the same when they move later. $values: who did it and when. False when the month is not open for this any more.
+     */
+    public static function close(int $runId, string $status, array $values): bool
+    {
+        return DB::tx(static function () use ($runId, $status, $values): bool {
+            DB::run("UPDATE payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id LEFT JOIN branches b ON b.id = e.branch_id
+                        SET p.branch_id = b.id, p.branch_name = b.name WHERE r.id = ? AND r.status = 'draft'", [$runId]);
+            return DB::update('payroll_runs', ['status' => $status] + $values, "id = ? AND status IN ('draft'" . ($status === 'finalized' ? ", 'submitted'" : '') . ')', [$runId]) > 0;
+        });
+    }
+
     /** After the rules in Settings changed: works out every draft again. @return list<string> their months */
     public static function recalculateDrafts(): array
     {

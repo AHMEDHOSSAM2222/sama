@@ -2193,4 +2193,9 @@ return [
     'Total deductions (days)' => 'إجمالي الخصومات (أيام)',
     'What is missing' => 'الناقص',
     'Who works on it' => 'مين عليه',
+    'It goes for everyone in the month, not only the people shown here.' => 'ده للشهر كله وكل الموظفين، مش بس اللي ظاهرين قدامك.',
+    'Employees without a branch: :n. Choose their branch before you close the month.' => 'موظفين من غير فرع: :n. اختار فرعهم قبل ما تقفل الشهر.',
+    'Choose the branch' => 'اختار الفرع',
+    'Payroll by branch' => 'الرواتب بالفرع',
+    'What each branch costs in the month.' => 'كل فرع بيكلف كام في الشهر.',
 ];

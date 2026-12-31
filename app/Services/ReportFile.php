@@ -49,7 +49,8 @@ final class ReportFile
     private static function output(string $data, string $file, bool $pdf): never
     {
         header('Content-Type: ' . ($pdf ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
-        header('Content-Disposition: attachment; filename="' . $file . ($pdf ? '.pdf"' : '.xlsx"'));
+        $file .= $pdf ? '.pdf' : '.xlsx';
+        header('Content-Disposition: attachment; filename="' . preg_replace('/-*[^\x20-\x7e]+/', '', $file) . '"; filename*=UTF-8\'\'' . rawurlencode($file)); // a name can have Arabic in it
         header('Content-Length: ' . strlen($data));
         header('Cache-Control: private, no-store');
         echo $data;

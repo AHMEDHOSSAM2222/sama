@@ -251,7 +251,7 @@ DB::insert('employees', [
 // Payroll for last month (finalized) so employees can see a payslip
 $lastMonth = gmdate('Y-m', strtotime('first day of last month'));
 $runId = PayrollService::generate($lastMonth, null);
-DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => $now, 'approved_by' => DB::val("SELECT id FROM users WHERE username = 'nour'")], 'id = ?', [$runId]); // approved by Finance
+PayrollService::close($runId, 'finalized', ['finalized_at' => $now, 'approved_by' => DB::val("SELECT id FROM users WHERE username = 'nour'")]); // approved by Finance
 
 echo "Seeded " . count($emps) . " employees, $count punches, payroll $lastMonth.\n";
 echo "Logins: hr / hr123456 (HR pages), nour / nour1234 (Finance), rana / rana1234 (only Employees and Attendance), ahmed / ahmed123 (employee),\n"

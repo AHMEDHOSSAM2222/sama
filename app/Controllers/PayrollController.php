@@ -56,8 +56,19 @@ final class PayrollController
     {
         $user = Auth::requirePermission(...self::VIEW);
         $run = $this->run((int) $id);
-        $filter = org_filter();
-        $slips = $this->slips((int) $run['id'], $filter);
+        $filter = org_filter(true);
+        // The month is one payroll for every branch: what each of them costs, and the people of the chosen one (or of all)
+        $slips = ReportData::slips(['month' => $run['period'], 'branch_id' => null] + $filter);
+        $groups = branch_list() ? ReportData::byBranch($slips) : [];
+        $branch = $filter['branch_id'];
+        if ($branch !== null) {
+            $slips = array_values(array_filter($slips, static fn ($s) => $branch === 'none' ? $s['branch'] === null : (int) $s['branch_id'] === $branch));
+        }
+        $branchName = match (true) {
+            $branch === null => '',
+            $branch === 'none' => __('No branch'),
+            default => (string) DB::val('SELECT name FROM branches WHERE id = ?', [$branch]),
+        };
         $totals = [];
         foreach (['earned_base', 'allowances', 'overtime_pay', 'bonus', 'absence_deduction', 'late_deduction', 'unpaid_leave_deduction', 'other_deductions', 'net_pay'] as $k) {
             $totals[$k] = array_sum(array_map('floatval', array_column($slips, $k)));
@@ -84,7 +95,7 @@ final class PayrollController
             $approvers
         ), 'name') : [];
         view('payroll/show', [
-            'title' => __('Payroll') . ' ' . $run['period'], 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals, 'pager' => $pager, 'count' => $count,
+            'title' => __('Payroll') . ' ' . $run['period'] . ($branchName !== '' ? ' · ' . $branchName : ''), 'groups' => $groups, 'branchName' => $branchName, 'run' => $run + $people, 'slips' => $slips, 'totals' => $totals, 'pager' => $pager, 'count' => $count,
             'companies' => company_list(), 'branches' => branch_list(), 'filter' => $filter,
             'canPrepare' => Auth::can(self::PREPARE, $user),
             'canApprove' => Auth::can(self::APPROVE, $user),
@@ -93,6 +104,7 @@ final class PayrollController
             'approverNames' => $approverNames,
             'adjusted' => $adjusted,
             'seesAttendance' => Auth::can(Auth::SEE_ATTENDANCE, $user),
+            'editsEmployees' => Auth::can('employees', $user),
         ]);
     }
 
@@ -116,7 +128,7 @@ final class PayrollController
         if (PayrollService::needsFinance() && !Auth::can(self::APPROVE, $user)) {
             abort(403, __('Finance approves the payroll. Send it to Finance instead.'));
         }
-        if (!DB::update('payroll_runs', ['status' => 'finalized', 'finalized_at' => now(), 'approved_by' => $user['id']], "id = ? AND status IN ('draft','submitted')", [(int) $id])) {
+        if (!PayrollService::close((int) $id, 'finalized', ['finalized_at' => now(), 'approved_by' => $user['id']])) {
             abort(400, __('Only a draft payroll can be changed.'));
         }
         Notifier::payslips((int) $id);
@@ -128,7 +140,7 @@ final class PayrollController
     {
         $user = Auth::requirePermission(self::PREPARE);
         $run = $this->draft((int) $id);
-        if (!DB::update('payroll_runs', ['status' => 'submitted', 'submitted_by' => $user['id'], 'submitted_at' => now(), 'finance_note' => null], "id = ? AND status = 'draft'", [$run['id']])) {
+        if (!PayrollService::close((int) $run['id'], 'submitted', ['submitted_by' => $user['id'], 'submitted_at' => now(), 'finance_note' => null])) {
             abort(400, __('Only a draft payroll can be changed.'));
         }
         Notifier::payroll('submitted', $run, $user);
@@ -191,7 +203,7 @@ final class PayrollController
     {
         Auth::requirePermission(...self::VIEW);
         $run = $this->run((int) $id);
-        Reports::sendAs(export_format() ?? 'xlsx', 'payroll', ['month' => $run['period']] + org_filter());
+        Reports::sendAs(export_format() ?? 'xlsx', 'payroll', ['month' => $run['period']] + org_filter(true));
     }
 
     /** Every payslip of the month in one PDF, a page for each employee, to print and hand out. */
@@ -199,25 +211,20 @@ final class PayrollController
     {
         Auth::requirePermission(...self::VIEW);
         $run = $this->run((int) $id);
-        $slips = array_map(static fn ($s) => $s + ['period' => $run['period']], $this->slips((int) $run['id'], org_filter()));
+        $filter = org_filter(true);
+        $slips = ReportData::slips(['month' => $run['period']] + $filter);
         if (!$slips) {
             flash('error', __('No payslips here.'));
             redirect('/payroll/' . $run['id']);
         }
         $adjustments = MonthAdjustment::ofMonths(array_map('intval', array_column($slips, 'employee_id')), (string) $run['period']);
-        ReportFile::sendPages(array_map(static fn ($s) => ReportData::payslip($s, true, $adjustments[(int) $s['employee_id']] ?? []), $slips), 'payslips-' . $run['period']);
+        ReportFile::sendPages(array_map(static fn ($s) => ReportData::payslip($s, true, $adjustments[(int) $s['employee_id']] ?? []), $slips), 'payslips-' . $run['period'] . Reports::fileBranch($filter));
     }
 
     public function payslip(string $id): void
     {
         $user = Auth::requireLogin();
-        $slip = DB::one(
-            'SELECT p.*, r.period, r.status AS run_status, e.code, e.first_name, e.last_name, e.job_title, e.hire_date, e.national_id,
-                    d.name AS department
-               FROM payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id
-               LEFT JOIN departments d ON d.id = e.department_id WHERE p.id = ?',
-            [(int) $id]
-        );
+        $slip = ReportData::slips(['slip_id' => (int) $id])[0] ?? null;
         $own = $slip && (int) $slip['employee_id'] === Auth::employeeId() && $slip['run_status'] === 'finalized';
         if (!$slip || (!Auth::can(self::VIEW, $user) && !$own)) {
             abort(404, __('Payslip not found.'));
@@ -280,19 +287,5 @@ final class PayrollController
                 : __('Finalized payroll cannot be changed.'));
         }
         return $run;
-    }
-
-    private function slips(int $runId, array $filter = ['company_id' => null, 'team_id' => null, 'branch_id' => null]): array
-    {
-        [$where, $params] = org_where($filter);
-        return DB::all(
-            'SELECT p.*, e.code, e.first_name, e.last_name, e.job_title, d.name AS department, c.name AS company, t.name AS team, b.name AS branch FROM payslips p
-               JOIN employees e ON e.id = p.employee_id LEFT JOIN departments d ON d.id = e.department_id
-               LEFT JOIN companies c ON c.id = e.company_id
-               LEFT JOIN teams t ON t.id = e.team_id
-               LEFT JOIN branches b ON b.id = e.branch_id
-              WHERE p.run_id = ?' . ($where ? ' AND ' . implode(' AND ', $where) : '') . ' ORDER BY e.first_name, e.last_name',
-            [$runId, ...$params]
-        );
     }
 }

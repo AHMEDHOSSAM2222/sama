@@ -350,11 +350,14 @@ CREATE TABLE IF NOT EXISTS payslips (
   gross_pay              DECIMAL(12,2) NOT NULL DEFAULT 0,
   total_deductions       DECIMAL(12,2) NOT NULL DEFAULT 0,
   net_pay                DECIMAL(12,2) NOT NULL DEFAULT 0,
+  branch_id              INT UNSIGNED NULL,          -- the branch when the month was closed (a draft follows the employee's branch)
+  branch_name            VARCHAR(150) NULL,          -- its name then, for a branch deleted since
   note                   VARCHAR(255) NULL,
   emailed_at             DATETIME NULL,              -- the employee was told (bell / email) that it is ready
   UNIQUE KEY ux_payslip (run_id, employee_id),
   CONSTRAINT fk_slip_run      FOREIGN KEY (run_id)      REFERENCES payroll_runs(id) ON DELETE CASCADE,
-  CONSTRAINT fk_slip_employee FOREIGN KEY (employee_id) REFERENCES employees(id)    ON DELETE RESTRICT
+  CONSTRAINT fk_slip_employee FOREIGN KEY (employee_id) REFERENCES employees(id)    ON DELETE RESTRICT,
+  CONSTRAINT fk_slip_branch   FOREIGN KEY (branch_id)   REFERENCES branches(id)     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Departments that work normally on a public holiday (the holiday does not apply to them).

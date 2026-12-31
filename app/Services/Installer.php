@@ -11,7 +11,7 @@ use PDO;
 final class Installer
 {
     /** Bump when the database changes and add a step to migrate(). */
-    public const SCHEMA_VERSION = 44;
+    public const SCHEMA_VERSION = 45;
     /** The rules of the company's attendance policy: an upgrade to it puts these at their values in Settings::DEFAULTS. */
     public const POLICY_SETTINGS = ['late_mode', 'late_show_free', 'late_after_grace', 'early_leave_days', 'early_leave_grace', 'missing_punch_days', 'absence_deduction_rate', 'absence_repeat_from',
         'absence_repeat_days', 'tampering_days', 'day_divisor', 'day_rate_allowances', 'pay_day_hours', 'overtime_mode', 'overtime_rate', 'overtime_hour_rate',
@@ -453,6 +453,13 @@ final class Installer
         }
         if ($version < 44 && self::addColumn('team_days', 'extra', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER end_time')) {
             DB::run('UPDATE team_days SET extra = 0 WHERE work_date < ?', [today()]); // days already worked keep the way they were counted
+        }
+        if ($version < 45 && self::addColumn('payslips', 'branch_id', 'INT UNSIGNED NULL AFTER net_pay')) {
+            self::addColumn('payslips', 'branch_name', 'VARCHAR(150) NULL AFTER branch_id');
+            self::addForeignKey('payslips', 'fk_slip_branch', 'branch_id', 'branches(id) ON DELETE SET NULL');
+            // Months closed before keep the branch their employees are in now: where they were then is not known
+            DB::run("UPDATE payslips p JOIN payroll_runs r ON r.id = p.run_id JOIN employees e ON e.id = p.employee_id JOIN branches b ON b.id = e.branch_id
+                        SET p.branch_id = b.id, p.branch_name = b.name WHERE r.status <> 'draft'");
         }
         Settings::set('schema_version', (string) self::SCHEMA_VERSION);
     }

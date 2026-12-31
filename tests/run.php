@@ -4106,7 +4106,12 @@ test('web: HR adjusts a month from the employee\'s attendance page; the employee
     // on the payroll and on the payslip the employee gets
     $run = PayrollService::generate($month, null);
     $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $member]);
-    assert_true(str_contains($get($viewer, "/payroll/$run")[1], 'HR change: Absence: 2 days'));
+    $where = http_build_query(array_filter(DB::one("SELECT company_id, team_id, COALESCE(branch_id, 'none') AS branch_id FROM employees WHERE id = ?", [$member])));
+    $page = '';
+    for ($n = 1; $n < 9 && !str_contains($page, "/payslips/$slip\""); $n++) { // the list goes branch by branch, 100 to a page
+        $page = $get($viewer, "/payroll/$run?$where&page=$n")[1];
+    }
+    assert_true(str_contains($page, "/payslips/$slip\"") && str_contains($page, 'HR change: Absence: 2 days'));
     DB::update('payroll_runs', ['status' => 'finalized'], 'id = ?', [$run]);
     [$code, $page] = $get($emp, "/payslips/$slip");
     assert_true($code === 200 && str_contains($page, 'Absence: 2 days') && str_contains($page, 'Came in on two Fridays'));
@@ -6714,6 +6719,140 @@ test('web: reports of absence and attendance say what the pages say; each person
     }
 });
 
+test('xlsx: a total that adds up its column follows the filter of the sheet; any other total stays as it is', function () {
+    $file = tempnam(sys_get_temp_dir(), 'x') . '.xlsx';
+    file_put_contents($file, Xlsx::write([['name' => 'Pay', 'headers' => ['Code', 'Net', 'Days', 'Rate', 'Mixed'], 'rows' => [['007', '10.10', 1, 50, 1], ['E2', '20.20', '', 70, 'x'], ['E3', '30.30', 2.5, 60, 2]],
+        'totals' => [0 => 'Total', 1 => '60.60', 2 => 3.5, 3 => 60, 4 => 3]]], false, ['logo' => '', 'lines' => ['Co', 'Pay', '', '']]));
+    $xml = (string) App\Services\Zip::open($file)?->getFromName('xl/worksheets/sheet1.xml');
+    $rows = report_rows((string) file_get_contents($file));
+    unlink($file);
+    preg_match_all('#<f>([^<]*)</f><v>([^<]*)</v>#', $xml, $m);
+    assert_eq([['SUBTOTAL(109,B7:B9)', 'SUBTOTAL(109,C7:C9)'], ['60.6', '3.5']], [$m[1], $m[2]], 'not the average, nor a column with words');
+    assert_eq(['Total', '60.6', '3.5', '60', '3'], $rows[4], 'read back as numbers');
+    assert_true(str_contains($xml, '<autoFilter ref="A6:E9"/>'), 'the filter leaves the total alone');
+});
+
+test('web: one payroll for every branch: each with its total, the sheet branch by branch, and a closed month that stays when people move', function () use ($base) {
+    $cairo = DB::insert('branches', ['name' => 'Pay القاهرة']);
+    $alex = DB::insert('branches', ['name' => 'Pay Alex']);
+    $ids = [];
+    foreach (['PB-1' => ['Zed', $cairo, 3000], 'PB-2' => ['Mai', $alex, 2000], 'PB-3' => ['Adam', $cairo, 1000], 'PB-4' => ['Basma', null, 500]] as $code => [$name, $branch, $salary]) {
+        $ids[$code] = $id = DB::insert('employees', ['code' => $code, 'first_name' => $name, 'last_name' => 'Pay', 'hire_date' => '2023-01-01', 'base_salary' => $salary, 'branch_id' => $branch]);
+        for ($d = 1; $d <= 30; $d++) {
+            foreach (['09:00:00', '17:00:00'] as $time) {
+                DB::insert('attendance_logs', ['employee_id' => $id, 'punch_time' => sprintf('2023-06-%02d %s', $d, $time), 'source' => 'manual']);
+            }
+        }
+    }
+    $login = static function (string $name, string $role, string $permissions) use ($base): string {
+        DB::insert('users', ['username' => $name, 'password_hash' => password_hash('branch12345', PASSWORD_DEFAULT), 'role' => $role, 'permissions' => $permissions]);
+        return web_login($base, $name, 'branch12345');
+    };
+    $run = PayrollService::generate('2023-06', null);
+    try {
+        $hr = $login('pb.hr', 'hr', 'payroll,employees');
+        $fin = $login('pb.fin', 'finance', 'payroll_approve');
+        $get = static fn (string $path, ?string $cookie = null) => http('GET', $base . $path, '', 'text/plain', [$cookie ?? $hr]);
+        $post = static function (string $cookie, string $path, array $data = []) use ($base, $get): int {
+            preg_match('/name="_csrf" value="([^"]+)"/', $get('/payroll', $cookie)[1] . $get('/account', $cookie)[1], $m);
+            return http('POST', $base . $path, http_build_query(['_csrf' => $m[1]] + $data), 'application/x-www-form-urlencoded', [$cookie])[0];
+        };
+        $net = static fn (string ...$codes): float => (float) DB::val('SELECT SUM(net_pay) FROM payslips WHERE run_id = ? AND employee_id IN (' . DB::in($codes) . ')', [$run, ...array_map(static fn ($c) => $ids[$c], $codes)]);
+        // the tile of a branch as [net pay, people, chosen, where it leads]; null when there is none
+        $tile = static function (string $page, string $name): ?array {
+            return preg_match('#<(a|div) class="branch-tile[^"]*"([^>]*)><b>' . preg_quote($name, '#') . '</b>\s*<span class="num">([^<]*)</span><small>[^<]*: (\d+)</small>#u', $page, $m)
+                ? [(float) str_replace(',', '', $m[3]), (int) $m[4], str_contains($m[2], 'aria-current'), $m[1] === 'a'] : null;
+        };
+        $order = static fn (string $page): array => preg_match_all('#<small class="muted">(PB-\d)#', $page, $m) ? $m[1] : [];
+
+        // the page: every branch with what it costs, everyone branch after branch, and who has none
+        [$code, $page] = $get("/payroll/$run");
+        assert_eq(200, $code);
+        assert_eq([[$net('PB-1', 'PB-3'), 2, false, true], [$net('PB-2'), 1, false, true]], [$tile($page, 'Pay القاهرة'), $tile($page, 'Pay Alex')]);
+        assert_eq([(float) DB::val('SELECT SUM(net_pay) FROM payslips WHERE run_id = ?', [$run]), (int) DB::val('SELECT COUNT(*) FROM payslips WHERE run_id = ?', [$run]), true, true], $tile($page, 'All branches'));
+        assert_eq(['PB-2', 'PB-3', 'PB-1'], array_slice($order($page), 0, 3), 'Alex, then Cairo by name');
+        assert_true(str_contains($page, 'Choose their branch before you close the month') && str_contains($page, 'branch_id=none') && !str_contains($page, 'It goes for everyone in the month'));
+        [, $page] = $get("/payroll/$run?branch_id=none");
+        assert_true(str_contains($page, 'href="/employees/' . $ids['PB-4'] . '/edit"') && str_contains($page, '2023-06 · No branch') && !str_contains($page, 'PB-1'), 'those without a branch, to choose it');
+
+        // one branch: its name, its people and its total
+        [, $page] = $get("/payroll/$run?branch_id=$cairo");
+        assert_eq(['PB-3', 'PB-1'], $order($page));
+        assert_eq([2, true], array_slice($tile($page, 'Pay القاهرة'), 1, 2), 'the chosen one');
+        assert_eq([$net('PB-2'), 1, false, true], $tile($page, 'Pay Alex'), 'the others stay beside it');
+        assert_true(str_contains($page, 'Payroll 2023-06 · Pay القاهرة') && str_contains($page, 'Total · Pay القاهرة') && str_contains($page, money($net('PB-1', 'PB-3'))), 'whose numbers these are');
+        assert_true(str_contains($page, 'It goes for everyone in the month'), 'sending is for the whole month');
+
+        // the sheet: one for all, the branch next to the name, the total a formula of the rows on the screen
+        $file = $get("/payroll/$run/export?export=xlsx")[1];
+        $rows = report_rows($file);
+        assert_eq(['Code', 'Employee', 'Branch'], array_slice($rows[0], 0, 3));
+        $people = array_map(static fn ($r) => [$r[0], $r[2]], array_slice($rows, 1, -1));
+        assert_eq([['PB-2', 'Pay Alex'], ['PB-3', 'Pay القاهرة'], ['PB-1', 'Pay القاهرة'], ['PB-4', 'No branch']], array_values(array_filter($people, static fn ($r) => str_starts_with($r[0], 'PB-'))));
+        $blocks = array_values(array_filter(array_column($people, 1), static fn ($b, $i) => $i === 0 || $b !== $people[$i - 1][1], ARRAY_FILTER_USE_BOTH));
+        assert_true($blocks === array_unique($blocks) && end($blocks) === 'No branch', 'each branch in one block, those without one at the end');
+        $path = tempnam(sys_get_temp_dir(), 'x');
+        file_put_contents($path, $file);
+        $xml = (string) App\Services\Zip::open($path)?->getFromName('xl/worksheets/sheet1.xml');
+        unlink($path);
+        assert_true(str_contains($xml, '<f>SUBTOTAL(109,AB7:AB' . (count($rows) + 4) . ')</f>') && $rows[0][27] === 'Net pay', 'the net pay follows the filter');
+        [, $file, $headers] = $get("/payroll/$run/export?export=xlsx&branch_id=$cairo");
+        $rows = report_rows($file);
+        assert_eq([['PB-3', 'PB-1', 'Total'], $net('PB-1', 'PB-3')], [array_column(array_slice($rows, 1), 0), (float) end($rows)[27]]);
+        assert_true(str_contains(implode("\n", $headers), "filename=\"payroll-2023-06-Pay.xlsx\"; filename*=UTF-8''payroll-2023-06-Pay-" . rawurlencode('القاهرة') . '.xlsx'), 'the branch is in the name of the file');
+        $text = pdf_text($get("/payroll/$run/export?export=pdf&branch_id=$alex")[1]);
+        assert_true(str_contains($text, 'Branch: Pay Alex') && str_contains($text, 'PB-2') && !str_contains($text, 'PB-1'));
+        assert_true(str_contains(pdf_text($get("/payroll/$run/export?export=pdf")[1]), "Pay Alex\n"), 'a column in the PDF');
+        assert_eq(1, substr_count(pdf_text($get("/payroll/$run/payslips?branch_id=$alex")[1]), "Net pay\n"), 'the payslips of one branch');
+        $rows = report_rows($get('/reports/payroll-branches?month=2023-06&export=xlsx')[1]);
+        assert_eq([['Pay Alex', '1', $net('PB-2')], ['Pay القاهرة', '2', $net('PB-1', 'PB-3')]], array_values(array_filter(array_map(static fn ($r) => [$r[0], $r[1], (float) $r[7]], $rows), static fn ($r) => str_starts_with($r[0], 'Pay '))));
+        $rows = report_rows($get('/reports/payroll-deductions?month=2023-06&export=xlsx')[1]);
+        assert_eq('Branch', $rows[0][2]);
+
+        // an open month follows the employee; from the moment it is sent it stays as it was
+        $branch = static fn (string $code): string => preg_match('#<small class="muted">' . $code . '.*?</td>\s*<td>(.*?)</td>#s', $get("/payroll/$run")[1], $m) ? trim(strip_tags($m[1])) : '';
+        $move = static fn (string $code, ?int $to) => DB::update('employees', ['branch_id' => $to], 'id = ?', [$ids[$code]]);
+        $move('PB-1', $alex);
+        assert_eq('Pay Alex', $branch('PB-1'), 'a draft');
+        assert_eq(302, $post($hr, "/payroll/$run/submit"));
+        $move('PB-1', $cairo);
+        $move('PB-4', $cairo);
+        assert_eq(['Pay Alex', 'No branch'], [$branch('PB-1'), $branch('PB-4')], 'sent to Finance');
+        assert_true(!str_contains($get("/payroll/$run")[1], 'Choose their branch before you close the month'), 'nothing to choose any more');
+        $post($hr, "/payroll/$run/withdraw");
+        assert_eq(['Pay القاهرة', 'Pay القاهرة'], [$branch('PB-1'), $branch('PB-4')], 'taken back');
+        $post($hr, "/payroll/$run/submit");
+        $move('PB-1', $alex);
+        assert_eq(302, $post($fin, "/payroll/$run/approve"));
+        assert_eq(['finalized', 'Pay القاهرة'], [DB::val('SELECT status FROM payroll_runs WHERE id = ?', [$run]), $branch('PB-1')], 'as HR sent it');
+        $slip = (int) DB::val('SELECT id FROM payslips WHERE run_id = ? AND employee_id = ?', [$run, $ids['PB-1']]);
+        assert_true(str_contains($get("/payslips/$slip")[1], 'Branch: Pay القاهرة'), 'on the payslip too');
+        assert_eq(['PB-3', 'PB-4', 'PB-1'], $order($get("/payroll/$run?branch_id=$cairo")[1]), 'and in the filter');
+
+        // the upgrade: closed months get the branch people are in now, drafts nothing
+        $draft = PayrollService::generate('2023-07', null);
+        DB::pdo()->exec('ALTER TABLE payslips DROP FOREIGN KEY fk_slip_branch, DROP COLUMN branch_id, DROP COLUMN branch_name');
+        Settings::set('schema_version', '44');
+        Settings::flush();
+        Installer::migrate();
+        Settings::flush();
+        assert_eq((string) Installer::SCHEMA_VERSION, Settings::get('schema_version'));
+        $kept = static fn (int $r) => DB::val('SELECT branch_name FROM payslips WHERE run_id = ? AND employee_id = ?', [$r, $ids['PB-1']]);
+        assert_eq(['Pay Alex', null], [$kept($run), $kept($draft)]);
+        DB::run('DELETE FROM payroll_runs WHERE id = ?', [$draft]);
+
+        // a branch deleted later is still written in the closed month
+        DB::run('DELETE FROM branches WHERE id = ?', [$alex]);
+        assert_eq('Pay Alex', $branch('PB-1'));
+        assert_eq([$net('PB-1', 'PB-2'), 2, false, false], $tile($get("/payroll/$run")[1], 'Pay Alex'), 'its total too, with nothing to filter by');
+    } finally {
+        DB::run("DELETE FROM users WHERE username LIKE 'pb.%'");
+        DB::run('DELETE FROM payroll_runs WHERE id = ? OR period = ?', [$run, '2023-07']);
+        DB::run("DELETE FROM employees WHERE code LIKE 'PB-%'");
+        DB::run('DELETE FROM branches WHERE id IN (?, ?)', [$cairo, $alex]);
+    }
+});
+
 stop_server($server);
 $reviewShift = DB::insert('shifts', ['name' => 'Regression', 'start_time' => '09:00:00', 'end_time' => '17:00:00', 'grace_minutes' => 10, 'weekend_days' => '5,6']);
 $reviewEmp = DB::insert('employees', ['code' => 'REG101', 'first_name' => 'Regression', 'last_name' => 'One', 'hire_date' => '2024-01-01', 'shift_id' => $reviewShift, 'device_pin' => '891723']);
@@ -6806,6 +6945,7 @@ test('reports: every one of them opens in Arabic and English, each line has all 
                 $sheet = App\Services\Reports::build($report, $f)['sheets'][0];
                 foreach ($sheet['rows'] as $row) {
                     assert_eq(count($sheet['headers']), count($row), "$key: a column for each value");
+                    assert_true(array_is_list($row), "$key: values in the order of the columns");
                 }
                 assert_eq([], array_values(array_diff($sheet['excel_only'] ?? [], $sheet['headers'])), "$key: names of columns that exist");
                 foreach ($lang === 'ar' ? $sheet['headers'] : [] as $h) {

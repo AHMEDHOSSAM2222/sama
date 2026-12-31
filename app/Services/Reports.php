@@ -72,6 +72,7 @@ final class Reports
 
             'payroll' => $payroll('payroll', __('Payroll of the month'), __('The pay sheet: base, allowances, overtime, deductions and net pay.')),
             'payroll-deductions' => $payroll('payrollDeductions', __('Deductions'), __('What was taken off each one and why.')),
+            'payroll-branches' => $payroll('payrollBranches', __('Payroll by branch'), __('What each branch costs in the month.')),
             'payroll-teams' => $payroll('payrollTeams', __('Payroll by team'), __('What each team and department costs in the month.')),
             'payroll-months' => $payroll('payrollMonths', __('Payroll by month'), __('The totals of each month of the year.'), ['year']),
 
@@ -196,6 +197,20 @@ final class Reports
         return day_name((int) gmdate('w', wall_ts($date . ' 00:00:00')), false) . ' ' . fmt_date($date);
     }
 
+    /** The branch chosen in the filter, '' for all of them. */
+    private static function branch(array $f): string
+    {
+        $id = $f['branch_id'] ?? null;
+        return $id === 'none' ? __('No branch') : ($id ? (string) DB::val('SELECT name FROM branches WHERE id = ?', [$id]) : '');
+    }
+
+    /** "-Cairo" at the end of a file's name, so that the files of two branches are told apart. */
+    public static function fileBranch(array $f): string
+    {
+        $name = trim((string) preg_replace('/[^\p{L}\p{N}]+/u', '-', self::branch($f)), '-');
+        return $name === '' ? '' : '-' . $name;
+    }
+
     /** What the report is for, under its title: the period and the names behind the filters. @return array<string, string> */
     private static function info(array $f, array $report): array
     {
@@ -207,7 +222,7 @@ final class Reports
             'Department' => $name('departments', $f['department_id'] ?? null),
             'Client' => $name('companies', $f['company_id'] ?? null),
             'Team' => $name('teams', $f['team_id'] ?? null),
-            'Branch' => $name('branches', $f['branch_id'] ?? null),
+            'Branch' => self::branch($f),
             'Employee' => !empty($f['employee_id']) ? self::employee((int) $f['employee_id'])['Employee'] : '',
             'Status' => match (true) {
                 in_array($f['status'] ?? '', ['', 'all'], true) => '',
@@ -230,6 +245,7 @@ final class Reports
             $data = self::withoutWho($data);
         }
         $when = $f['month'] ?? $f['year'] ?? (!empty($f['from']) ? $f['from'] . ($f['to'] !== $f['from'] ? '-' . $f['to'] : '') : today());
+        $when .= self::fileBranch($f);
         return [
             'title' => $report['title'], 'file' => $report['key'] . '-' . $when, 'info' => self::info($f, $report) + (isset($data['legend']) ? ['Letters' => $data['legend']] : []),
             'sheets' => [['name' => $report['title']] + $data],

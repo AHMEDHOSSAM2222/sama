@@ -2,7 +2,7 @@
 <div class="payslip">
   <div class="payslip-head">
     <div class="payslip-brand"><?= logo_img('payslip-logo', 'light') ?><div><h1><?= e(Settings::get('company_name')) ?></h1><div><?= e(__('Payslip')) ?> — <?= e($slip['period']) ?></div></div></div>
-    <div style="text-align:end"><b><?= e(full_name($slip)) ?></b><br><?= e($slip['code']) ?><br><?= e($slip['job_title'] ?? '') ?><?= $slip['department'] ? ' · ' . e($slip['department']) : '' ?></div>
+    <div style="text-align:end"><b><?= e(full_name($slip)) ?></b><br><?= e($slip['code']) ?><br><?= e($slip['job_title'] ?? '') ?><?= $slip['department'] ? ' · ' . e($slip['department']) : '' ?><?= $slip['branch'] !== null ? '<br>' . e(__('Branch')) . ': ' . e($slip['branch']) : '' ?></div>
   </div>
   <dl class="dl" style="margin-bottom:18px">
     <dt><?= e(__('Working days')) ?></dt><dd><?= (int) $slip['working_days'] ?> · <?= e(__('Present')) ?> <?= (int) $slip['present_days'] ?> · <?= e(__('Absent')) ?> <?= e((float) $slip['absent_days']) ?></dd>

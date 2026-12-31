@@ -402,6 +402,7 @@ final class Xlsx
         $data = '';
         $middle = []; // columns of numbers: their names stand in the middle too
         $r = $top;
+        $sums = []; // column => the sum of its numbers, false when it has something else
         $last = null;
         if ($totals !== null) {
             $last = array_map(static fn (int $c) => $totals[$c] ?? null, array_keys(array_values($headers)));
@@ -438,8 +439,14 @@ final class Xlsx
                 if (is_string($v) && preg_match('/^-?(0|[1-9]\d{0,9})(\.\d+)?$/', $v)) {
                     $v = str_contains($v, '.') ? (float) $v : (int) $v; // amounts, minutes; keeps codes like "007" or long IDs as text
                 }
+                if (!$isTotal) {
+                    $sums[$c] = is_string($v) || ($sums[$c] ?? 0) === false ? false : ($sums[$c] ?? 0) + $v;
+                }
                 if (is_int($v) || is_float($v)) {
-                    $data .= '<c r="' . $ref . '"><v>' . $v . '</v></c>';
+                    // A total that adds up its column is a formula of the rows on the screen: filtering the sheet by a branch gives the total of that branch
+                    $formula = $isTotal && $lines !== null && $r > $top + 1 && is_numeric($sums[$c] ?? null) && abs($sums[$c] - $v) < 0.006
+                        ? '<f>SUBTOTAL(109,' . self::column($c) . ($top + 1) . ':' . self::column($c) . ($r - 1) . ')</f>' : '';
+                    $data .= '<c r="' . $ref . '">' . $formula . '<v>' . $v . '</v></c>';
                 } else {
                     $v = (string) $v;
                     $widths[$c] = max($widths[$c] ?? 10, min(45, mb_strlen($v) + 2));
